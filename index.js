@@ -9,6 +9,7 @@ const { UserError, cut, idOf, integer, duration, tokenize, render, ExpiringCache
 const { P, requirePermission, requireHierarchy, safeRole } = require('./src/permissions');
 const { isAdmin, canUse, canShow, BASIC } = require('./src/access');
 const { parsePrivateChannel, createPrivateChannel } = require('./src/private-channels');
+const { parseRoleCreation, requireConfiguredAdmin, createRequestedRole } = require('./src/ai-role-actions');
 const { Rewards, boostTypes, installRewards } = require('./src/rewards');
 const { Birthdays } = require('./src/birthdays');
 const { BoosterRoles, instructions: roleInstructions } = require('./src/booster-roles');
@@ -201,7 +202,19 @@ function buildBot({ store, client, ai } = {}) {
         if (tickets.get(ctx.channel.id) || cfg.verificationTickets[ctx.channel.id] || ctx.channel.isThread?.()) {
             throw new UserError('Pídeme el canal desde un canal de texto del servidor, fuera de los tickets e hilos.');
         }
-        return channelCreations.run(ctx.guild.id, () => createPrivateChannel(ctx, plan, cfg));
+        return channelCreations.run(ctx.guild.id, async () => {
+            const current = store.guild(ctx.guild.id);
+            await requireConfiguredAdmin(ctx, current);
+            return createPrivateChannel(ctx, plan, current);
+        });
+    }
+    async function handleRoleCreation(ctx, plan) {
+        if (!ctx.guild) throw new UserError('Pídeme el rol dentro del servidor donde quieres crearlo.');
+        return channelCreations.run(ctx.guild.id, async () => {
+            const cfg = store.guild(ctx.guild.id);
+            if (!cfg.ai || tickets.get(ctx.channel.id) || cfg.verificationTickets[ctx.channel.id] || ctx.channel.isThread?.()) throw new UserError('Pídeme el rol desde un canal de texto con la IA habilitada, fuera de tickets e hilos.');
+            return createRequestedRole(ctx, plan, cfg);
+        });
     }
     async function tryMusicRequest(ctx,text,{fromAsk=false}={}) {
         if(!ctx.guild||!store.guild(ctx.guild.id).ai||tickets.get(ctx.channel.id)||store.guild(ctx.guild.id).verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
@@ -422,6 +435,8 @@ function buildBot({ store, client, ai } = {}) {
         const attachments = ctx.isSlash ? [ctx.source.options.getAttachment('imagen')].filter(Boolean) : messageFiles(ctx.source);
         const text=ctx.rawArgs ?? args.join(' ');
         if (!attachments.length) {
+            const rolePlan = parseRoleCreation(text, { botId: client.user?.id });
+            if (rolePlan) return handleRoleCreation(ctx, rolePlan);
             const plan = parsePrivateChannel(text, { botId: client.user?.id });
             if (plan) return handlePrivateChannel(ctx, plan);
             if (await tryMusicRequest(ctx, text, { fromAsk: true })) return;
@@ -992,6 +1007,11 @@ function buildBot({ store, client, ai } = {}) {
                 await execute(ctx, name, args); return;
             }
             if (!message.attachments?.size) {
+                const rolePlan = parseRoleCreation(message.content, { botId: client.user?.id, requireAddress: true });
+                if (rolePlan) {
+                    await handleRoleCreation(await makeContext(message), rolePlan);
+                    return;
+                }
                 const plan = parsePrivateChannel(message.content, { botId: client.user?.id, requireAddress: true });
                 if (plan) {
                     await handlePrivateChannel(await makeContext(message), plan);

@@ -35,6 +35,7 @@ function fixture(t) {
     const channels = [], replies = [], route = '/guilds/' + guildId;
     t.mock.method(client.rest, 'get', async url => {
         if (url === route + '/roles') return roles;
+        if (url.startsWith(route + '/roles/')) return roles.find(r => r.id === url.split('/').at(-1));
         if (url === route + '/channels') return channels;
         if (url.startsWith(route + '/members/')) return users.get(url.split('/').at(-1));
         assert.fail('GET inesperado ' + url);
@@ -45,12 +46,13 @@ function fixture(t) {
         channels.push(data);
         return data;
     });
+    store.guild(guildId).staffPolicy = { mode: 'audit', admin: adminRole };
     const app = buildBot({ store, client, ai: { ask: async () => 'Respuesta informativa' } });
     t.after(async () => { await app.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); });
     const chat = { id: '410000000000000000', send: async payload => replies.push(payload), sendTyping: async () => {}, isThread: () => false };
     let now = Date.now();
     t.mock.method(Date, 'now', () => now);
-    async function send(content, id = owner, extra = {}) {
+    async function send(content, id = admin, extra = {}) {
         now += 3000;
         await client.listeners('messageCreate')[0]({ guild, channel: chat, member: guild.members.cache.get(id),
             author: guild.members.cache.get(id).user, content, ...extra });
@@ -127,9 +129,14 @@ test('un canal público con el mismo nombre conserva sus permisos', async t => {
 
 test('comprueba al solicitante, la jerarquía configurada, el bot y el contexto antes de escribir', async t => {
     const h = fixture(t);
-    assert.match(await h.send(membersOrder, outsider), /Solo el dueño/);
+    assert.match(await h.send(membersOrder, outsider), /Solo los miembros con el rol Admin/);
+    assert.match(await h.send(membersOrder, owner), /Solo los miembros con el rol Admin/);
     h.cfg.staffPolicy = { mode: 'audit', mod: adminRole };
-    assert.match(await h.send(adminOrder, admin), /Solo el dueño/);
+    assert.match(await h.send(adminOrder, admin), /configurar el rol Admin/);
+    h.cfg.staffPolicy = { mode: 'audit', admin: adminRole };
+    h.users.get(admin).roles = [extraRole];
+    assert.match(await h.send(adminOrder, admin), /Solo los miembros con el rol Admin/);
+    h.users.get(admin).roles = [adminRole];
     h.cfg.ai = false;
     assert.match(await h.send(adminOrder), /desactivada/);
     h.cfg.ai = true;
