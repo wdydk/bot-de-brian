@@ -49,6 +49,17 @@ Consulta [DISENO_Y_EMBEDS.md](DISENO_Y_EMBEDS.md) para los ejemplos completos de
 | `>forget` | Borra tu contexto de IA de este chat · Alias: `clearmem` | Miembros |
 | `>privacy` | Explica el uso de datos de IA y snipe | Miembros |
 
+### Canales privados por chat
+
+Con la IA del servidor activada, el dueño o un administrador puede escribir estas órdenes en un canal de texto. También funcionan al mencionar a Timmy o desde `/ask`.
+
+| Mensaje | Acceso al canal nuevo |
+| --- | --- |
+| `Timmy, haz un canal privado llamado charla para @Miembros` | El rol mencionado puede ver el canal, leer el historial y enviar mensajes. Los demás permisos del canal de texto quedan desactivados para ese rol. |
+| `Oye Timmy, créame un canal admin y que sea privado y solo tenga el permiso de admin` | Solo el dueño y quienes ya tienen el permiso Administrador pueden acceder a `#admin`. |
+
+Selecciona la mención del rol en Discord. Si omites el nombre del canal, Timmy usa el del rol o `admin`. El dueño y quienes tienen Administrador siempre pueden ver los canales privados. Para aplicar la restricción de tres permisos, Discord exige que Timmy pueda desactivar también **Gestionar permisos**, algo reservado a bots con Administrador.
+
 ## Diseño
 
 | Comando | Función | Acceso |
