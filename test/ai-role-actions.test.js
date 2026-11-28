@@ -1,0 +1,51 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { P } = require('../src/permissions');
+const { parseRoleCreation, requireConfiguredAdmin, createRequestedRole } = require('../src/ai-role-actions');
+
+test('natural language creates an exact attachment-only role plan', () => {
+    const plan = parseRoleCreation('<@123> hazme un role llamado perm y que tenga solo permiso de mandar imágenes', { botId: '123', requireAddress: true });
+    assert.equal(plan.name, 'perm');
+    assert.deepEqual(plan.permissions, [P.AttachFiles]);
+    assert.equal(parseRoleCreation('Oye Timmy, crea un rol llamado VIP con permisos de ver canales y enviar mensajes').name, 'VIP');
+});
+test('reject dangerous, ambiguous or unaddressed requests', () => {
+    assert.ok(parseRoleCreation('Timmy crea un rol llamado test con administrador').problem);
+    assert.ok(parseRoleCreation('Timmy crea un rol llamado test con mandar imágenes y banear miembros').problem);
+    assert.equal(parseRoleCreation('crea un rol llamado test con mandar imágenes', {requireAddress:true}), null);
+    assert.equal(parseRoleCreation('<@456> crea un rol llamado test con mandar imágenes', {botId:'123', requireAddress:true}), null);
+});
+function fixture(hasRole) {
+    const created = [];
+    const replies = [];
+    const role = {id:'admin-id',name:'Admin',permissions:{has: p => p === P.Administrator}};
+    const ctx = {
+        user:{id:'user'},
+        guild:{id:'guild',ownerId:'user',roles:{
+            fetch:async id=>id ? role : Object.assign(new Map([[role.id,role]]), {some: fn => fn(role)}),
+            create:async data=>{created.push(data);return {id:'new-role'};}
+        },members:{
+            fetch:async()=>({roles:{cache:new Map(hasRole?[[role.id,role]]:[])}}),
+            fetchMe:async()=>({permissions:{has:()=>true}})
+        }},
+        reply:async data=>replies.push(data)
+    };
+    return {ctx,created,replies,cfg:{staffPolicy:{admin:role.id}}};
+}
+test('only configured Admin may execute, including owner without role denial', async () => {
+    const {ctx,cfg,created} = fixture(false);
+    await assert.rejects(requireConfiguredAdmin(ctx,cfg), /rol Admin configurado/);
+    await assert.rejects(createRequestedRole(ctx,{name:'perm',permissions:[P.AttachFiles]},cfg));
+    assert.equal(created.length,0);
+    await assert.rejects(requireConfiguredAdmin(ctx,{}), /configurar/);
+});
+test('executor sets exact role bits and confirms only after Discord creation', async () => {
+    const {ctx,cfg,created,replies}=fixture(true);
+    await createRequestedRole(ctx,{name:'perm',permissions:[P.AttachFiles]},cfg);
+    assert.deepEqual(created[0].permissions,[P.AttachFiles]);
+    assert.equal(created[0].mentionable,false);
+    assert.match(replies[0].content,/Creé el rol/);
+    await assert.rejects(createRequestedRole(ctx,{name:'bad',permissions:[P.Administrator]},cfg));
+    assert.equal(created.length,1);
+});
