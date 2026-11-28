@@ -54,7 +54,17 @@ function parseRoleAssignment(text, { botId, requireAddress = false } = {}) {
     const user = '<@!?(\\d{17,20})>';
     const self = /^(?:dame|ponme|asigname|otorgame)$/u.test(start[1]);
     if (self) {
-        const match = new RegExp('^' + role + '(?: a mi)?
+        const match = new RegExp('^' + role + '(?: a mi)?$', 'u').exec(tail);
+        return match ? {roleId:match[1], self:true} : {problem:assignmentProblem};
+    }
+    const roleFirst = new RegExp('^' + role + '\\s+a\\s+' + user + '$', 'u').exec(tail);
+    if (roleFirst) return {roleId:roleFirst[1], targetId:roleFirst[2]};
+    const userFirst = new RegExp('^(?:a )?' + user + '\\s+' + role + '$', 'u').exec(tail);
+    if (userFirst) return {roleId:userFirst[2], targetId:userFirst[1]};
+    return {problem:assignmentProblem};
+}
+
+async function requireConfiguredAdmin(ctx, cfg) {
     const roleId = cfg?.staffPolicy?.admin;
     if (!roleId || roleId === ctx.guild.id) throw new UserError('El dueño debe configurar el rol Admin en la jerarquía de Timmy antes de usar esta función.');
     const role = await ctx.guild.roles.fetch(roleId, { force: true });
@@ -80,91 +90,3 @@ async function createRequestedRole(ctx, plan, cfg) {
     return ctx.reply({ content: 'Creé el rol <@&' + role.id + '> con únicamente los permisos solicitados.' + note, allowedMentions: { parse: [], repliedUser: false } });
 }
 module.exports = { parseRoleCreation, parseRoleAssignment, requireConfiguredAdmin, createRequestedRole };
-, 'u').exec(tail);
-        return match ? {roleId:match[1], self:true} : {problem:assignmentProblem};
-    }
-    const roleFirst = new RegExp('^' + role + '\\s+a\\s+' + user + '
-    const roleId = cfg?.staffPolicy?.admin;
-    if (!roleId || roleId === ctx.guild.id) throw new UserError('El dueño debe configurar el rol Admin en la jerarquía de Timmy antes de usar esta función.');
-    const role = await ctx.guild.roles.fetch(roleId, { force: true });
-    const member = await ctx.guild.members.fetch({ user: ctx.user.id, force: true });
-    if (!role || role.managed || !role.permissions.has(P.Administrator) || !member.roles.cache.has(roleId)) {
-        throw new UserError('Solo los miembros con el rol Admin configurado pueden pedirle a Timmy que cree roles o canales privados.');
-    }
-    return member;
-}
-
-async function createRequestedRole(ctx, plan, cfg) {
-    await requireConfiguredAdmin(ctx, cfg);
-    if (plan.problem) throw new UserError(plan.problem);
-    const allowed = new Set(permissionPhrases.values());
-    if (!Array.isArray(plan.permissions) || !plan.permissions.length || plan.permissions.some(p => !allowed.has(p))) throw new UserError(problem);
-    const { guild } = ctx;
-    const me = await guild.members.fetchMe({ force: true });
-    if (!me.permissions.has(P.ManageRoles) || !me.permissions.has(plan.permissions)) throw new UserError('A Timmy le falta Gestionar roles o alguno de los permisos solicitados.');
-    const roles = await guild.roles.fetch();
-    if (roles.some(role => fold(role.name) === fold(plan.name))) throw new UserError('Ya existe un rol con ese nombre; no modifiqué nada.');
-    const role = await guild.roles.create({ name: plan.name, permissions: plan.permissions, mentionable: false, hoist: false, reason: 'Rol solicitado por ' + ctx.user.id });
-    const note = plan.permissions.includes(P.AttachFiles) ? ' Discord permite adjuntar archivos, no solo imágenes. Los demás permisos efectivos dependen de @everyone, otros roles y los canales.' : ' Los permisos efectivos también dependen de @everyone, otros roles y los canales.';
-    return ctx.reply({ content: 'Creé el rol <@&' + role.id + '> con únicamente los permisos solicitados.' + note, allowedMentions: { parse: [], repliedUser: false } });
-}
-module.exports = { parseRoleCreation, requireConfiguredAdmin, createRequestedRole };
-, 'u').exec(tail);
-    if (roleFirst) return {roleId:roleFirst[1], targetId:roleFirst[2]};
-    const userFirst = new RegExp('^(?:a )?' + user + '\\s+' + role + '
-    const roleId = cfg?.staffPolicy?.admin;
-    if (!roleId || roleId === ctx.guild.id) throw new UserError('El dueño debe configurar el rol Admin en la jerarquía de Timmy antes de usar esta función.');
-    const role = await ctx.guild.roles.fetch(roleId, { force: true });
-    const member = await ctx.guild.members.fetch({ user: ctx.user.id, force: true });
-    if (!role || role.managed || !role.permissions.has(P.Administrator) || !member.roles.cache.has(roleId)) {
-        throw new UserError('Solo los miembros con el rol Admin configurado pueden pedirle a Timmy que cree roles o canales privados.');
-    }
-    return member;
-}
-
-async function createRequestedRole(ctx, plan, cfg) {
-    await requireConfiguredAdmin(ctx, cfg);
-    if (plan.problem) throw new UserError(plan.problem);
-    const allowed = new Set(permissionPhrases.values());
-    if (!Array.isArray(plan.permissions) || !plan.permissions.length || plan.permissions.some(p => !allowed.has(p))) throw new UserError(problem);
-    const { guild } = ctx;
-    const me = await guild.members.fetchMe({ force: true });
-    if (!me.permissions.has(P.ManageRoles) || !me.permissions.has(plan.permissions)) throw new UserError('A Timmy le falta Gestionar roles o alguno de los permisos solicitados.');
-    const roles = await guild.roles.fetch();
-    if (roles.some(role => fold(role.name) === fold(plan.name))) throw new UserError('Ya existe un rol con ese nombre; no modifiqué nada.');
-    const role = await guild.roles.create({ name: plan.name, permissions: plan.permissions, mentionable: false, hoist: false, reason: 'Rol solicitado por ' + ctx.user.id });
-    const note = plan.permissions.includes(P.AttachFiles) ? ' Discord permite adjuntar archivos, no solo imágenes. Los demás permisos efectivos dependen de @everyone, otros roles y los canales.' : ' Los permisos efectivos también dependen de @everyone, otros roles y los canales.';
-    return ctx.reply({ content: 'Creé el rol <@&' + role.id + '> con únicamente los permisos solicitados.' + note, allowedMentions: { parse: [], repliedUser: false } });
-}
-module.exports = { parseRoleCreation, requireConfiguredAdmin, createRequestedRole };
-, 'u').exec(tail);
-    if (userFirst) return {roleId:userFirst[2], targetId:userFirst[1]};
-    return {problem:assignmentProblem};
-}
-
-async function requireConfiguredAdmin(ctx, cfg) {
-    const roleId = cfg?.staffPolicy?.admin;
-    if (!roleId || roleId === ctx.guild.id) throw new UserError('El dueño debe configurar el rol Admin en la jerarquía de Timmy antes de usar esta función.');
-    const role = await ctx.guild.roles.fetch(roleId, { force: true });
-    const member = await ctx.guild.members.fetch({ user: ctx.user.id, force: true });
-    if (!role || role.managed || !role.permissions.has(P.Administrator) || !member.roles.cache.has(roleId)) {
-        throw new UserError('Solo los miembros con el rol Admin configurado pueden pedirle a Timmy que cree roles o canales privados.');
-    }
-    return member;
-}
-
-async function createRequestedRole(ctx, plan, cfg) {
-    await requireConfiguredAdmin(ctx, cfg);
-    if (plan.problem) throw new UserError(plan.problem);
-    const allowed = new Set(permissionPhrases.values());
-    if (!Array.isArray(plan.permissions) || !plan.permissions.length || plan.permissions.some(p => !allowed.has(p))) throw new UserError(problem);
-    const { guild } = ctx;
-    const me = await guild.members.fetchMe({ force: true });
-    if (!me.permissions.has(P.ManageRoles) || !me.permissions.has(plan.permissions)) throw new UserError('A Timmy le falta Gestionar roles o alguno de los permisos solicitados.');
-    const roles = await guild.roles.fetch();
-    if (roles.some(role => fold(role.name) === fold(plan.name))) throw new UserError('Ya existe un rol con ese nombre; no modifiqué nada.');
-    const role = await guild.roles.create({ name: plan.name, permissions: plan.permissions, mentionable: false, hoist: false, reason: 'Rol solicitado por ' + ctx.user.id });
-    const note = plan.permissions.includes(P.AttachFiles) ? ' Discord permite adjuntar archivos, no solo imágenes. Los demás permisos efectivos dependen de @everyone, otros roles y los canales.' : ' Los permisos efectivos también dependen de @everyone, otros roles y los canales.';
-    return ctx.reply({ content: 'Creé el rol <@&' + role.id + '> con únicamente los permisos solicitados.' + note, allowedMentions: { parse: [], repliedUser: false } });
-}
-module.exports = { parseRoleCreation, requireConfiguredAdmin, createRequestedRole };
