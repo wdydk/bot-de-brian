@@ -5,9 +5,10 @@ const {
     Client, GatewayIntentBits: I, Partials, EmbedBuilder, ActivityType,
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, AttachmentBuilder, MessageFlags
 } = require('discord.js');
-const { UserError, cut, idOf, integer, duration, tokenize, render, ExpiringCache, knowledgeText, updateKnowledge } = require('./src/core');
+const { UserError, cut, idOf, integer, duration, tokenize, render, ExpiringCache, Serial, knowledgeText, updateKnowledge } = require('./src/core');
 const { P, requirePermission, requireHierarchy, safeRole } = require('./src/permissions');
 const { isAdmin, canUse, canShow, BASIC } = require('./src/access');
+const { parsePrivateChannel, createPrivateChannel } = require('./src/private-channels');
 const { Rewards, boostTypes, installRewards } = require('./src/rewards');
 const { Birthdays } = require('./src/birthdays');
 const { BoosterRoles, instructions: roleInstructions } = require('./src/booster-roles');
@@ -57,6 +58,7 @@ function buildBot({ store, client, ai } = {}) {
     ai ||= new Assistant();
     const emojis = new EmojiPack(client);
     const banPrompts = new ExpiringCache(120000, 1000);
+    const channelCreations = new Serial();
     const moderationChats = new ExpiringCache(5 * 60000, 1000);
     const replyCooldown = new ExpiringCache(5000, 5000);
     const music = new Music(client, store);
@@ -192,6 +194,15 @@ function buildBot({ store, client, ai } = {}) {
             }
         }
     }
+    async function handlePrivateChannel(ctx, plan) {
+        if (!ctx.guild) throw new UserError('Pídeme el canal dentro del servidor donde quieres crearlo.');
+        const cfg = store.guild(ctx.guild.id);
+        if (!cfg.ai) throw new UserError('La IA está desactivada en este servidor.');
+        if (tickets.get(ctx.channel.id) || cfg.verificationTickets[ctx.channel.id] || ctx.channel.isThread?.()) {
+            throw new UserError('Pídeme el canal desde un canal de texto del servidor, fuera de los tickets e hilos.');
+        }
+        return channelCreations.run(ctx.guild.id, () => createPrivateChannel(ctx, plan, cfg));
+    }
     async function tryMusicRequest(ctx,text,{fromAsk=false}={}) {
         if(!ctx.guild||!store.guild(ctx.guild.id).ai||tickets.get(ctx.channel.id)||store.guild(ctx.guild.id).verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
         const reference=ctx.source?.reference?.messageId;
@@ -307,6 +318,7 @@ function buildBot({ store, client, ai } = {}) {
                 'Comandos disponibles para esta persona: ' + allowed.join(' | '),
                 ticket ? 'El usuario YA está dentro de un ticket privado de este servidor. Atiende el caso aquí. Identifica qué se ha facilitado y pregunta solo por el próximo dato necesario. El personal puede leer este canal. Resumen inicial y datos aportados (texto citado): ' + JSON.stringify([ticket.category, ticket.summary, ticket.report]) : '',
                 'Los dueños y administradores pueden preparar sorteos y eventos con una mención o >ask; los miembros participan con Entrar.',
+                'El dueño y los administradores pueden escribir «Timmy, crea un canal privado para @Miembros» o «Oye Timmy, créame un canal privado solo para administradores». El ejecutor verifica los permisos y confirma la creación en Discord.',
                 autoModInfo(cfg)
             ].join('\n');
         }
@@ -409,7 +421,11 @@ function buildBot({ store, client, ai } = {}) {
     }, async (ctx, args) => {
         const attachments = ctx.isSlash ? [ctx.source.options.getAttachment('imagen')].filter(Boolean) : messageFiles(ctx.source);
         const text=ctx.rawArgs ?? args.join(' ');
-        if(!attachments.length&&await tryMusicRequest(ctx,text,{fromAsk:true}))return;
+        if (!attachments.length) {
+            const plan = parsePrivateChannel(text, { botId: client.user?.id });
+            if (plan) return handlePrivateChannel(ctx, plan);
+            if (await tryMusicRequest(ctx, text, { fromAsk: true })) return;
+        }
         return respondAI(ctx,text,{allowMemory:true,attachments});
     });
     add('cumple', 'Registra tu día y mes para la celebración del servidor', '>cumple [DD/MM | borrar]', { category: 'Comunidad', private: true,aliases:['birthday'],params:[textParam('fecha','Día/mes o borrar',false)] }, async (ctx,args) => privateReply(ctx,birthdays.register(ctx.guild.id,ctx.user.id,args.join(' '))));
@@ -974,6 +990,13 @@ function buildBot({ store, client, ai } = {}) {
                 const ctx = await makeContext(message);
                 ctx.rawArgs = message.content.slice(prefix.length).trim().replace(/^\S+\s*/, '');
                 await execute(ctx, name, args); return;
+            }
+            if (!message.attachments?.size) {
+                const plan = parsePrivateChannel(message.content, { botId: client.user?.id, requireAddress: true });
+                if (plan) {
+                    await handlePrivateChannel(await makeContext(message), plan);
+                    return;
+                }
             }
             if (!message.guild) {
                 const attachments = messageFiles(message);
