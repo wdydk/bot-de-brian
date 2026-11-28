@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { P } = require('../src/permissions');
-const { parseRoleCreation, requireConfiguredAdmin, createRequestedRole } = require('../src/ai-role-actions');
+const { parseRoleCreation, parseRoleAssignment, requireConfiguredAdmin, createRequestedRole } = require('../src/ai-role-actions');
 
 test('natural language creates an exact attachment-only role plan', () => {
     const plan = parseRoleCreation('<@123> hazme un role llamado perm y que tenga solo permiso de mandar imágenes', { botId: '123', requireAddress: true });
@@ -48,4 +48,17 @@ test('executor sets exact role bits and confirms only after Discord creation', a
     assert.match(replies[0].content,/Creé el rol/);
     await assert.rejects(createRequestedRole(ctx,{name:'bad',permissions:[P.Administrator]},cfg));
     assert.equal(created.length,1);
+});
+
+test('assignment parser accepts self and both mention orders, refuses ambiguity', () => {
+    const roleId = '310000000000000001', targetId = '210000000000000003', botId = '210000000000000002';
+    const r = '<@&' + roleId + '>', u = '<@' + targetId + '>', wake = '<@' + botId + '> ';
+    const opts = {botId, requireAddress:true};
+    assert.deepEqual(parseRoleAssignment(wake + 'dame el role ' + r, opts), {roleId,self:true});
+    assert.deepEqual(parseRoleAssignment('Oye Timmy, dale el rol ' + r + ' a ' + u, opts), {roleId,targetId});
+    assert.deepEqual(parseRoleAssignment('Timmy, asignale a ' + u + ' el rol ' + r, opts), {roleId,targetId});
+    assert.ok(parseRoleAssignment('Timmy dame el rol ' + r + ' y ' + r, opts).problem);
+    assert.ok(parseRoleAssignment('Timmy dame el rol ' + r + ' si gano', opts).problem);
+    assert.equal(parseRoleAssignment('dame el rol ' + r, opts), null);
+    assert.equal(parseRoleAssignment('Timmy no me des el rol ' + r, opts), null);
 });

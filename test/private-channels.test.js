@@ -26,6 +26,7 @@ function fixture(t) {
             P.CreatePublicThreads, P.ManageWebhooks, P.EmbedLinks, P.PinMessages, P.BypassSlowmode]),
         role(adminRole, 'Dirección', [P.Administrator])
     ];
+    roles.forEach((role, position) => { role.position = position; });
     const users = new Map([[owner, []], [bot, [adminRole]], [member, [membersRole, extraRole]],
         [outsider, [extraRole]], [admin, [adminRole]]].map(([id, roles]) =>
         [id, { user: { id, username: 'user' + id, bot: id === bot }, roles }]));
@@ -46,6 +47,12 @@ function fixture(t) {
         channels.push(data);
         return data;
     });
+    const put = t.mock.method(client.rest, 'put', async url => {
+        const match = new RegExp('^' + route + '/members/(\\d+)/roles/(\\d+)$').exec(url);
+        assert.ok(match, 'PUT inesperado ' + url);
+        const data = users.get(match[1]);
+        if (!data.roles.includes(match[2])) data.roles.push(match[2]);
+    });
     store.guild(guildId).staffPolicy = { mode: 'audit', admin: adminRole };
     const app = buildBot({ store, client, ai: { ask: async () => 'Respuesta informativa' } });
     t.after(async () => { await app.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -65,7 +72,7 @@ function fixture(t) {
             options: { get: key => key === 'pregunta' ? { value: question } : null, getAttachment: () => null },
             deferReply: async () => {}, editReply: chat.send });
     }
-    return { send, slash, post, guild, channels, roles, users, replies, cfg: store.guild(guildId), chat };
+    return { send, slash, post, put, guild, channels, roles, users, replies, cfg: store.guild(guildId), chat };
 }
 
 test('las dos órdenes de Brian crean canales con los permisos efectivos pedidos', async t => {
@@ -174,4 +181,20 @@ test('preguntas, citas y órdenes sin dirigirse a Timmy no disparan la creación
         'Timmy crea un canal privado llamado miembros solo para VIP', 'Timmy crea un canal privado para @Amigos sin permiso para escribir']) {
         assert.ok(parsePrivateChannel(text)?.problem, text);
     }
+});
+
+test('natural role assignment requires the configured Admin and preserves hierarchy', async t => {
+    const h = fixture(t);
+    const role = '<@&' + membersRole + '>';
+    const self = '<@' + bot + '> dame el role ' + role;
+    assert.match(await h.send(self, outsider), /Solo los miembros con el rol Admin/);
+    assert.match(await h.send(self, owner), /Solo los miembros con el rol Admin/);
+    assert.equal(h.put.mock.callCount(), 0);
+    assert.match(await h.send(self), /Asignado.*correctamente/);
+    assert.ok(h.users.get(admin).roles.includes(membersRole));
+    assert.match(await h.send('Oye Timmy, dale el rol ' + role + ' a <@' + outsider + '>'), /Asignado.*correctamente/);
+    assert.ok(h.users.get(outsider).roles.includes(membersRole));
+    assert.match(await h.send('>ask dame el rol <@&' + adminRole + '>'), /❌/);
+    assert.match(await h.send('Timmy, dale el rol ' + role + ' a <@' + owner + '>'), /❌/);
+    assert.equal(h.put.mock.callCount(), 2);
 });

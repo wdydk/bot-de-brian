@@ -9,7 +9,7 @@ const { UserError, cut, idOf, integer, duration, tokenize, render, ExpiringCache
 const { P, requirePermission, requireHierarchy, safeRole } = require('./src/permissions');
 const { isAdmin, canUse, canShow, BASIC } = require('./src/access');
 const { parsePrivateChannel, createPrivateChannel } = require('./src/private-channels');
-const { parseRoleCreation, requireConfiguredAdmin, createRequestedRole } = require('./src/ai-role-actions');
+const { parseRoleCreation, parseRoleAssignment, requireConfiguredAdmin, createRequestedRole } = require('./src/ai-role-actions');
 const { Rewards, boostTypes, installRewards } = require('./src/rewards');
 const { Birthdays } = require('./src/birthdays');
 const { BoosterRoles, instructions: roleInstructions } = require('./src/booster-roles');
@@ -214,6 +214,17 @@ function buildBot({ store, client, ai } = {}) {
             const cfg = store.guild(ctx.guild.id);
             if (!cfg.ai || tickets.get(ctx.channel.id) || cfg.verificationTickets[ctx.channel.id] || ctx.channel.isThread?.()) throw new UserError('Pídeme el rol desde un canal de texto con la IA habilitada, fuera de tickets e hilos.');
             return createRequestedRole(ctx, plan, cfg);
+        });
+    }
+    async function handleRoleAssignment(ctx, plan, {fromAsk=false}={}) {
+        if (!ctx.guild) throw new UserError('Pídeme el rol dentro del servidor donde quieres asignarlo.');
+        return channelCreations.run(ctx.guild.id, async () => {
+            const cfg = store.guild(ctx.guild.id);
+            if (!cfg.ai || tickets.get(ctx.channel.id) || cfg.verificationTickets[ctx.channel.id] || ctx.channel.isThread?.()) throw new UserError('Pídeme el rol desde un canal de texto con la IA habilitada, fuera de tickets e hilos.');
+            ctx.member = await requireConfiguredAdmin(ctx, cfg);
+            if (plan.problem) throw new UserError(plan.problem);
+            // Use the existing moderation dispatcher, permission checks, hierarchy and audit log.
+            return execute(ctx, 'role', [plan.self ? ctx.user.id : plan.targetId, plan.roleId, 'add'], {fromAsk, strictRoleAssignment:true});
         });
     }
     async function tryMusicRequest(ctx,text,{fromAsk=false}={}) {
@@ -435,6 +446,8 @@ function buildBot({ store, client, ai } = {}) {
         const attachments = ctx.isSlash ? [ctx.source.options.getAttachment('imagen')].filter(Boolean) : messageFiles(ctx.source);
         const text=ctx.rawArgs ?? args.join(' ');
         if (!attachments.length) {
+            const assignment = parseRoleAssignment(text, { botId: client.user?.id });
+            if (assignment) return handleRoleAssignment(ctx, assignment, {fromAsk:true});
             const rolePlan = parseRoleCreation(text, { botId: client.user?.id });
             if (rolePlan) return handleRoleCreation(ctx, rolePlan);
             const plan = parsePrivateChannel(text, { botId: client.user?.id });
@@ -747,10 +760,11 @@ function buildBot({ store, client, ai } = {}) {
         await ctx.reply(nick === 'reset' ? 'Apodo restablecido.' : 'Apodo actualizado.');
     });
     add('role', 'Añade o quita un rol sin privilegios', '>role @usuario @rol add|remove', { permission: P.ManageRoles, category: 'Moderación', params: [userParam(), { type: 8, name: 'rol', description: 'Rol sin privilegios', required: true }, textParam('accion', 'add o remove')] }, async (ctx, args) => {
-        const target = await getMember(ctx, args[0]); const role = await getRole(ctx, args[1]);
+        const target = await getMember(ctx, args[0], Boolean(ctx.strictRoleAssignment)); const role = await getRole(ctx, args[1], Boolean(ctx.strictRoleAssignment));
         const me = await botPermission(ctx, P.ManageRoles); safeRole(role, me, ctx.member);
         const cfg = store.guild(ctx.guild.id);
         guardCommunityRole(role, cfg);
+        if (ctx.strictRoleAssignment) guardEarnedRole(role, cfg);
         if (!isAdmin(ctx.member, ctx.guild) && rank(ctx.member,ctx.guild,policyOf(cfg)) !== 'mod' && !ctx.member.permissions.has(P.ManageRoles) &&
             cfg.autorole !== role.id && !Object.values(cfg.roleButtons).includes(role.id)) {
             throw new UserError('Con permisos delegados puedes gestionar los roles que un administrador ya habilitó como voluntarios o de bienvenida.');
@@ -758,7 +772,7 @@ function buildBot({ store, client, ai } = {}) {
         if (target.id !== ctx.user.id) requireHierarchy(ctx.member, target, me);
         if (!['add', 'remove'].includes(args[2])) throw new UserError('Usa add o remove.');
         await target.roles[args[2]](role, `Solicitado por ${ctx.user.id}`);
-        await ctx.reply('Rol actualizado.'); await log(ctx.guild, 'Rol actualizado', `${ctx.user.id}: ${args[2]} ${role.id} → ${target.id}`);
+        await ctx.reply(ctx.strictRoleAssignment ? 'Asignado <@&' + role.id + '> a <@' + target.id + '> correctamente.' : 'Rol actualizado.'); await log(ctx.guild, 'Rol actualizado', `${ctx.user.id}: ${args[2]} ${role.id} → ${target.id}`);
     });
     for (const name of ['lock', 'unlock']) add(name, name === 'lock' ? 'Bloquea el canal para @everyone' : 'Restaura el permiso anterior', `>${name}`, { permission: P.ManageChannels, category: 'Moderación' }, async ctx => {
         await ctx.reply(await protection.lock(ctx, ctx.channel, name === 'lock'));
@@ -885,7 +899,7 @@ function buildBot({ store, client, ai } = {}) {
             }
         };
     }
-    async function execute(ctx, name, args, {fromAsk=false}={}) {
+    async function execute(ctx, name, args, {fromAsk=false,strictRoleAssignment=false}={}) {
         if (stopping) return;
         const actual = aliases.get(name) || name;
         const d = commands.get(actual);
@@ -914,6 +928,11 @@ function buildBot({ store, client, ai } = {}) {
         if (!fromAsk) {
             if (cooldown.get(key)) throw new UserError('Espera un momento antes del siguiente comando.');
             cooldown.set(key, true);
+        }
+        if (strictRoleAssignment) {
+            if (actual !== 'role' || args[2] !== 'add') throw new UserError('Acción de rol inválida.');
+            ctx.member = await requireConfiguredAdmin(ctx, store.guild(ctx.guild.id));
+            ctx.strictRoleAssignment = true;
         }
         return d.handler(ctx, args);
     }
@@ -1007,6 +1026,11 @@ function buildBot({ store, client, ai } = {}) {
                 await execute(ctx, name, args); return;
             }
             if (!message.attachments?.size) {
+                const assignment = parseRoleAssignment(message.content, { botId: client.user?.id, requireAddress: true });
+                if (assignment) {
+                    await handleRoleAssignment(await makeContext(message), assignment);
+                    return;
+                }
                 const rolePlan = parseRoleCreation(message.content, { botId: client.user?.id, requireAddress: true });
                 if (rolePlan) {
                     await handleRoleCreation(await makeContext(message), rolePlan);
