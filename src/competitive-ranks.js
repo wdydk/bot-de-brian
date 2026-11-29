@@ -1,10 +1,12 @@
 'use strict';
 const {UserError}=require('./core');
 const {P,safeRole}=require('./permissions');
+const {guardCommunityRole,guardEarnedRole}=require('./delegation');
 const names=[...Array.from({length:5},(_,i)=>'Phase '+i),'Low','Mid','High','Weak','Stable','Strong'];
 const key=n=>n.toLowerCase();
 async function validateRole(guild,cfg,role,me){
     safeRole(role,me);
+    guardCommunityRole(role,{...cfg,delegatedRoles:cfg.delegatedRoles||{}});guardEarnedRole(role,cfg);
     if(role.permissions.bitfield!==0n)throw new UserError('El rol '+role.name+' debe tener cero permisos.');
     const reserved=[cfg.supportRole,cfg.autorole,cfg.tsb?.refereeRole,...Object.values(cfg.staffPolicy||{})];
     if(reserved.includes(role.id))throw new UserError('Un rol competitivo no puede ser un rol de administración o soporte.');
@@ -37,7 +39,6 @@ async function syncRankRoles(guild,store,s,uid,rank){
     const me=await guild.members.fetchMe({force:true});
     if(!me.permissions.has(P.ManageRoles))throw new UserError('Timmy necesita Gestionar roles.');
     await guild.channels.fetch();
-    const roles=await guild.roles.fetch();
     const member=await guild.members.fetch({user:uid,force:true});
     if(!member||member.user?.bot||member.manageable===false)throw new UserError('No puedo gestionar los roles de ese miembro por la jerarquía.');
     const mapping=rank?.phase!=null?await ensureRankRoles(guild,store,s):s.rankRoles||{};
