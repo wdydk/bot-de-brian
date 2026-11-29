@@ -4,7 +4,7 @@ const {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, ChannelType,
     EmbedBuilder, MessageFlags, RoleSelectMenuBuilder, StringSelectMenuBuilder
 } = require('discord.js');
-const { isAdmin } = require('./access');
+const { canConfigure } = require('./staff-policy');
 const { UserError } = require('./core');
 const { P } = require('./permissions');
 const { policyOf, savePolicy } = require('./staff-policy');
@@ -114,9 +114,9 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
         rows.push(row(button(ctx,'tsb-publishpanel','Publicar panel',ButtonStyle.Success),button(ctx,'tsb','Volver'),close));
     } else if (page === 'staffpolicy') {
         const p=policyOf(cfg);
-        card.setTitle('Jerarquía de Staff').setDescription('Staff: '+roleName(p.staff)+' · Mod: '+roleName(p.mod)+' · Admin: '+roleName(p.admin)+'\nAvisos: '+channelName(p.channel)+'\nModo: '+p.mode+' · Timeout: '+p.minutes+' min\nSolo el dueño puede modificar esta configuración. Usa /staffconfig o el panel web para editar whitelist y duración.');
-        if(ctx.user.id===ctx.guild.ownerId) {
-            for(const [key,label] of [['staff','Staff'],['mod','Mod'],['admin','Admin']]) rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx,'staff-'+key)).setPlaceholder('Elegir rol '+label)));
+        card.setTitle('Jerarquía de Staff').setDescription('Staff: '+roleName(p.staff)+' · Mod: '+roleName(p.mod)+' · Admin: '+roleName(p.admin)+'\nAvisos: '+channelName(p.channel)+'\nModo: '+p.mode+' · Timeout: '+p.minutes+' min\nEl dueño y el Admin designado pueden configurar Staff, Mod, avisos y sanciones. Solo el dueño cambia el rol Admin y la whitelist.');
+        if(canConfigure(ctx.member,ctx.guild,cfg)) {
+            for(const [key,label] of [['staff','Staff'],['mod','Mod'],['admin','Admin']].filter(([key])=>key!=='admin'||ctx.user.id===ctx.guild.ownerId)) rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx,'staff-'+key)).setPlaceholder('Elegir rol '+label)));
             rows.push(row(new ChannelSelectMenuBuilder().setCustomId(idFor(ctx,'staff-channel')).setPlaceholder('Elegir canal de avisos').addChannelTypes(ChannelType.GuildText)));
             rows.push(row(button(ctx,'staff-audit','Solo avisos'),button(ctx,'staff-enforce','Sancionar'),button(ctx,'staff-off','Apagar'),button(ctx,'home','Inicio')));
         }else rows.push(row(button(ctx,'home','Inicio'),close));
@@ -171,9 +171,9 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
         if (action === 'open') await i.deferReply({ flags: MessageFlags.Ephemeral });
         else await i.deferUpdate();
         const member = await i.guild.members.fetch({ user: userId, force: true });
-        const authorized = isAdmin(member, i.guild);
+        const authorized = canConfigure(member,i.guild,store.guild(guildId));
         if (!authorized || action === 'close') {
-            const content = authorized ? 'Panel cerrado.' : 'Solo el dueño o un administrador puede usar este panel.';
+            const content = authorized ? 'Panel cerrado.' : 'Solo el dueño o el rol Admin configurado puede usar este panel.';
             await i.editReply({ content, embeds: [], components: [] });
             return true;
         }
