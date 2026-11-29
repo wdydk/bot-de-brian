@@ -564,9 +564,27 @@ function buildBot({ store, client, ai } = {}) {
     add('roblox','Consulta un perfil público por ID','>roblox ID',{guild:false,category:'Utilidades',params:[textParam('id','ID numérico de Roblox')]},async(ctx,args)=>{
        const p=await roblox.profile(args[0]);return ctx.reply({embeds:[embed('Roblox · '+p.name,'Nombre: '+p.display+'\nCuenta creada: '+(p.created||'—')+'\nConexiones: '+(p.friends??'No disponible')+'\n'+p.url)]});
     });
-    add('robloxlink','Vincula o desvincula tu cuenta de Roblox','>robloxlink',{guild:false,category:'Utilidades',private:true},async ctx=>{
-        const origin=require('./src/web').publicOrigin();if(!origin||process.env.WEB_ENABLED!=='true'||!roblox.ready())throw new UserError('La consulta /roblox ID funciona sin vinculación; para vincular, el propietario del bot debe configurar ROBLOX_CLIENT_ID, ROBLOX_CLIENT_SECRET y la web.');
-        return privateReply(ctx,'Administra tu propia vinculación con Roblox en '+origin+'/roblox. Nunca compartas contraseñas ni cookies.');
+    add('robloxlink','Vincula o desvincula tu cuenta de Roblox','>robloxlink [usuario|verify|status|unlink]',{guild:false,category:'Utilidades',private:true,params:[textParam('usuario','Username de Roblox, verify, status o unlink',false)]},async (ctx,args)=>{
+        if(args.length>1)throw new UserError('Usa >robloxlink TU_USUARIO, verify, status o unlink.');
+        const input=args[0]?.trim(),action=input?.toLowerCase();
+        if(action==='status'){
+            const linked=roblox.linked(ctx.user.id);
+            return privateReply(ctx,linked?'Cuenta vinculada: https://www.roblox.com/users/'+linked.roblox+'/profile':'No tienes una cuenta Roblox vinculada.');
+        }
+        if(action==='unlink'){
+            roblox.unlink(ctx.user.id);
+            return privateReply(ctx,'Cuenta Roblox desvinculada y código cancelado. Puedes vincular otra cuenta.');
+        }
+        if(action==='verify'){
+            const p=await roblox.verifyBio(ctx.user.id);
+            return privateReply(ctx,'✅ Roblox verificado: **'+p.name+'** · https://www.roblox.com/users/'+p.id+'/profile\nYa puedes retirar el código de tu descripción e inscribirte con >tsb join.');
+        }
+        if(input){
+            const p=await roblox.beginBio(ctx.user.id,input);
+            return privateReply(ctx,'**Verificación Roblox · '+p.name+'**\n1. Abre https://www.roblox.com/users/'+p.id+'/profile\n2. Añade este texto exacto en una línea de tu descripción (About) y guarda:\n`'+p.code+'`\n3. Usa >robloxlink verify. El código caduca en 10 minutos.\nNo reemplaces toda tu biografía ni compartas contraseñas. Si Roblox no permite mostrar el texto, usa otro método de vinculación.');
+        }
+        const origin=require('./src/web').publicOrigin();
+        return privateReply(ctx,'**Vinculación Roblox por descripción**\n>robloxlink TU_USUARIO — recibir código\n>robloxlink verify — comprobar descripción\n>robloxlink status — ver cuenta vinculada\n>robloxlink unlink — desvincular\nTambién puedes usar /robloxlink con la opción usuario.'+(origin&&process.env.WEB_ENABLED==='true'&&roblox.ready()?'\nAlternativa OAuth: '+origin+'/roblox':'')+'\nNunca compartas contraseñas ni cookies.');
     });
     add('translate','Detecta idioma y traduce texto suministrado','>translate es|en|pt|fr|zh|ja|ko|de texto',{guild:false,category:'IA',private:true,params:[textParam('idioma','Idioma destino'),textParam('texto','Texto a traducir')]},async(ctx,args)=>{
         if(!ctx.guild && process.env.AI_DM_ENABLED==='false')throw new UserError('El administrador desactivó la IA por DM.');
