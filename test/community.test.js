@@ -624,6 +624,7 @@ test('niveles se preparan al guardar, crean una vez los cinco roles y conservan 
 });
 test('una colisión de rol, un panel robado, permisos revocados y un borrador desactualizado no activan niveles', async t => {
     const h = communityGuild(t), mod = h.mod;
+    h.cfg.staffPolicy={mode:'off',admin:ids.role};
     const prepare = async who => {
         const first = await h.start(who, 'levels');
         let page = await h.click(who, first, 'Activar Niveles');
