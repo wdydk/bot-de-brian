@@ -9,6 +9,8 @@ const { UserError, cut, idOf, integer, duration, tokenize, render, ExpiringCache
 const { P, requirePermission, requireHierarchy, safeRole } = require('./src/permissions');
 const { isAdmin, canUse, canShow, BASIC } = require('./src/access');
 const { parsePrivateChannel, createPrivateChannel } = require('./src/private-channels');
+const { parseAdminBuild, executeAdminBuild } = require('./src/admin-build');
+const { Competitive } = require('./src/competitive');
 const { parseRoleCreation, parseRoleAssignment, requireConfiguredAdmin, createRequestedRole } = require('./src/ai-role-actions');
 const { Rewards, boostTypes, installRewards } = require('./src/rewards');
 const { Birthdays } = require('./src/birthdays');
@@ -100,6 +102,7 @@ function buildBot({ store, client, ai } = {}) {
     const verification = new Verification(store, tickets, log);
     const protection = new Protection(store, log, assignWelcomeRole);
     const roblox=new (require('./src/roblox-integration').Roblox)(store);
+    const competitive=new Competitive(store,roblox);
     const utilityCenter=new (require('./src/utility-center').UtilityCenter)(ai);
     const voiceMaster=new (require('./src/voice-master').VoiceMaster)(store);
     const socialCenter=new (require('./src/social-center').SocialCenter)(store);
@@ -196,6 +199,14 @@ function buildBot({ store, client, ai } = {}) {
                 }
             }
         }
+    }
+    async function handleAdminBuild(ctx,plan) {
+        if(!ctx.guild)throw new UserError('Usa esta acción en el servidor.');
+        return channelCreations.run(ctx.guild.id,async()=>{
+            const cfg=store.guild(ctx.guild.id);
+            if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('Usa un canal normal con la IA habilitada.');
+            return executeAdminBuild(ctx,plan,cfg);
+        });
     }
     async function handlePrivateChannel(ctx, plan) {
         if (!ctx.guild) throw new UserError('Pídeme el canal dentro del servidor donde quieres crearlo.');
@@ -404,7 +415,7 @@ function buildBot({ store, client, ai } = {}) {
         const result=await require('./src/official-community').run({client,store,ctx,defs:definitions,origin:publicOrigin(process.env),args,runtime:officialRuntime});
         return privateReply(ctx,result);
     });
-    const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community });
+    const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive });
     installAudit(client,store);
     installRewards({ add, optConfig, getChannel, rewards, store, studio, saveConfig: community.save, privateReply });
     add('ping', 'Comprueba conexión y latencia', '>ping', { guild: false }, async ctx => ctx.reply(`🏓 Pong • Gateway: ${client.ws.ping} ms`));
@@ -453,6 +464,9 @@ function buildBot({ store, client, ai } = {}) {
         const attachments = ctx.isSlash ? [ctx.source.options.getAttachment('imagen')].filter(Boolean) : messageFiles(ctx.source);
         const text=ctx.rawArgs ?? args.join(' ');
         if (!attachments.length) {
+            if (/^tsb(?:\s|$)/i.test(text.trim())) return competitive.run(ctx,tokenize(text.trim()).slice(1));
+            const build = parseAdminBuild(text,{botId:client.user?.id});
+            if(build)return handleAdminBuild(ctx,build);
             const assignment = parseRoleAssignment(text, { botId: client.user?.id });
             if (assignment) return handleRoleAssignment(ctx, assignment, {fromAsk:true});
             const rolePlan = parseRoleCreation(text, { botId: client.user?.id });
@@ -1055,9 +1069,12 @@ function buildBot({ store, client, ai } = {}) {
                     if (args.length !== 1 || !['on','off'].includes(args[0].toLowerCase())) throw new UserError('Usa >filtros on u off.');
                     return await ctx.reply(ai.setCreatorCasual(ctx.user.id,args[0].toLowerCase()==='off'));
                 }
+                if(name==='tsb')return await competitive.run(ctx,args);
                 await execute(ctx, name, args); return;
             }
             if (!message.attachments?.size) {
+                const build = parseAdminBuild(message.content,{botId:client.user?.id,requireAddress:true});
+                if(build){await handleAdminBuild(await makeContext(message),build);return;}
                 const assignment = parseRoleAssignment(message.content, { botId: client.user?.id, requireAddress: true });
                 if (assignment) {
                     await handleRoleAssignment(await makeContext(message), assignment);
