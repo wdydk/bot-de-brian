@@ -11,10 +11,12 @@ const { policyOf, savePolicy } = require('./staff-policy');
 const { botRoleInfo, autoModInfo } = require('./moderation');
 const { greetings } = require('./templates');
 const { sections: communitySections } = require('./community-setup');
+const { state:tsbState } = require('./competitive');
 
 const sections = [
     { value: 'moderation', label: 'Moderación', description: 'Baneos, roles, antispam y canal de registros' },
     ...communitySections,
+    {value:'tsb',label:'TSB Competitive',description:'Fases, árbitros, clasificación y combates'},
     { value: 'autorole', label: 'Autorrol de bienvenida', description: 'Entrega un rol automáticamente al entrar' },
     {value:'staffpolicy',label:'Jerarquía de Staff',description:'Staff, Mod, Admin, avisos y protección'},
     { value: 'tickets', label: 'Tickets', description: 'Categoría, equipo de soporte y panel publicado' },
@@ -86,6 +88,19 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
         rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx, 'set-autorole')).setPlaceholder('Elegir rol automático')));
         if (cfg.autorole) rows.push(row(button(ctx, 'remove-autorole', 'Desactivar autorrol', ButtonStyle.Danger)));
         rows.push(row(button(ctx, 'home', 'Inicio'), close));
+    } else if (page === 'tsb') {
+        const s=tsbState(cfg);
+        card.setTitle('TSB Competitive').setDescription([
+            'Estado: **'+(s.enabled?'Activado':'Desactivado')+'**',
+            'Árbitros: '+roleName(s.refereeRole),'Canal de clasificación: '+channelName(s.channelId),
+            'Jugadores inscritos: '+Object.keys(s.players).length,
+            '', 'Phase 0 (élite) → Phase 4 (principiante). Subrangos Low, Mid, High.',
+            'Inscripción: >tsb join · Resultados: >tsb score @a @b 10-7',
+            'Publica o actualiza la tabla con >tsb publish.'
+        ].join('\n'));
+        rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx,'tsb-referee')).setPlaceholder('Elegir rol árbitro')));
+        rows.push(row(new ChannelSelectMenuBuilder().setCustomId(idFor(ctx,'tsb-channel')).setPlaceholder('Elegir canal de top').addChannelTypes(ChannelType.GuildText)));
+        rows.push(row(button(ctx,s.enabled?'tsb-off':'tsb-on',s.enabled?'Desactivar':'Activar',ButtonStyle.Primary),button(ctx,'home','Inicio'),close));
     } else if (page === 'staffpolicy') {
         const p=policyOf(cfg);
         card.setTitle('Jerarquía de Staff').setDescription('Staff: '+roleName(p.staff)+' · Mod: '+roleName(p.mod)+' · Admin: '+roleName(p.admin)+'\nAvisos: '+channelName(p.channel)+'\nModo: '+p.mode+' · Timeout: '+p.minutes+' min\nSolo el dueño puede modificar esta configuración. Usa /staffconfig o el panel web para editar whitelist y duración.');
@@ -127,7 +142,7 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
     return { content: notice || null, embeds: [card], components: rows, allowedMentions: { parse: [] } };
 }
 
-function installSetup({ add, store, getRole, setLogChannel, setAutorole, community }) {
+function installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive }) {
     add('setup', 'Configura la moderación y consulta los módulos del servidor', '>setup',
         { adminOnly: true, private: true, category: 'Configuración' }, async ctx => {
             if (ctx.isSlash) return ctx.reply(setupPage(ctx, store.guild(ctx.guild.id)));
@@ -180,6 +195,13 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
             await setAutorole(ctx, action === 'remove-autorole' ? 'off' : i.values[0]);
             page = 'autorole';
             notice = action === 'remove-autorole' ? 'Autorrol desactivado.' : 'Autorrol guardado correctamente.';
+        }
+        if (['tsb-referee','tsb-channel','tsb-on','tsb-off'].includes(action)) {
+            if(action==='tsb-referee'&&i.isRoleSelectMenu())await competitive.configure(ctx,'refereeRole',i.values[0]);
+            else if(action==='tsb-channel'&&i.isChannelSelectMenu())await competitive.configure(ctx,'channelId',i.values[0]);
+            else if(['tsb-on','tsb-off'].includes(action)&&i.isButton())await competitive.configure(ctx,'enabled',action==='tsb-on');
+            else throw new UserError('Control TSB inválido.');
+            page='tsb';notice='Configuración TSB guardada.';
         }
         const change = /^(bans|spam|ai)-(on|off)$/.exec(action);
         if (change && i.isButton()) {
