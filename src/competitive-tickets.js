@@ -1,9 +1,11 @@
 'use strict';
 const {EmbedBuilder,ActionRowBuilder,ButtonBuilder,ButtonStyle,ModalBuilder,TextInputBuilder,TextInputStyle,ChannelType,MessageFlags}=require('discord.js');
 const {UserError,Serial,ExpiringCache}=require('./core');
+const {randomUUID}=require('node:crypto');
 const {P}=require('./permissions');
 const {state,phaseLabel}=require('./competitive');
 const {downloadAttachment}=require('./attachments');
+const topProof=require('./competitive-top-proof');
 const labels={challenge:'Retar a un Top',report:'Reportar jugador o incidente',proof:'Verificar resultado de un set'};
 const row=(...x)=>new ActionRowBuilder().addComponents(x);
 const button=(id,label,style=ButtonStyle.Secondary)=>new ButtonBuilder().setCustomId('tm:tsbticket:'+id).setLabel(label).setStyle(style);
@@ -47,6 +49,12 @@ class CompetitiveTickets{
         this.store.patchGuild(guild.id,{tsb:{...s,ticketPanelMessage:m.id}});
     }
     async resolve(guild,s,input){
+        const top=/^(?:top\s*#?\s*|#)([1-9]|10)$/iu.exec(input.trim());
+        if(top){
+            const matches=Object.entries(s.players).filter(([,p])=>p.position===Number(top[1]));
+            if(matches.length!==1)throw new UserError('Ese puesto no tiene un jugador verificado único.');
+            return matches[0][0];
+        }
         try{return this.competitive.resolve(s,input.trim());}
         catch(error){
             const query=input.trim().replace(/^@/u,'').toLowerCase();
@@ -113,17 +121,36 @@ class CompetitiveTickets{
     context(ctx,t){
         const s=this.competitive.verified(state(this.store.guild(ctx.guild.id)));
         const p=s.players[t.ownerId],q=s.players[t.targetId];
-        return JSON.stringify({tipo:t.category,solicitante:t.ownerId,rango:p?phaseLabel(p):'Sin perfil vigente',rival:t.targetId,rangoRival:q?phaseLabel(q):'Sin perfil vigente',puesto:q?.position||null,estadoReto:t.challengeStatus||'waiting',estadoPrueba:t.evidence?.status||null});
+        return JSON.stringify({tipo:t.category,solicitante:t.ownerId,rango:p?phaseLabel(p):'Sin perfil vigente',rival:t.targetId,rangoRival:q?phaseLabel(q):'Sin perfil vigente',puesto:q?.position||null,puestoSolicitante:p?.position||null,puestoSolicitado:t.topClaim?.bp??q?.position??null,marcadorDeclarado:t.score,decisionPuestos:t.evidence?.topDecision||null,estadoReto:t.challengeStatus||'waiting',estadoPrueba:t.evidence?.status||null});
+    }
+    async reviewTop(ctx,score){
+        return this.serial.run(ctx.channel.id,()=>this.competitive.serial.run(ctx.guild.id,async()=>{
+            const t=this.tickets.get(ctx.channel.id),s=state(this.store.guild(ctx.guild.id));
+            if(!t?.competitive||t.guildId!==ctx.guild.id||!['tsb-proof','tsb-challenge'].includes(t.category)||!['pending','approved'].includes(t.evidence?.status)||t.evidence.topDecision)throw new UserError('No hay una prueba competitiva pendiente de decidir puestos.');
+            if(t.category==='tsb-challenge'&&t.challengeStatus!=='accepted')throw new UserError('El reto debe estar aceptado.');
+            await this.competitive.referee(ctx,s);
+            if([t.ownerId,t.targetId].includes(ctx.user.id))throw new UserError('Otro árbitro debe revisar tu combate.');
+            if(this.tickets.get(ctx.channel.id)!==t)throw new UserError('El ticket ya no existe.');
+            const valid=this.competitive.verified(s);
+            const claim=t.topClaim||t.evidence.topPlan||topProof.snapshot(valid,t);
+            const p=topProof.plan(s,t,claim,score||t.score);
+            topProof.plan(valid,t,claim,p.score);
+            const old=t.evidence;
+            t.evidence={...old,topPlan:p,topToken:randomUUID()};
+            try{this.store.save();}catch(e){t.evidence=old;throw e;}
+            return ctx.reply({embeds:[new EmbedBuilder().setColor(0xe8b44f).setTitle('Revisar cambio de puestos').setDescription(topProof.describe(p))],
+                components:[row(button('approve:'+old.messageId+':'+t.evidence.topToken,'Confirmar puestos',ButtonStyle.Success))],allowedMentions:noMentions});
+        }));
     }
     async handle(i){
         if(!i.customId?.startsWith('tm:tsbticket:'))return false;
         if(!i.guild)throw new UserError('Usa el panel dentro del servidor.');
-        const [, ,action,arg]=i.customId.split(':'),guild=i.guild;
+        const [, ,action,arg,token]=i.customId.split(':'),guild=i.guild;
         if(action==='open'&&i.isButton()&&Object.hasOwn(labels,arg)){
             const s=state(this.store.guild(guild.id));
             if(!s.enabled||s.ticketPanelChannel!==i.channelId||s.ticketPanelMessage!==i.message.id)throw new UserError('Usa el panel competitivo actualizado.');
             const modal=new ModalBuilder().setCustomId('tm:tsbticket:form:'+arg).setTitle(labels[arg]);
-            modal.addComponents(row(new TextInputBuilder().setCustomId('target').setLabel(arg==='report'?'Usuario o incidente':'Discord o username de Roblox rival').setStyle(TextInputStyle.Short).setMaxLength(100)));
+            modal.addComponents(row(new TextInputBuilder().setCustomId('target').setLabel(arg==='report'?'Usuario o incidente':'Rival: Discord, Roblox o Top #1').setStyle(TextInputStyle.Short).setMaxLength(100)));
             if(arg==='proof')modal.addComponents(row(new TextInputBuilder().setCustomId('score').setLabel('Marcador tú-rival (ej. 10-7)').setStyle(TextInputStyle.Short).setMaxLength(5)));
             modal.addComponents(row(new TextInputBuilder().setCustomId('detail').setLabel('Explica tu solicitud').setStyle(TextInputStyle.Paragraph).setMinLength(3).setMaxLength(500)));
             await i.showModal(modal);return true;
@@ -145,6 +172,7 @@ class CompetitiveTickets{
                     const valid=this.competitive.verified(state(this.store.guild(guild.id)));
                     if(!valid.enabled)throw new UserError('TSB está desactivado.');
                     t.challenge=validateChallenge(valid,t.ownerId,t.targetId);
+                    t.topClaim=topProof.snapshot(valid,t);
                 }
                 t.challengeStatus=action==='accept'?'accepted':'declined';
                 t.respondedAt=Date.now();
@@ -156,19 +184,40 @@ class CompetitiveTickets{
         }
         if((action==='approve'||action==='reject')&&i.isButton()){
             await i.deferReply({flags:MessageFlags.Ephemeral});
-            await this.serial.run(i.channelId,async()=>{
-                const t=this.tickets.get(i.channelId),s=state(this.store.guild(guild.id));
-                if(!t?.competitive||t.guildId!==guild.id||t.evidence?.messageId!==arg||t.evidence.status!=='pending')throw new UserError('Esta prueba ya no está pendiente.');
+            await this.serial.run(i.channelId,()=>this.competitive.serial.run(guild.id,async()=>{
+                const t=this.tickets.get(i.channelId),cfg=this.store.guild(guild.id),s=state(cfg);
+                if(!t?.competitive||t.guildId!==guild.id||t.evidence?.messageId!==arg||t.evidence.topDecision||
+                    !(t.evidence.status==='pending'||action==='approve'&&t.evidence.status==='approved'&&t.evidence.topPlan))throw new UserError('Esta prueba ya no está pendiente.');
                 await this.competitive.referee({guild,user:i.user},s);
                 if(i.user.id===t.ownerId||i.user.id===t.targetId)throw new UserError('Otro árbitro debe revisar una prueba de tu propio combate.');
-                const previous=t.evidence;
-                t.evidence={...previous,status:action==='approve'?'approved':'rejected',reviewer:i.user.id,reviewedAt:Date.now()};
-                try{this.store.save();}catch(e){t.evidence=previous;throw e;}
+                if(this.tickets.get(i.channelId)!==t)throw new UserError('El ticket ya no existe.');
+                const isTop=['tsb-proof','tsb-challenge'].includes(t.category);
+                const previous=t.evidence,oldState=cfg.tsb;
+                let decision=null;
+                if(action==='approve'&&isTop){
+                    if(!previous.topPlan){
+                        await i.editReply({content:'Antes de aprobar los puestos, revisa el marcador con >tsb swap '+(t.score||'<marcador real>')+' (orden solicitante-rival). Se mostrará una confirmación con los puestos exactos.'});return;
+                    }
+                    if(t.category==='tsb-challenge'&&t.challengeStatus!=='accepted')throw new UserError('El reto debe estar aceptado.');
+                    if(!previous.topToken||token!==previous.topToken)throw new UserError('Esta vista previa ya no es vigente. Usa >tsb swap para revisar los puestos actuales.');
+                    const claim=previous.topPlan,valid=this.competitive.verified(s);
+                    topProof.plan(valid,t,claim,claim.score);
+                    decision=topProof.plan(s,t,claim,claim.score);
+                    cfg.tsb=topProof.apply(s,decision,i.user.id,i.channelId,arg);
+                }
+                t.evidence={...previous,status:action==='approve'?'approved':'rejected',reviewer:i.user.id,reviewedAt:Date.now(),...(decision?{topDecision:decision}:{})};
+                try{this.store.save();}catch(e){t.evidence=previous;cfg.tsb=oldState;throw e;}
+                let warning='';
+                if(decision?.swap){
+                    try{await this.competitive.publish({guild,user:i.user},cfg.tsb);}
+                    catch{warning=' Los puestos se guardaron, pero no pude actualizar el mensaje de Discord. Usa >tsb publish.';}
+                }
                 const result=action==='approve'?'Prueba aceptada':'Prueba rechazada';
                 await i.message.edit({components:[]}).catch(()=>{});
-                await i.channel.send({content:result+' por <@'+i.user.id+'>. '+(action==='approve'?'Si corresponde, registra el resultado oficial con /tsb score; esta decisión no cambia puntos ni puestos.':'El solicitante puede aportar otra prueba.'),allowedMentions:noMentions});
-                await i.editReply({content:result+'.'});
-            });return true;
+                const message=decision?(decision.swap?'**Puestos intercambiados**\n<@'+decision.a+'>: #'+decision.ap+' → #'+decision.bp+'\n<@'+decision.b+'>: #'+decision.bp+' → #'+decision.ap:decision.reason+' No se cambiaron puestos.')+'\nLas fases y estadísticas se conservan. Si aún no registraste la partida, usa /tsb score una sola vez.':action==='approve'?'Evidencia aprobada. No se modificaron puestos.':'El solicitante puede aportar otra prueba.';
+                await i.channel.send({content:result+' por <@'+i.user.id+'>.\n'+message+warning,allowedMentions:noMentions});
+                await i.editReply({content:result+'.'+warning});
+            }));return true;
         }
         throw new UserError('Control competitivo inválido.');
     }
@@ -206,6 +255,7 @@ class CompetitiveTickets{
                 reason:'Ticket competitivo solicitado por '+uid});
             const t={competitive:true,guildId:guild.id,ownerId:uid,category:'tsb-'+kind,refereeRole:ref.id,targetId:target,
                 summary:'Objetivo: '+input+'\n'+(score?'Marcador declarado: '+score+'\n':'')+detail,score,challenge,claimedBy:null,aiActive:Boolean(cfg.ai),createdAt:Date.now(),videoCount:0};
+            if(kind==='proof')t.topClaim=topProof.snapshot(valid,t);
             this.store.data.tickets[channel.id]=t;
             try{this.store.save();}catch(e){delete this.store.data.tickets[channel.id];await channel.delete().catch(()=>{});throw e;}
             const e=new EmbedBuilder().setColor(0x5865f2).setTitle(labels[kind]).setDescription(t.summary)
@@ -228,15 +278,19 @@ class CompetitiveTickets{
             }
             const files=[...message.attachments.values()],video=files.find(f=>/\.mp4$/iu.test(f.name||''));
             if(t.evidence?.messageId===message.id)return true;
+            if(t.evidence?.topDecision){await message.channel.send({content:'Este caso ya tiene una decisión sobre puestos. Abre un nuevo ticket para otro combate.',allowedMentions:noMentions});return true;}
             if(t.evidence?.status==='pending'){
                 await message.channel.send({content:'Ya hay una prueba pendiente. El árbitro debe resolverla antes de registrar otra.',allowedMentions:noMentions});return true;
             }
             const prev=t.evidence;
             t.evidence={messageId:message.id,status:'pending',submittedAt:Date.now(),kind:video?'video':'adjuntos'};
+            if(t.category==='tsb-proof'&&t.score){
+                try{const s=state(this.store.guild(message.guild.id)),valid=this.competitive.verified(s),claim=t.topClaim||topProof.snapshot(valid,t);topProof.plan(valid,t,claim,t.score);t.evidence.topPlan=topProof.plan(s,t,claim,t.score);t.evidence.topToken=randomUUID();}catch{}
+            }
             try{this.store.save();}catch(e){t.evidence=prev;throw e;}
             try{await message.channel.send({content:'<@&'+t.refereeRole+'> Prueba recibida. Revisen el mensaje original y decidan si es suficiente.',
-                embeds:[new EmbedBuilder().setColor(0xe8b44f).setTitle('Evidencia pendiente').setDescription('[Abrir prueba]('+message.url+')')],
-                components:[row(button('approve:'+message.id,'Aceptar prueba',ButtonStyle.Success),button('reject:'+message.id,'Rechazar prueba',ButtonStyle.Danger))],
+                embeds:[new EmbedBuilder().setColor(0xe8b44f).setTitle('Evidencia pendiente').setDescription('[Abrir prueba]('+message.url+')'+(['tsb-proof','tsb-challenge'].includes(t.category)?'\n\n'+topProof.describe(t.evidence.topPlan):''))],
+                components:[row(button('approve:'+message.id+(t.evidence.topToken?':'+t.evidence.topToken:''),t.evidence.topPlan?.swap?'Aceptar e intercambiar':'Aceptar prueba',ButtonStyle.Success),button('reject:'+message.id,'Rechazar prueba',ButtonStyle.Danger))],
                 allowedMentions:{parse:[],roles:[t.refereeRole]}});}catch(e){t.evidence=prev;this.store.save();throw e;}
             const cfg=this.store.guild(message.guild.id);
             if(!video||!/^analizar\s+video[.!]?$/iu.test(message.content.trim())||!cfg.ai||!t.aiActive)return true;
