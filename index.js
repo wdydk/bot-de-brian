@@ -11,6 +11,7 @@ const { isAdmin, canUse, canShow, BASIC } = require('./src/access');
 const { parsePrivateChannel, createPrivateChannel } = require('./src/private-channels');
 const { parseAdminBuild, executeAdminBuild } = require('./src/admin-build');
 const { Competitive } = require('./src/competitive');
+const { ProfileSetup } = require('./src/competitive-profile');
 const { parseRoleCreation, parseRoleAssignment, requireConfiguredAdmin, createRequestedRole } = require('./src/ai-role-actions');
 const { Rewards, boostTypes, installRewards } = require('./src/rewards');
 const { Birthdays } = require('./src/birthdays');
@@ -103,6 +104,7 @@ function buildBot({ store, client, ai } = {}) {
     const protection = new Protection(store, log, assignWelcomeRole);
     const roblox=new (require('./src/roblox-integration').Roblox)(store);
     const competitive=new Competitive(store,roblox);
+    const profileSetup=new ProfileSetup(competitive,roblox,client);
     const utilityCenter=new (require('./src/utility-center').UtilityCenter)(ai);
     const voiceMaster=new (require('./src/voice-master').VoiceMaster)(store);
     const socialCenter=new (require('./src/social-center').SocialCenter)(store);
@@ -1087,7 +1089,11 @@ function buildBot({ store, client, ai } = {}) {
                     if (args.length !== 1 || !['on','off'].includes(args[0].toLowerCase())) throw new UserError('Usa >filtros on u off.');
                     return await ctx.reply(ai.setCreatorCasual(ctx.user.id,args[0].toLowerCase()==='off'));
                 }
-                if(name==='tsb')return await competitive.run(ctx,args);
+                if(['tsb','profile','phase'].includes(name)){
+                    if(!ctx.guild||ctx.channel.isThread?.())throw new UserError('Usa estos comandos en un canal normal del servidor.');
+                    if(name==='profile')return await profileSetup.open(ctx,args);
+                    return await competitive.run(ctx,name==='phase'?['phase',...args]:args);
+                }
                 await execute(ctx, name, args); return;
             }
             if (!message.attachments?.size) {
@@ -1170,6 +1176,7 @@ function buildBot({ store, client, ai } = {}) {
     });
     client.on('interactionCreate', async interaction => {
         try {
+            if(await profileSetup.handle(interaction))return;
             if (interaction.isButton() && interaction.customId.startsWith('tm:bulkrole:')) {
                 await interaction.deferReply({flags:MessageFlags.Ephemeral});
                 const match = /^tm:bulkrole:([a-f0-9-]{36}):(confirm|cancel)$/u.exec(interaction.customId);
