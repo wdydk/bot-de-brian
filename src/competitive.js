@@ -3,6 +3,7 @@ const {randomUUID}=require('node:crypto');
 const {EmbedBuilder,escapeMarkdown}=require('discord.js');
 const {UserError,Serial}=require('./core');
 const {isAdmin}=require('./access');
+const {ensureRankRoles,syncRankRoles}=require('./competitive-ranks');
 const PHASES=['Elite','Avanzado','Intermedio','Aprendiz','Principiante'];
 const subranks=['low','mid','high'];
 const id=/^\d{17,20}$/u;
@@ -57,9 +58,23 @@ class Competitive{
             if(!isAdmin(member,ctx.guild))throw new UserError('Solo administradores configuran TSB.');
             const s=state(this.store.guild(ctx.guild.id));
             if(key==='enabled')s.enabled=Boolean(value);
+            else if(key==='challengePhase'){
+                if(!/^[0-4]$/u.test(String(value)))throw new UserError('Phase mínima inválida.');
+                s.challengePhase=Number(value);
+            }else if(key==='ticketCategory'||key==='ticketPanelChannel'){
+                const {ChannelType}=require('discord.js');
+                const ch=await ctx.guild.channels.fetch(value);
+                if(!ch||ch.type!==(key==='ticketCategory'?ChannelType.GuildCategory:ChannelType.GuildText))throw new UserError('Selecciona el tipo de canal correcto.');
+                if(key==='ticketPanelChannel'&&s[key]!==ch.id)s.ticketPanelMessage=null;
+                s[key]=ch.id;
+            }else if(key==='rankRoles'){
+                await ensureRankRoles(ctx.guild,this.store,s);
+            }
             else if(key==='refereeRole'){
                 const role=await ctx.guild.roles.fetch(value,{force:true});
                 if(!role||role.id===ctx.guild.id||role.managed)throw new UserError('Elige un rol normal de árbitro.');
+                if(s.refereeRole!==role.id&&Object.values(this.store.data?.tickets||{}).some(t=>t.competitive&&t.guildId===ctx.guild.id))throw new UserError('Cierra los tickets competitivos abiertos antes de cambiar el rol Referee.');
+                if(Object.values(s.rankRoles||{}).includes(role.id))throw new UserError('No uses un rol de rango como Referee.');
                 s.refereeRole=role.id;
             }else if(key==='channelId'){
                 const ch=await ctx.guild.channels.fetch(value);
@@ -143,11 +158,43 @@ class Competitive{
         return this.serial.run(ctx.guild.id,async()=>{
             let s=state(this.store.guild(ctx.guild.id));
             const action=(args[0]||'help').toLowerCase(), rest=args.slice(1);
-            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb score\nAdmins: >tsb publish. Configura canales y árbitros en /setup.');
+            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb score\nÁrbitros: >tsb syncroles @usuario. Admins: >tsb publish y /setup. Dueño: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
             if(!s.enabled&&action!=='leave')throw new UserError('Activa TSB Competitive en /setup.');
             const save=()=>this.store.patchGuild(ctx.guild.id,{tsb:s});
             const refresh=()=>this.publish(ctx,s).catch(()=>{});
+            const sync=async(uid,rank)=>{try{await syncRankRoles(ctx.guild,this.store,s,uid,rank);return '';}catch(e){return ' Rango guardado, pero no pude sincronizar los roles de Discord. Revisa permisos y usa >tsb syncroles @usuario.';}};
             const get=uid=>{if(!id.test(uid||'')||!Object.hasOwn(s.players,uid))throw new UserError('El jugador debe crear su perfil con >profile.');return s.players[uid];};
+            if(action==='syncroles'){
+                await this.referee(ctx,s);
+                if(rest.length!==1)throw new UserError('Uso: >tsb syncroles @usuario.');
+                const uid=this.resolve(s,rest[0]),p=get(uid);
+                if(this.roblox.linked(uid)?.roblox!==p.roblox)throw new UserError('Perfil sin vínculo válido.');
+                await syncRankRoles(ctx.guild,this.store,s,uid,p);
+                return ctx.reply('Roles competitivos sincronizados.');
+            }
+            if(['reset','clearboard','deletematch'].includes(action)){
+                if(ctx.user.id!==ctx.guild.ownerId)throw new UserError('Solo el dueño del servidor puede borrar registros competitivos.');
+                if(rest.at(-1)!=='CONFIRMAR'||rest.length!==(action==='clearboard'?1:2))throw new UserError('Confirma la operación: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
+                const players={...s.players};let matches=s.matches,removed=[];let uid;
+                if(action==='clearboard'){
+                    for(const [id,p] of Object.entries(players))players[id]={...p,position:null};
+                }else if(action==='reset'){
+                    uid=this.resolve(s,rest[0]);delete players[uid];removed=matches.filter(m=>m.a===uid||m.b===uid);
+                }else{
+                    if(!/^[a-f0-9-]{8,36}$/iu.test(rest[0]))throw new UserError('Usa el ID de la partida (mínimo 8 caracteres).');
+                    removed=matches.filter(m=>m.id.startsWith(rest[0].toLowerCase()));
+                    if(removed.length!==1)throw new UserError('No encontré una partida única en el historial conservado.');
+                }
+                if(removed.length){
+                    const ids=new Set(removed.map(m=>m.id));matches=matches.filter(m=>!ids.has(m.id));
+                    for(const m of removed)for(const id of [m.a,m.b])if(players[id]){
+                        const p=players[id],field=m.winner===id?'wins':'losses';players[id]={...p,[field]:Math.max(0,p[field]-1)};
+                    }
+                }
+                s={...s,players,matches,audit:[...(s.audit||[]),{action,by:ctx.user.id,target:rest[0],at:Date.now()}].slice(-100)};save();await refresh();
+                let warning='';if(uid&&Object.keys(s.rankRoles||{}).length){try{await syncRankRoles(ctx.guild,this.store,s,uid,null);}catch{warning=' No pude retirar los roles de Discord; revísalos manualmente.';}}
+                return ctx.reply((action==='clearboard'?'Top 10 vaciado. Perfiles, rangos y resultados conservados.':action==='reset'?'Perfil competitivo eliminado. Roblox sigue vinculado. Se retiraron '+removed.length+' partidas del historial conservado.':'Partida eliminada y estadísticas corregidas.')+warning);
+            }
             if(action==='join')return ctx.reply('Usa >profile para verificar Roblox y crear tu perfil. Solo los árbitros pueden añadirte al top.');
             if(action==='add'||action==='remove'){
                 await this.referee(ctx,s);
@@ -164,7 +211,7 @@ class Competitive{
             }
             if(action==='leave'){
                 if(rest.length)throw new UserError('Uso: >tsb leave.');
-                const players={...s.players};delete players[ctx.user.id];s={...s,players,matches:s.matches.filter(m=>m.a!==ctx.user.id&&m.b!==ctx.user.id)};save();await refresh();return ctx.reply('Saliste de la clasificación y retiré tus partidas del historial almacenado.');
+                const players={...s.players};delete players[ctx.user.id];s={...s,players,matches:s.matches.filter(m=>m.a!==ctx.user.id&&m.b!==ctx.user.id)};save();await refresh();let warning='';if(Object.keys(s.rankRoles||{}).length){try{await syncRankRoles(ctx.guild,this.store,s,ctx.user.id,null);}catch{warning=' No pude retirar tus roles competitivos; avisa al staff.';}}return ctx.reply('Saliste de la clasificación y retiré tus partidas del historial almacenado.'+warning);
             }
             if(action==='top'){
                 const origin=require('./web').publicOrigin();
@@ -186,7 +233,7 @@ class Competitive{
                 if(!p.roblox||this.roblox.linked(uid)?.roblox!==p.roblox)throw new UserError('El perfil no tiene una vinculación Roblox válida.');
                 const rank={phase:Number(phase),tier,strength,referee:ctx.user.id,at:Date.now()};
                 s.players={...s.players,[uid]:{...p,phase:rank.phase,tier,strength,rankHistory:[...(p.rankHistory||[]),rank].slice(-100)}};
-                save();await refresh();return ctx.reply('Rango actualizado: '+phaseLabel(s.players[uid])+'.');
+                save();const warning=await sync(uid,s.players[uid]);await refresh();return ctx.reply('Rango actualizado: '+phaseLabel(s.players[uid])+'.'+warning);
             }
             if(action==='vs'||action==='score'){
                 const a=userId(rest[0]),b=userId(rest[1]);if(a===b)throw new UserError('Selecciona dos jugadores diferentes.');
