@@ -132,7 +132,7 @@ class CompetitiveTickets{
             if([t.ownerId,t.targetId].includes(ctx.user.id))throw new UserError('Otro árbitro debe revisar tu combate.');
             if(this.tickets.get(ctx.channel.id)!==t)throw new UserError('El ticket ya no existe.');
             const valid=this.competitive.verified(s);
-            const claim=t.topClaim||topProof.snapshot(valid,t);
+            const claim=t.topClaim||t.evidence.topPlan||topProof.snapshot(valid,t);
             const p=topProof.plan(s,t,claim,score||t.score);
             topProof.plan(valid,t,claim,p.score);
             const old=t.evidence;
@@ -196,7 +196,7 @@ class CompetitiveTickets{
                 let decision=null;
                 if(action==='approve'&&isTop){
                     if(!previous.topPlan){
-                        await i.editReply({content:'Antes de aprobar los puestos, revisa el marcador con >tsb swap '+(t.score||'10-7')+' (orden solicitante-rival). Se mostrará una confirmación con los puestos exactos.'});return;
+                        await i.editReply({content:'Antes de aprobar los puestos, revisa el marcador con >tsb swap '+(t.score||'<marcador real>')+' (orden solicitante-rival). Se mostrará una confirmación con los puestos exactos.'});return;
                     }
                     if(t.category==='tsb-challenge'&&t.challengeStatus!=='accepted')throw new UserError('El reto debe estar aceptado.');
                     if(!previous.topToken||token!==previous.topToken)throw new UserError('Esta vista previa ya no es vigente. Usa >tsb swap para revisar los puestos actuales.');
