@@ -33,28 +33,21 @@ function board(s,guildName,avatars=new Map()){
         return e;
     });
 }
-async function resultCards(ctx,match,players){
-    const [left,right]=match.score.split('-');
-    const summary=new EmbedBuilder().setColor(0x5865f2).setAuthor({name:'TIMMY MAX  /  COMPETITIVE'})
-        .setTitle('Resultado oficial · 1v1')
-        .setDescription('# '+left+' : '+right+'\n<@'+match.a+'>  **VS**  <@'+match.b+'>')
-        .addFields({name:'Ganador',value:'🏆 <@'+match.winner+'>',inline:true},{name:'Árbitro',value:'<@'+match.referee+'>',inline:true},
-            {name:'Nota',value:match.note?escapeMarkdown(match.note):'Sin nota'})
-        .setFooter({text:'Partida '+match.id.slice(0,8)}).setTimestamp(match.at);
-    const cards=await Promise.all([match.a,match.b].map(async(uid,i)=>{
-        const p=players[uid],won=uid===match.winner;
-        const member=await ctx.guild.members.fetch({user:uid,force:true}).catch(()=>null);
-        const name=member?.displayName||member?.user?.username||p.displayName||p.username||'Jugador';
-        const e=new EmbedBuilder().setColor(won?0x57f287:0xed4245)
-            .setTitle((won?'VICTORIA':'DERROTA')+' · '+name.slice(0,80))
-            .setDescription('<@'+uid+'> · **'+(i===0?left:right)+' puntos**')
-            .addFields({name:'Rank',value:phaseLabel(p),inline:true},{name:'Récord',value:p.wins+'V / '+p.losses+'D',inline:true},
-                {name:'Top',value:p.position?'#'+p.position:'Sin puesto',inline:true});
-        const avatar=member?.displayAvatarURL?.({size:256,extension:'png',forceStatic:true})||member?.user?.displayAvatarURL?.({size:256,extension:'png',forceStatic:true});
-        if(avatar)e.setThumbnail(avatar);
-        return e;
-    }));
-    return [summary,...cards];
+async function resultPayload(ctx,match,players){
+    const {scoreImage}=require('./score-image');
+    const description='Resultado '+match.score+' · '+players[match.a].username+' vs '+players[match.b].username+' · Ganador: '+players[match.winner].username+' · Nota: '+(match.note||'Sin nota');
+    try{
+        const {P}=require('./permissions');
+        const me=ctx.guild.members.me;
+        if(me&&ctx.channel?.permissionsFor&&!ctx.channel.permissionsFor(me)?.has(P.AttachFiles))throw Error('Missing AttachFiles');
+        const image=await scoreImage(ctx,match,players,phaseLabel);
+        return {files:[{attachment:image,name:'tsb-score-'+match.id.slice(0,8)+'.png',description:description.slice(0,1024)}],allowedMentions:{parse:[]}};
+    }catch(error){
+        console.warn('[TSB SCORE IMAGE]',error.name);
+        return {embeds:[new EmbedBuilder().setColor(0x5865f2).setTitle('TSB · '+match.score)
+            .setDescription('<@'+match.a+'> VS <@'+match.b+'>\nGanador: <@'+match.winner+'> · Árbitro: <@'+match.referee+'>\nNota: '+escapeMarkdown(match.note||'Sin nota'))
+            .setFooter({text:'Partida '+match.id.slice(0,8)}).setTimestamp(match.at)],allowedMentions:{parse:[]}};
+    }
 }
 class Competitive{
     constructor(store,roblox){this.store=store;this.roblox=roblox;this.serial=new Serial();}
@@ -213,10 +206,10 @@ class Competitive{
                 const match={id:randomUUID(),a,b,score:x+'-'+y,winner,referee:ctx.user.id,at:Date.now(),note};
                 s={...s,players:{...s.players,[a]:{...pa,wins:pa.wins+Number(winner===a),losses:pa.losses+Number(winner!==a)},[b]:{...pb,wins:pb.wins+Number(winner===b),losses:pb.losses+Number(winner!==b)}},matches:[...s.matches,match].slice(-500)};
                 save();await refresh();
-                return ctx.reply({embeds:await resultCards(ctx,match,s.players),allowedMentions:{parse:[]}});
+                return ctx.reply(await resultPayload(ctx,match,s.players));
             }
             throw new UserError('Usa >tsb help.');
         });
     }
 }
-module.exports={Competitive,state,standings,phaseLabel,board,flag,PHASES,resultCards};
+module.exports={Competitive,state,standings,phaseLabel,board,flag,PHASES,resultPayload};
