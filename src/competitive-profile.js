@@ -14,11 +14,13 @@ const button=(d,a,label,style=ButtonStyle.Secondary)=>new ButtonBuilder().setCus
 const cancel=d=>button(d,'cancel','Cancelar',ButtonStyle.Danger);
 const flags=i=>i.guild?{flags:MessageFlags.Ephemeral}:{};
 const payload=(title,description,components=[])=>({embeds:[new EmbedBuilder().setColor(0x5865f2).setTitle(title).setDescription(description)],components,allowedMentions:{parse:[]}});
-function details(displayName,country){
+function details(displayName,country,status=''){
  const name=displayName.trim(),iso=country.trim().toUpperCase();
  if(!name||name.length>40||/[\r\n<>\u0000-\u001f]/u.test(name))throw new UserError('El nombre debe tener entre 1 y 40 caracteres sin saltos de línea.');
  if(iso&&!countries.has(iso))throw new UserError('Usa un código de país de dos letras, por ejemplo CO, MX, US, ES, o déjalo vacío.');
- return {displayName:name,country:iso};
+ const v=status.trim().toLowerCase();
+ if(v&&!['disponible','no disponible'].includes(v))throw new UserError('Estado: disponible o no disponible.');
+ return {displayName:name,country:iso,status:v==='no disponible'?'No disponible':'Disponible'};
 }
 class ProfileSetup{
  constructor(competitive,roblox,client){this.competitive=competitive;this.roblox=roblox;this.client=client;this.pending=new ExpiringCache(900000,1000);this.latest=new ExpiringCache(900000,1000);this.busy=new Set();}
@@ -46,6 +48,8 @@ class ProfileSetup{
   const country=new TextInputBuilder().setCustomId('country').setLabel('País opcional (CO, MX, US, ES…)').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(2);
   if(d.old?.country)country.setValue(d.old.country);
   modal.addComponents(row(country));
+  const status=new TextInputBuilder().setCustomId('status').setLabel('Estado: disponible o no disponible').setStyle(TextInputStyle.Short).setRequired(false).setMaxLength(20);
+  status.setValue(d.old?.status==='No disponible'?'no disponible':'disponible');modal.addComponents(row(status));
   return modal;
  }
  regionPage(d){
@@ -89,7 +93,7 @@ class ProfileSetup{
    if(action==='form'&&i.isModalSubmit()&&d.stage==='start'){
     const link=this.roblox.linked(d.userId)?.roblox||null;
     if(link!==d.formLinked)throw new UserError('Cambió tu vinculación. Abre >profile nuevamente.');
-    const fields=details(i.fields.getTextInputValue('display'),i.fields.getTextInputValue('country'));
+    const fields=details(i.fields.getTextInputValue('display'),i.fields.getTextInputValue('country'),i.fields.getTextInputValue('status'));
     d.details={...fields};d.expected=link;
     if(!link){d.username=i.fields.getTextInputValue('roblox').trim();if(!d.username)throw new UserError('Indica tu usuario Roblox.');}
     d.stage='region';await i.reply({...this.regionPage(d),...flags(i)});return true;
@@ -105,7 +109,7 @@ class ProfileSetup{
     }
     const p=await this.roblox.beginBio(d.userId,d.username);
     d.expected=p.id;d.challenge=p.code;d.stage='verify';
-    await i.editReply(payload('Verifica tu Roblox','Añade este código exacto en una línea de tu [descripción de Roblox](https://www.roblox.com/users/'+p.id+'/profile) y guarda.\\n\\n`'+p.code+'`\\n\\nCaduca en 10 minutos. No compartas contraseñas.',[row(button(d,'verify','Ya añadí el código',ButtonStyle.Success),cancel(d))]));return true;
+    await i.editReply(payload('Verifica tu Roblox','Añade este código exacto en una línea de tu [descripción de Roblox](https://www.roblox.com/users/'+p.id+'/profile) y guarda.\n\n`'+p.code+'`\n\nCaduca en 10 minutos. No compartas contraseñas.',[row(button(d,'verify','Ya añadí el código',ButtonStyle.Success),cancel(d))]));return true;
    }
    if(action==='verify'&&i.isButton()&&d.stage==='verify'){
     await i.deferUpdate();
