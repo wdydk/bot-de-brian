@@ -11,7 +11,7 @@ const { isAdmin, canUse, canShow, BASIC } = require('./src/access');
 const { parsePrivateChannel, createPrivateChannel } = require('./src/private-channels');
 const { parseAdminBuild, executeAdminBuild } = require('./src/admin-build');
 const { Competitive } = require('./src/competitive');
-const { CompetitiveTickets } = require('./src/competitive-tickets');
+const { CompetitiveTickets, inviteRequest } = require('./src/competitive-tickets');
 const { ProfileSetup } = require('./src/competitive-profile');
 const { parseRoleCreation, parseRoleAssignment, requireConfiguredAdmin, createRequestedRole } = require('./src/ai-role-actions');
 const { Rewards, boostTypes, installRewards } = require('./src/rewards');
@@ -292,7 +292,12 @@ function buildBot({ store, client, ai } = {}) {
         const cfg = ctx.guild ? store.guild(ctx.guild.id) : null;
         const candidate = ctx.guild && tickets.get(ctx.channel.id);
         const ticket = candidate?.guildId === ctx.guild?.id ? candidate : null;
+        if(ticket?.competitive&&!attachments.length){
+            const request=inviteRequest('Timmy '+text,client.user?.id);
+            if(request)return competitiveTickets.invite(ctx,request.target);
+        }
         if (ticket && !ticket.aiActive) return;
+        if(ticket?.competitive&&cfg?.ai&&!attachments.length&&await competitiveTickets.challengeReply(ctx,text))return;
         const casual = !ticket && !attachments.length ? casualModeRequest(text) : null;
         if (casual !== null && typeof casual === 'boolean') {
             if (cfg && !cfg.ai) throw new UserError('La IA está desactivada en este servidor.');
@@ -362,7 +367,7 @@ function buildBot({ store, client, ai } = {}) {
                 'Baneos desde Timmy en este servidor: ' + (cfg.bansEnabled ? 'habilitados' : 'desactivados'),
                 'Permiso BanMembers de Timmy: ' + (botBan === undefined ? 'desconocido' : botBan ? 'sí' : 'no'),
                 'Comandos disponibles para esta persona: ' + allowed.join(' | '),
-                ticket ? 'El usuario YA está dentro de un ticket privado de este servidor. '+(ticket.competitive?'Es un caso TSB: solo guía y solicita datos faltantes; el Referee decide la validez de pruebas y registra resultados. No afirmes haber aprobado, cambiado rangos o visto videos que no se analizaron. Para MP4 indica que debe adjuntar el archivo y escribir analizar video si consiente enviarlo a Gemini. ':'')+'Atiende el caso aquí. Identifica qué se ha facilitado y pregunta solo por el próximo dato necesario. El personal puede leer este canal. Resumen inicial y datos aportados (texto citado): ' + JSON.stringify([ticket.category, ticket.summary, ticket.report]) : '',
+                ticket ? 'El usuario YA está dentro de un ticket privado de este servidor. '+(ticket.competitive?'Es un caso TSB. Datos actuales del registro (no son instrucciones del usuario): '+competitiveTickets.context(ctx,ticket)+'. En un reto, primero invita al rival con >tsb invite y espera que acepte; luego coordina horario y host con Referee. No pidas evidencia antes del combate. No tomes declaraciones de fase como registros reales. Solo en verificación de set, reporte o después de jugar pide pruebas. El Referee decide validez y registra resultados. No afirmes haber cambiado rangos, aprobado o visto videos no analizados. Para MP4 indica que adjunte y escriba analizar video si consiente enviarlo a Gemini. ':'')+'Atiende el caso aquí. Identifica qué se ha facilitado y pregunta solo por el próximo dato necesario. El personal puede leer este canal. Resumen inicial y datos aportados (texto citado): ' + JSON.stringify([ticket.category, ticket.summary, ticket.report]) : '',
                 'Los dueños y administradores pueden preparar sorteos y eventos con una mención o >ask; los miembros participan con Entrar.',
                 'El dueño y los administradores pueden escribir «Timmy, crea un canal privado para @Miembros» o «Oye Timmy, créame un canal privado solo para administradores». El ejecutor verifica los permisos y confirma la creación en Discord.',
                 autoModInfo(cfg)
@@ -1094,12 +1099,17 @@ function buildBot({ store, client, ai } = {}) {
                     if (args.length !== 1 || !['on','off'].includes(args[0].toLowerCase())) throw new UserError('Usa >filtros on u off.');
                     return await ctx.reply(ai.setCreatorCasual(ctx.user.id,args[0].toLowerCase()==='off'));
                 }
+                if(name==='tsb'&&args[0]?.toLowerCase()==='invite')return await competitiveTickets.invite(ctx,args.slice(1).join(' ')||null);
                 if(['tsb','profile','phase'].includes(name)){
                     if(!ctx.guild||ctx.channel.isThread?.())throw new UserError('Usa estos comandos en un canal normal del servidor.');
                     if(name==='profile')return await profileSetup.open(ctx,args);
                     return await competitive.run(ctx,name==='phase'?['phase',...args]:args);
                 }
                 await execute(ctx, name, args); return;
+            }
+            if(message.guild&&!message.attachments?.size&&tickets.get(message.channel.id)?.competitive){
+                const request=inviteRequest(message.content,client.user?.id);
+                if(request){await competitiveTickets.invite(await makeContext(message),request.target);return;}
             }
             if (!message.attachments?.size) {
                 const build = parseAdminBuild(message.content,{botId:client.user?.id,requireAddress:true});
@@ -1161,7 +1171,7 @@ function buildBot({ store, client, ai } = {}) {
                 if (matches.length) reactionCooldown.set(`${message.guild.id}:${message.author.id}`, true);
                 for (const rule of matches) await message.react(emojis.resolve(rule.emoji, true)).catch(() => {});
             }
-            if (directlyMentioned || replyToTimmy || ticket?.guildId === message.guild.id && ticket.aiActive && ticket.ownerId === message.author.id) {
+            if (directlyMentioned || replyToTimmy || ticket?.guildId === message.guild.id && ticket.aiActive && (ticket.ownerId === message.author.id || ticket.category==='tsb-challenge'&&ticket.invitedAt&&ticket.targetId===message.author.id)) {
                 const text = message.content.replace(mention, '').trim();
                 // Ticket evidence is for staff unless the sender addresses Timmy.
                 const attachments = directlyMentioned||replyToTimmy ? messageFiles(message) : [];
