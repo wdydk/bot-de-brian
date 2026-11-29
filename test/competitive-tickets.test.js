@@ -83,7 +83,10 @@ test('private challenge ticket validates the top, evidence is referred to staff,
     assert.equal(store.data.tickets[chId].evidence.status,'pending');
     const button=id=>({guild,channel,channelId:chId,user:{id},customId:'tm:tsbticket:approve:'+msgId,isButton:()=>true,deferReply:async()=>{},editReply:async p=>replies.push(p),message:{edit:async()=>{}}});
     await assert.rejects(manager.handle(button(a)),/árbitro/);
-    await manager.handle(button(ref));assert.equal(store.data.tickets[chId].evidence.status,'approved');
+    await manager.handle(button(ref));assert.equal(store.data.tickets[chId].evidence.status,'pending');
+    await manager.reviewTop({...ctx,user:{id:ref}},'10-7');
+    const approved=button(ref);approved.customId+=':'+store.data.tickets[chId].evidence.topToken;
+    await manager.handle(approved);assert.equal(store.data.tickets[chId].evidence.status,'approved');
     assert.equal(cfg.tsb.matches,undefined);
 });
 
@@ -94,4 +97,47 @@ test('natural invitation is explicit, addressed and preserves the target',()=>{
     assert.equal(inviteRequest('Timmy no agregues a Player al ticket','123'),null);
     assert.equal(inviteRequest('agrega a Player al ticket','123'),null);
     assert.equal(inviteRequest('<@456> agrega a Player al ticket','123'),null);
+});
+
+test('approved proof swaps only the two verified positions exactly once without duplicating stats',async()=>{
+    const players={[a]:{roblox:'42',position:2,phase:2,wins:2,losses:3},[b]:{roblox:'43',position:1,phase:1,wins:3,losses:2}};
+    const cfg={tsb:{enabled:true,refereeRole:roleId,players,matches:[{id:'existing'}]}};
+    const t={competitive:true,guildId:g,ownerId:a,targetId:b,category:'tsb-proof',score:'10-0',evidence:{messageId:msgId,status:'approved'}};
+    const store={data:{tickets:{[chId]:t}},guild:()=>cfg,save:()=>{}};
+    const guild={id:g,members:{fetch:async({user})=>({id:user,roles:{cache:new Collection(user===ref?[[roleId,true]]:[])}})}};
+    const channel={id:chId,send:async()=>{}};
+    const competitive=new Competitive(store,{linked:uid=>({roblox:uid===a?'42':'43'})});
+    let published=0;competitive.publish=async()=>{published++;};
+    const manager=new CompetitiveTickets(store,{get:id=>store.data.tickets[id]},competitive,{});
+    const ctx={guild,channel,user:{id:ref},reply:async()=>{}};
+    await manager.reviewTop(ctx);
+    const token=t.evidence.topToken;
+    await manager.reviewTop(ctx,'10-0');
+    const click=token=>({guild,channel,channelId:chId,user:{id:ref},customId:'tm:tsbticket:approve:'+msgId+':'+token,isButton:()=>true,deferReply:async()=>{},editReply:async()=>{},message:{edit:async()=>{}}});
+    await assert.rejects(manager.handle(click(token)),/vigente/);
+    cfg.tsb.players[b].position=3;
+    await assert.rejects(manager.handle(click(t.evidence.topToken)),/cambiaron/);
+    assert.equal(cfg.tsb.players[a].position,2);
+    cfg.tsb.players[b].position=1;
+    await manager.handle(click(t.evidence.topToken));
+    assert.equal(cfg.tsb.players[a].position,1);
+    assert.equal(cfg.tsb.players[b].position,2);
+    assert.equal(cfg.tsb.players[a].wins,2);
+    assert.equal(cfg.tsb.players[b].losses,2);
+    assert.equal(cfg.tsb.players[a].phase,2);
+    assert.equal(cfg.tsb.matches.length,1);
+    assert.equal(published,1);
+    await assert.rejects(manager.handle(click(t.evidence.topToken)),/pendiente/);
+});
+test('top swap plan refuses stale identities, duplicate slots, defeats and non-promotions',()=>{
+    const {snapshot,plan}=require('../src/competitive-top-proof');
+    const t={ownerId:a,targetId:b},s={enabled:true,players:{[a]:{roblox:'42',position:5},[b]:{roblox:'43',position:2}}};
+    const claim=snapshot(s,t);
+    assert.equal(plan(s,t,claim,'10-7').swap,true);
+    assert.equal(plan(s,t,claim,'7-10').swap,false);
+    s.players[ref]={roblox:'44',position:2};
+    assert.throws(()=>plan(s,t,claim,'10-7'),/duplicadas/);
+    delete s.players[ref];
+    s.players[a].roblox='44';assert.throws(()=>plan(s,t,claim,'10-7'),/cambiaron/);
+    s.players[a].position=null;assert.equal(plan(s,t,snapshot(s,t),'10-7').swap,false);
 });
