@@ -1,6 +1,6 @@
 'use strict';
 const {randomUUID}=require('node:crypto');
-const {EmbedBuilder}=require('discord.js');
+const {EmbedBuilder,escapeMarkdown}=require('discord.js');
 const {UserError,Serial}=require('./core');
 const {isAdmin}=require('./access');
 const PHASES=['Elite','Avanzado','Intermedio','Aprendiz','Principiante'];
@@ -15,8 +15,9 @@ function standings(s){
 function flag(code){
     return /^[A-Z]{2}$/u.test(code||'')?String.fromCodePoint(...[...code].map(x=>127397+x.charCodeAt(0))):'—';
 }
-function phaseLabel(p){return p.phase==null?'Sin evaluar':'Phase '+p.phase+' '+(p.tier||'mid')+(p.strength?' '+p.strength:'');}
-const clean=x=>String(x||'—').replace(/[\\`*_~|<>\[\]@]/gu,'').slice(0,80)||'—';
+const capital=s=>s.charAt(0).toUpperCase()+s.slice(1);
+function phaseLabel(p){return p.phase==null?'Sin evaluar':'Phase '+p.phase+' '+capital(p.tier||'mid')+(p.strength?' '+capital(p.strength):'');}
+const clean=x=>escapeMarkdown(String(x||'—').replace(/[<>\r\n]/gu,'').slice(0,80)||'—');
 function board(s,guildName,avatars=new Map()){
     const slots=new Map(standings(s).map(([uid,p])=>[p.position,[uid,p]]));
     return Array.from({length:10},(_,i)=>{
