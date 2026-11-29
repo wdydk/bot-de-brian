@@ -42,7 +42,7 @@ const { Studio } = require('./src/studio');
 const { installDesignCommands, sendGreeting } = require('./src/design-commands');
 
 const { openStore } = require('./src/persistence');
-const { rank, policyOf, savePolicy, installAudit } = require('./src/staff-policy');
+const { rank, policyOf, savePolicy, installAudit, canConfigure } = require('./src/staff-policy');
 const { validateCustom, saveCustom } = require('./src/custom-commands');
 const { randomInt, randomUUID } = require('node:crypto');
 
@@ -517,7 +517,7 @@ function buildBot({ store, client, ai } = {}) {
         await ctx.reply(result);
     });
     add('staffconfig','Configura la jerarquía del staff','>staffconfig staff|mod|admin|channel|mode|minutes|whitelist [valor]',optConfig(),async(ctx,args)=>{
-        if(ctx.user.id!==ctx.guild.ownerId) throw new UserError('Solo el dueño puede modificar la jerarquía.');
+        if(!canConfigure(ctx.member,ctx.guild,store.guild(ctx.guild.id)))throw new UserError('Solo el dueño o el Admin configurado puede modificar la jerarquía.');
         const [field,value,extra]=args, p=policyOf(store.guild(ctx.guild.id));
         if(!field||field==='list') return privateReply(ctx,'Staff: '+(p.staff||'—')+' · Mod: '+(p.mod||'—')+' · Admin: '+(p.admin||'—')+' · Avisos: '+(p.channel||'—')+' · Modo: '+p.mode+' · Whitelist: '+(p.whitelist.join(', ')||'vacía'));
         let next;
