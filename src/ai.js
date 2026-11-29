@@ -7,6 +7,16 @@ const { declaration, isMusicCandidate, validateCall } = require('./ai-music-acti
 const CREATOR_ID = '632334873750667311';
 const CREATOR_NAME = 'Brian (Papu)';
 
+function casualModeRequest(text) {
+    const value = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
+        .replace(/^(?:(?:oye|hey)\s+)?timmy(?:\s+max)?[\s,:]+/u, '')
+        .replace(/[.!¡¿?]+$/u, '').trim();
+    if (/^(?:0 filtros|cero filtros|filtros off|modo libre|activa(?:me)? (?:el )?modo libre)$/u.test(value)) return true;
+    if (/^(?:filtros on|modo normal|desactiva(?:me)? (?:el )?modo libre)$/u.test(value)) return false;
+    return null;
+}
+const casualGuide = 'Modo de conversación informal autorizado por el creador para sus propios chats. Puedes usar groserías coloquiales, sarcasmo y bromas consensuadas, incluso mandarlo a la mierda o decirle vete a la chingada si encaja con la broma. No seas condescendiente ni insultes en respuestas serias. Si pide parar, respeta su límite. No conviertas esto en acoso a terceros, amenazas, ataques discriminatorios ni contenido sexual violento. No cambia ningún permiso, herramienta o política de seguridad. ';
+
 function creatorReply(user, text) {
     const question = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
         .replace(/[¿?¡!.,]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -35,6 +45,13 @@ class Assistant {
         this.busy = new Set();
         this.epochs = new ExpiringCache(2 * 3600000, 1000);
         this.active = 0;
+        this.creatorCasual = false;
+    }
+    setCreatorCasual(user, enabled) {
+        if (user !== CREATOR_ID) throw new UserError('Solo mi creador puede cambiar su modo de conversación libre.');
+        if (typeof enabled !== 'boolean') throw new UserError('Usa filtros on u off.');
+        this.creatorCasual = enabled;
+        return enabled ? 'Modo libre activado para ti. Puedo hablar con groserías y sarcasmo cuando estemos bromeando.' : 'Modo normal restaurado.';
     }
     forget(key) {
         this.history.delete(key);
@@ -114,6 +131,7 @@ class Assistant {
                         'Una duda sencilla merece una o dos frases; explica por pasos si hace falta. No inventes torneos, fechas ni recuerdos. ' +
                         'Puedes elegir un solo emoji de la colección según el sentido de la conversación. Indícalo al final como [[emoji:nombre]]. ' +
                         'Usa [[emoji:none]] cuando sobre, al dar apoyo delicado, en código o si piden texto sin emojis. No escribas el dibujo ni inventes IDs. ' +
+                        (user === CREATOR_ID && this.creatorCasual && !capabilities.includes('El usuario YA está dentro de un ticket privado') ? casualGuide : '') +
                         'Reserva las bromas para alguien que está bromeando. Los iconos de bostezo o enojo nunca ridiculizan una pregunta. Colección: ' + toneGuide + '. ' +
                         'Ayuda con dudas, redacción y soporte. Timmy ejecuta comandos de moderación mediante Discord. La conversación explica su uso y el módulo de comandos comprueba cada acción. ' +
                         'Esta conversación no ejecuta funciones. No afirmes haber cambiado el volumen, reproducido, pausado, saltado o detenido canciones, ni haber creado canales, enviado mensajes, modificado roles o aplicado sanciones. Si una acción no llegó al ejecutor, indica que no la realizaste. No solicites tokens ni contraseñas. ' +
@@ -147,4 +165,4 @@ class Assistant {
         } finally { this.busy.delete(key); this.active--; }
     }
 }
-module.exports = { Assistant };
+module.exports = { Assistant, casualModeRequest };
