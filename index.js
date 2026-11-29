@@ -397,7 +397,7 @@ function buildBot({ store, client, ai } = {}) {
         const result=await require('./src/official-community').run({client,store,ctx,defs:definitions,origin:publicOrigin(process.env),args,runtime:officialRuntime});
         return privateReply(ctx,result);
     });
-    const handleSetup = installSetup({ add, store, getRole, setLogChannel, community });
+    const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community });
     installAudit(client,store);
     installRewards({ add, optConfig, getChannel, rewards, store, studio, saveConfig: community.save, privateReply });
     add('ping', 'Comprueba conexión y latencia', '>ping', { guild: false }, async ctx => ctx.reply(`🏓 Pong • Gateway: ${client.ws.ping} ms`));
@@ -591,15 +591,25 @@ function buildBot({ store, client, ai } = {}) {
     installAccess({ add, store, getRole, privateReply, log });
 
     const { draftAI } = installDesignCommands({ add, store, studio, ai, tickets, getChannel, optConfig });
-    add('autorole', 'Rol automático para nuevos miembros', '>autorole @rol | off', optConfig(P.ManageRoles), async (ctx, args) => {
-        const cfg = store.guild(ctx.guild.id);
-        if (args[0] === 'off') cfg.autorole = null;
-        else {
-            const role = await getRole(ctx, args[0]);
-            safeRole(role, await botPermission(ctx, P.ManageRoles), ctx.member);
-            guardCommunityRole(role, cfg); guardEarnedRole(role, cfg); cfg.autorole = role.id;
+    async function setAutorole(ctx, input) {
+        const member = await ctx.guild.members.fetch({ user: ctx.user.id, force: true });
+        if (!isAdmin(member, ctx.guild)) throw new UserError('Solo el dueño o un administrador puede configurar el autorrol.');
+        let id = null;
+        if (input !== 'off') {
+            const role = await getRole(ctx, input, true);
+            const me = await ctx.guild.members.fetchMe({ force: true });
+            requirePermission(me, P.ManageRoles);
+            safeRole(role, me, member);
+            const cfg = store.guild(ctx.guild.id);
+            guardCommunityRole(role, cfg);
+            guardEarnedRole(role, cfg);
+            id = role.id;
         }
-        store.save(); await ctx.reply('Autorrol actualizado.');
+        store.patchGuild(ctx.guild.id, { autorole: id });
+    }
+    add('autorole', 'Rol automático para nuevos miembros', '>autorole @rol | off', optConfig(P.ManageRoles), async (ctx, args) => {
+        await setAutorole(ctx, args[0]);
+        await ctx.reply('Autorrol actualizado.');
     });
     add('logs', 'Canal de registros', '>logs #canal | off', optConfig(), async (ctx, args) => {
         await setLogChannel(ctx, args[0]); await ctx.reply('Configuración guardada.');
