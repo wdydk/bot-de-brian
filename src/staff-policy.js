@@ -25,9 +25,18 @@ function restriction(def, ctx) {
 const defaults = () => ({mode:'off', staff:null,mod:null,admin:null,channel:null,minutes:10,whitelist:[],revision:0});
 function policyOf(cfg) { return {...defaults(), ...cfg.staffPolicy}; }
 function isProtected(cfg,id) { return ['staff','mod','admin'].some(k=>policyOf(cfg)[k]===id); }
+function canConfigure(member,guild,cfg) {
+    if(!member||!guild)return false;
+    if(member.id===guild.ownerId)return true;
+    const id=policyOf(cfg||{}).admin;
+    return Boolean(id&&id!==guild.id&&member.roles?.cache?.has(id)&&member.permissions?.has(P.Administrator));
+}
 async function savePolicy({store,guild,member,next,expected}) {
-    if (member.id !== guild.ownerId) throw new UserError('Solo el dueño real puede cambiar la jerarquía, whitelist o sanciones.');
     const cfg=store.guild(guild.id), old=policyOf(cfg);
+    if(!canConfigure(member,guild,cfg))throw new UserError('Solo el dueño real o el rol Admin configurado puede cambiar la jerarquía.');
+    if(member.id!==guild.ownerId){
+        if(Object.keys(next).some(k=>!['staff','mod','channel','mode','minutes'].includes(k)))throw new UserError('Solo el dueño real puede cambiar el rol Admin o la whitelist.');
+    }
     if (expected !== undefined && String(old.revision)!==String(expected)) throw new UserError('La configuración cambió. Recarga el panel.');
     const p={...old,...next};
     if (!['off','audit','enforce'].includes(p.mode)) throw new UserError('Modo inválido.');
@@ -113,4 +122,4 @@ function installAudit(client,store) {
         }).catch(e=>console.warn('[STAFF AUDIT]',e.code||e.name));
     });
 }
-module.exports={rank,restriction,policyOf,isProtected,savePolicy,auditAction,installAudit};
+module.exports={rank,restriction,policyOf,isProtected,canConfigure,savePolicy,auditAction,installAudit};
