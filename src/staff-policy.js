@@ -65,6 +65,11 @@ async function savePolicy({store,guild,member,next,expected}) {
     }
     if(p.mode!=='off' && (ids.length!==3 || !p.channel || !me.permissions.has(P.ViewAuditLog))) throw new UserError('Completa los tres roles, canal de avisos y permiso Ver registro de auditoría.');
     if(p.mode==='enforce' && !me.permissions.has([P.ManageRoles,P.ModerateMembers])) throw new UserError('Para sancionar Timmy necesita Gestionar roles y Moderar miembros.');
+    // Recheck the delegated authority immediately before persistence.
+    if(member.id!==guild.ownerId){
+        const fresh=await guild.members.fetch({user:member.id,force:true});
+        if(!canConfigure(fresh,guild,store.guild(guild.id)))throw new UserError('Ya no tienes el rol Admin autorizado.');
+    }
     // Check revision again after asynchronous Discord permission checks.
     if(policyOf(store.guild(guild.id)).revision!==old.revision) throw new UserError('La configuración cambió. Recarga el panel.');
     p.revision=old.revision+1;
