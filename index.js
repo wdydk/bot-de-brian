@@ -11,6 +11,7 @@ const { isAdmin, canUse, canShow, BASIC } = require('./src/access');
 const { parsePrivateChannel, createPrivateChannel } = require('./src/private-channels');
 const { parseAdminBuild, executeAdminBuild } = require('./src/admin-build');
 const {parseStaffBundle,parseStaffPreset,inspect:inspectStaffBundle,executeStaffBundle}=require('./src/admin-staff-bundle');
+const adminIntent=require('./src/admin-intent');
 const { Competitive } = require('./src/competitive');
 const { CompetitiveTickets, inviteRequest } = require('./src/competitive-tickets');
 const { ProfileSetup } = require('./src/competitive-profile');
@@ -67,6 +68,7 @@ function buildBot({ store, client, ai } = {}) {
     const banPrompts = new ExpiringCache(120000, 1000);
     const channelCreations = new Serial();
     const staffBuilds=new ExpiringCache(120000,1000);
+    const adminPlans=new ExpiringCache(120000,1000);
     const bulkRoles = new BulkRoles(store);
     const moderationChats = new ExpiringCache(5 * 60000, 1000);
     const replyCooldown = new ExpiringCache(5000, 5000);
@@ -205,6 +207,24 @@ function buildBot({ store, client, ai } = {}) {
                 }
             }
         }
+    }
+    async function tryAdminIntent(ctx,text,options={}){
+        if(!adminIntent.candidate(text,options))return false;
+        if(!ctx.guild)return false;
+        const cfg=store.guild(ctx.guild.id);
+        if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
+        await requireConfiguredAdmin(ctx,cfg);
+        const plan=await adminIntent.propose(ai,ctx.user.id,text);
+        if(plan.kind!=='plan'){await ctx.reply(plan.message);return true;}
+        await channelCreations.run(ctx.guild.id,async()=>{
+            await adminIntent.inspect(ctx,plan,store.guild(ctx.guild.id));
+            const token=randomUUID(),description=adminIntent.description(plan);
+            if(description.length>1800)throw new UserError('La vista previa es demasiado larga. Divide la solicitud.');
+            adminPlans.set(token,{guildId:ctx.guild.id,userId:ctx.user.id,channelId:ctx.channel.id,plan});
+            await ctx.reply({embeds:[new EmbedBuilder().setColor(0x5865f2).setTitle('Timmy · Plan de administración').setDescription(description).setFooter({text:'Confirma en 2 minutos · Los permisos efectivos dependen de otros roles y canales.'})],
+                components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:adminplan:'+token+':confirm').setLabel('Ejecutar plan').setStyle(ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:adminplan:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))],allowedMentions:{parse:[]}});
+        });
+        return true;
     }
     async function handleAdminBuild(ctx,plan) {
         if(!ctx.guild)throw new UserError('Usa esta acción en el servidor.');
@@ -372,7 +392,8 @@ function buildBot({ store, client, ai } = {}) {
                 'Boosts: ' + (cfg.boosts.enabled ? 'activos. Los beneficios de este servidor se consultan preguntando qué se recibe por boostear.' : 'apagados'),
                 'Verificación: ' + (cfg.verification.enabled ? 'panel en <#' + cfg.verification.channelId + '>, revisión privada por dueño o administrador.' : 'apagada'),
                 'La persona es dueña del servidor: ' + (ctx.user.id === ctx.guild.ownerId ? 'sí' : 'no'),
-                'Puede usar el panel y solicitar baneos como dueño o administrador: ' + (isAdmin(ctx.member, ctx.guild) ? 'sí' : 'no'),
+                'Puede usar /setup como dueño o Admin designado: ' + (canConfigure(ctx.member,ctx.guild,cfg) ? 'sí' : 'no'),
+                'Puede solicitar baneos como dueño o administrador: ' + (isAdmin(ctx.member, ctx.guild) ? 'sí' : 'no'),
                 'Baneos desde Timmy en este servidor: ' + (cfg.bansEnabled ? 'habilitados' : 'desactivados'),
                 'Permiso BanMembers de Timmy: ' + (botBan === undefined ? 'desconocido' : botBan ? 'sí' : 'no'),
                 'Comandos disponibles para esta persona: ' + allowed.join(' | '),
@@ -485,6 +506,8 @@ function buildBot({ store, client, ai } = {}) {
             if (/^tsb(?:\s|$)/i.test(text.trim())) return competitive.run(ctx,tokenize(text.trim()).slice(1));
             const options={botId:client.user?.id};
             const build = parseStaffBundle(text,options)||parseStaffPreset(text,options)||parseAdminBuild(text,options);
+            if(build&&!build.problem)return handleAdminBuild(ctx,build);
+            if(await tryAdminIntent(ctx,text,options))return;
             if(build)return handleAdminBuild(ctx,build);
             const assignment = parseRoleAssignment(text, { botId: client.user?.id });
             if (assignment) return handleRoleAssignment(ctx, assignment, {fromAsk:true});
@@ -1128,6 +1151,8 @@ function buildBot({ store, client, ai } = {}) {
             if (!message.attachments?.size) {
                 const options={botId:client.user?.id,requireAddress:true};
                 const build = parseStaffBundle(message.content,options)||parseStaffPreset(message.content,options)||parseAdminBuild(message.content,options);
+                if(build&&!build.problem){await handleAdminBuild(await makeContext(message),build);return;}
+                if(message.guild&&adminIntent.candidate(message.content,options)&&await tryAdminIntent(await makeContext(message),message.content,options))return;
                 if(build){await handleAdminBuild(await makeContext(message),build);return;}
                 const assignment = parseRoleAssignment(message.content, { botId: client.user?.id, requireAddress: true });
                 if (assignment) {
@@ -1161,7 +1186,7 @@ function buildBot({ store, client, ai } = {}) {
                 return;
             }
             let replyToTimmy=false;
-            if(cfg.ai&&!ticket&&!verificationTicket&&!directlyMentioned&&message.reference?.messageId&&isMusicCandidateV2(message.content)){
+            if(cfg.ai&&!verificationTicket&&!directlyMentioned&&message.reference?.messageId){
                 const reference=await message.fetchReference().catch(()=>null);
                 replyToTimmy=reference?.author?.id===client.user.id&&reference?.channelId===message.channel.id;
             }
@@ -1199,15 +1224,33 @@ function buildBot({ store, client, ai } = {}) {
                 }
                 await message.channel.sendTyping().catch(() => {});
                 const ctx = await makeContext(message);
+                if(!attachments.length&&replyToTimmy&&!directlyMentioned&&await tryAdminIntent(ctx,text))return;
                 if(!attachments.length && (directlyMentioned||replyToTimmy) && await tryMusicRequest(ctx,text))return;
-                if(replyToTimmy&&!directlyMentioned)return;
-                await respondAI(ctx, text, { allowMemory: Boolean(directlyMentioned && !ticket), attachments });
+                await respondAI(ctx, text, { allowMemory: Boolean((directlyMentioned||replyToTimmy) && !ticket), attachments });
             }
         } catch (error) { await reportError(message, error); }
     });
     client.on('interactionCreate', async interaction => {
         try {
             if(await profileSetup.handle(interaction))return;
+            if(interaction.isButton()&&interaction.customId.startsWith('tm:adminplan:')){
+                await interaction.deferReply({flags:MessageFlags.Ephemeral});
+                const m=/^tm:adminplan:([a-f0-9-]{36}):(confirm|cancel)$/u.exec(interaction.customId);
+                const job=m&&adminPlans.get(m[1]);
+                if(!job||job.guildId!==interaction.guildId||job.userId!==interaction.user.id||job.channelId!==interaction.channelId)throw new UserError('Este plan caducó o pertenece a otra persona.');
+                adminPlans.delete(m[1]);
+                await interaction.message.edit({components:[]}).catch(()=>{});
+                if(m[2]==='cancel')return interaction.editReply({content:'Plan cancelado. No se realizaron cambios.'});
+                const ctx=await makeContext(interaction,true);
+                return await channelCreations.run(ctx.guild.id,async()=>{
+                    const cfg=store.guild(ctx.guild.id);
+                    if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('Usa un canal normal con IA habilitada.');
+                    const result=await adminIntent.execute(ctx,job.plan,cfg);
+                    const content=(result.done.length?'Acciones confirmadas:\n'+result.done.join('\n'):'No se confirmó ninguna acción.')+(result.error?'\nOperación detenida: '+result.error:'');
+                    await log(ctx.guild,'Plan administrativo IA',ctx.user.id+' · '+content).catch(()=>{});
+                    return ctx.reply({content,allowedMentions:{parse:[]}});
+                });
+            }
             if(interaction.isButton()&&interaction.customId.startsWith('tm:staffbuild:')){
                 await interaction.deferReply({flags:MessageFlags.Ephemeral});
                 const m=/^tm:staffbuild:([a-f0-9-]{36}):(confirm|cancel)$/u.exec(interaction.customId);
