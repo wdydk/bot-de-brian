@@ -86,7 +86,10 @@ class Competitive{
                 if(rest.length)throw new UserError('Uso: >tsb leave.');
                 const players={...s.players};delete players[ctx.user.id];s={...s,players,matches:s.matches.filter(m=>m.a!==ctx.user.id&&m.b!==ctx.user.id)};save();await refresh();return ctx.reply('Saliste de la clasificación y retiré tus partidas del historial almacenado.');
             }
-            if(action==='top')return ctx.reply({embeds:[board(s,ctx.guild.name)],allowedMentions:{parse:[]}});
+            if(action==='top'){
+                const origin=require('./web').publicOrigin();
+                return ctx.reply({content:origin?'Clasificación web: '+origin+'/servers/'+ctx.guild.id+'/tsb':undefined,embeds:[board(s,ctx.guild.name)],allowedMentions:{parse:[]}});
+            }
             if(action==='publish'){
                 const member=await ctx.guild.members.fetch({user:ctx.user.id,force:true});
                 if(!isAdmin(member,ctx.guild))throw new UserError('Solo administradores pueden publicar el panel.');
@@ -115,7 +118,11 @@ class Competitive{
                 const match={id:randomUUID(),a,b,score:x+'-'+y,winner,referee:ctx.user.id,at:Date.now()};
                 s={...s,players:{...s.players,[a]:{...pa,wins:pa.wins+Number(winner===a),losses:pa.losses+Number(winner!==a)},[b]:{...pb,wins:pb.wins+Number(winner===b),losses:pb.losses+Number(winner!==b)}},matches:[...s.matches,match].slice(-500)};
                 save();await refresh();
-                const result=new EmbedBuilder().setColor(0x5865f2).setTitle('TSB · Resultado confirmado').setDescription('**<@'+a+'> VS <@'+b+'>**\n# '+match.score+'\nGanador: <@'+winner+'>\nÁrbitro: <@'+ctx.user.id+'>').setFooter({text:'Partida '+match.id.slice(0,8)}).setTimestamp();
+                const result=new EmbedBuilder().setColor(0x5865f2).setTitle('TSB · Resultado confirmado')
+                    .setDescription('**<@'+a+'> VS <@'+b+'>**\n# '+match.score+'\nGanador: <@'+winner+'>\nÁrbitro: <@'+ctx.user.id+'>')
+                    .addFields({name:pa.username,value:phaseLabel(pa)+' · '+s.players[a].wins+'V / '+s.players[a].losses+'D',inline:true},
+                        {name:pb.username,value:phaseLabel(pb)+' · '+s.players[b].wins+'V / '+s.players[b].losses+'D',inline:true})
+                    .setFooter({text:'Partida '+match.id.slice(0,8)}).setTimestamp();
                 return ctx.reply({embeds:[result],allowedMentions:{parse:[]}});
             }
             throw new UserError('Usa >tsb help.');
