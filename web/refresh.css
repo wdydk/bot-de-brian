@@ -337,3 +337,5 @@ textarea:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .tsb-table tr:last-child td{border-bottom:0}
 .tsb-table td small{opacity:.75}
 @media(max-width:600px){.tsb-table td,.tsb-table th{padding:.8rem .6rem}}
+
+.tsb-avatar{float:left;margin:0 .75rem .25rem 0;border-radius:10px;object-fit:contain;background:rgba(129,145,255,.12)}
