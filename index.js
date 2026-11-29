@@ -21,6 +21,7 @@ const { Protection } = require('./src/protection');
 const { communitySetup } = require('./src/community-setup');
 const { topicOf, communityAnswer, accessLabel } = require('./src/community-help');
 const { installSetup } = require('./src/setup');
+const { BulkRoles } = require('./src/bulk-roles');
 const { moderationTopic, banAdvice, autoModInfo } = require('./src/moderation');
 const { installAccess, accessArguments, guardCommunityRole, guardEarnedRole, guardSelfAssignable } = require('./src/delegation');
 const { EmojiPack, emojiChoice, catalog } = require('./src/emojis');
@@ -60,6 +61,7 @@ function buildBot({ store, client, ai } = {}) {
     const emojis = new EmojiPack(client);
     const banPrompts = new ExpiringCache(120000, 1000);
     const channelCreations = new Serial();
+    const bulkRoles = new BulkRoles(store);
     const moderationChats = new ExpiringCache(5 * 60000, 1000);
     const replyCooldown = new ExpiringCache(5000, 5000);
     const music = new Music(client, store);
@@ -769,7 +771,17 @@ function buildBot({ store, client, ai } = {}) {
         await log(ctx.guild, 'Cambio de apodo', ctx.user.id + ' → ' + target.id);
         await ctx.reply(nick === 'reset' ? 'Apodo restablecido.' : 'Apodo actualizado.');
     });
-    add('role', 'Añade o quita un rol sin privilegios', '>role @usuario @rol add|remove', { permission: P.ManageRoles, category: 'Moderación', params: [userParam(), { type: 8, name: 'rol', description: 'Rol sin privilegios', required: true }, textParam('accion', 'add o remove')] }, async (ctx, args) => {
+    add('role', 'Añade o quita un rol sin privilegios', '>role @usuario @rol add|remove | >role all @rol (solo Admin)', { permission: P.ManageRoles, category: 'Moderación', params: [userParam(), { type: 8, name: 'rol', description: 'Rol sin privilegios', required: true }, textParam('accion', 'add o remove')] }, async (ctx, args) => {
+        if (!ctx.isSlash && args[0]?.toLowerCase() === 'all') {
+            if (args.length !== 2) throw new UserError('Uso: >role all @rol');
+            const preview = await bulkRoles.prepare(ctx, args[1]);
+            if (!preview.count) return ctx.reply('No hay miembros elegibles sin ese rol. Omitidos: ' + preview.skipped + '.');
+            return ctx.reply({content:'**Asignación masiva de roles**\nRol: <@&' + preview.roleId + '>\nMiembros elegibles: ' + preview.count + '\nOmitidos (bots, jerarquía o ya tienen el rol): ' + preview.skipped + '\nConfirma en 2 minutos. Todavía no se ha asignado nada.',components:[
+                new ActionRowBuilder().addComponents(
+                    new ButtonBuilder().setCustomId('tm:bulkrole:'+preview.token+':confirm').setLabel('Confirmar').setStyle(ButtonStyle.Success),
+                    new ButtonBuilder().setCustomId('tm:bulkrole:'+preview.token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))
+            ],allowedMentions:{parse:[]}});
+        }
         const target = await getMember(ctx, args[0], Boolean(ctx.strictRoleAssignment)); const role = await getRole(ctx, args[1], Boolean(ctx.strictRoleAssignment));
         const me = await botPermission(ctx, P.ManageRoles); safeRole(role, me, ctx.member);
         const cfg = store.guild(ctx.guild.id);
@@ -1113,6 +1125,27 @@ function buildBot({ store, client, ai } = {}) {
     });
     client.on('interactionCreate', async interaction => {
         try {
+            if (interaction.isButton() && interaction.customId.startsWith('tm:bulkrole:')) {
+                await interaction.deferReply({flags:MessageFlags.Ephemeral});
+                const match = /^tm:bulkrole:([a-f0-9-]{36}):(confirm|cancel)$/u.exec(interaction.customId);
+                if (!match || !interaction.guild) throw new UserError('Solicitud inválida.');
+                const ctx = await makeContext(interaction,true);
+                const result = await bulkRoles.finish(ctx,match[1],match[2]==='cancel',async()=>{
+                    await interaction.message.edit({content:'Asignación masiva en curso. Timmy está comprobando y entregando los roles.',components:[]});
+                    await interaction.editReply({content:'Confirmado. El resultado aparecerá en el mensaje original.',allowedMentions:{parse:[]}});
+                });
+                if (!result) {
+                    await interaction.message.edit({content:'Asignación masiva cancelada.',components:[]}).catch(()=>{});
+                    return interaction.editReply({content:'Cancelada.'});
+                }
+                const summary = (result.stopped?'**Asignación masiva interrumpida**':'**Asignación masiva terminada**')+
+                    '\nRol: <@&'+result.roleId+'>\nAsignados: '+result.added+'\nOmitidos: '+result.skipped+
+                    '\nFallidos: '+result.failed+'\nPendientes sin intentar: '+result.remaining;
+                const payload={content:summary,components:[],allowedMentions:{parse:[]}};
+                await interaction.message.edit(payload).catch(()=>ctx.channel.send(payload).catch(()=>{}));
+                await log(ctx.guild,'Asignación masiva de roles',ctx.user.id+': '+result.roleId+' · asignados '+result.added+' · omitidos '+result.skipped+' · fallidos '+result.failed+' · pendientes '+result.remaining);
+                return;
+            }
             if (interaction.isButton() && interaction.customId.startsWith('tm:spotify:')) {
                 await interaction.deferReply({flags:MessageFlags.Ephemeral});
                 await music.catalog.playOnDevice(interaction.user.id, interaction.customId.slice(3));
