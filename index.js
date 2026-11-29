@@ -444,10 +444,6 @@ function buildBot({ store, client, ai } = {}) {
             if (sent?.id) recentSpotify.set(musicContextKey(ctx, sent.id), query);
         }
     });
-    add('filtros', 'Cambia el tono personal del creador', '>filtros on|off', {guild:false,category:'IA',params:[textParam('modo','on u off')]}, async(ctx,args)=>{
-        if (args.length !== 1 || !['on','off'].includes(args[0].toLowerCase())) throw new UserError('Usa >filtros on u off.');
-        return ctx.reply(ai.setCreatorCasual(ctx.user.id,args[0].toLowerCase()==='off'));
-    });
     add('ask', 'Pregunta a Timmy sobre texto o fotos', '>ask [pregunta] [foto adjunta]', {
         guild: false, aliases: ['ia'], category: 'IA', params: [
             textParam('pregunta', 'Tu consulta (no compartas claves)', false),
@@ -1054,6 +1050,11 @@ function buildBot({ store, client, ai } = {}) {
                 const name = args.shift()?.toLowerCase(); if (!name) return;
                 const ctx = await makeContext(message);
                 ctx.rawArgs = message.content.slice(prefix.length).trim().replace(/^\S+\s*/, '');
+                // Prefix-only creator preference: the slash catalog is already at its 100-command limit.
+                if (name === 'filtros') {
+                    if (args.length !== 1 || !['on','off'].includes(args[0].toLowerCase())) throw new UserError('Usa >filtros on u off.');
+                    return await ctx.reply(ai.setCreatorCasual(ctx.user.id,args[0].toLowerCase()==='off'));
+                }
                 await execute(ctx, name, args); return;
             }
             if (!message.attachments?.size) {
