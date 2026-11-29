@@ -191,7 +191,7 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
         if (action === 'inspect-role' && i.isRoleSelectMenu()) {
             const role = await getRole(ctx, i.values[0], true);
             notice = roleName(role.id) + (role.permissions.has(P.Administrator)
-                ? ' concede **Administrador**. Sus miembros pueden abrir este panel y solicitar baneos.'
+                ? ' concede **Administrador**. Sus miembros pueden solicitar baneos; para /setup deben tener el rol Admin designado por el dueño.'
                 : ' por sí solo no concede **Administrador**.');
             page = 'moderation';
         }
