@@ -86,7 +86,7 @@ class CompetitiveTickets{
         const guild=i.guild,uid=i.user.id;
         return this.serial.run(guild.id+':'+uid,async()=>{
             const cfg=this.store.guild(guild.id),s=state(cfg),valid=this.competitive.verified(s);
-            if(!s.enabled||!s.ticketCategory||!s.refereeRole||!s.ticketPanelMessage)throw new UserError('El panel competitivo no está configurado.');
+            if(!s.enabled||!s.ticketCategory||!s.refereeRole||!s.ticketPanelMessage||s.ticketPanelChannel!==i.channelId)throw new UserError('El panel competitivo no está configurado.');
             let target=null,challenge=null,score=null;
             const input=i.fields.getTextInputValue('target').trim(),detail=i.fields.getTextInputValue('detail').trim();
             if(kind!=='report'){
@@ -139,18 +139,18 @@ class CompetitiveTickets{
             const prev=t.evidence;
             t.evidence={messageId:message.id,status:'pending',submittedAt:Date.now(),kind:video?'video':'adjuntos'};
             try{this.store.save();}catch(e){t.evidence=prev;throw e;}
-            await message.channel.send({content:'<@&'+t.refereeRole+'> Prueba recibida. Revisen el mensaje original y decidan si es suficiente.',
+            try{await message.channel.send({content:'<@&'+t.refereeRole+'> Prueba recibida. Revisen el mensaje original y decidan si es suficiente.',
                 embeds:[new EmbedBuilder().setColor(0xe8b44f).setTitle('Evidencia pendiente').setDescription('[Abrir prueba]('+message.url+')')],
                 components:[row(button('approve:'+message.id,'Aceptar prueba',ButtonStyle.Success),button('reject:'+message.id,'Rechazar prueba',ButtonStyle.Danger))],
-                allowedMentions:{parse:[],roles:[t.refereeRole]}});
+                allowedMentions:{parse:[],roles:[t.refereeRole]}});}catch(e){t.evidence=prev;this.store.save();throw e;}
             const cfg=this.store.guild(message.guild.id);
-            if(!video||!/\banalizar\s+video\b/iu.test(message.content)||!cfg.ai||!t.aiActive)return true;
+            if(!video||!/^analizar\s+video[.!]?$/iu.test(message.content.trim())||!cfg.ai||!t.aiActive)return true;
             if(!this.ai.available||this.ai.active>=3||this.busy.size>=2||this.rate.get(message.author.id)||t.videoCount>=3){
                 await message.channel.send('La revisión IA no está disponible o alcanzó el límite. La prueba sigue pendiente de árbitro.');return true;
             }
             this.rate.set(message.author.id,true);this.busy.add(message.id);this.ai.active++;
-            t.videoCount=(t.videoCount||0)+1;this.store.save();
             try{
+                t.videoCount=(t.videoCount||0)+1;this.store.save();
                 const bytes=await downloadAttachment(video,10*1024*1024,'El análisis IA admite MP4 de hasta 10 MiB. El árbitro puede revisar archivos más grandes.');
                 if(bytes.length<12||bytes.toString('ascii',4,8)!=='ftyp')throw new UserError('El archivo no parece un MP4 válido.');
                 const response=await this.ai.generate({model:this.ai.model,contents:[{role:'user',parts:[
