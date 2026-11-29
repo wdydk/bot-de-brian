@@ -9,7 +9,7 @@ const channelPermissions=new Set(['ViewChannel','SendMessages','ReadMessageHisto
 function candidate(text,{botId,requireAddress=false}={}){
     const a=/^(?:(?:oye|hey|hola)\s+)?(?:timmy(?:\s+max)?\b|<@!?(\d+)>)[\s,:!¡¿-]*/iu.exec(text.trim());
     if((requireAddress&&!a)||(a?.[1]&&a[1]!==botId))return false;
-    const t=fold(a?text.trim().slice(a[0].length):text);
+    const t=fold(a?text.trim().slice(a[0].length):text).replace(/^[¿¡]+\s*/u,'');
     if(/^(?:como|que|cual|por que|cuando|donde|no|si|imagina|explica|dime como|ensename|ejemplo)/u.test(t))return false;
     return /(?:^|\s)(?:crea\w*|haz\w*|mueve\w*|mover|sube\w*|baja\w*|coloca\w*|pon\w*|ordena\w*|organiza\w*|crear|hacer)\b/u.test(t)&&/\b(?:role?s?|canal(?:es)?|categorias?|categories|channels?)\b/u.test(t);
 }
@@ -31,6 +31,7 @@ function validate(raw){
     if(raw.kind==='question'||raw.kind==='clarify')return {kind:raw.kind,message:typeof raw.message==='string'?raw.message.slice(0,500):'¿Qué nombre y permisos quieres?'};
     if(raw.kind!=='plan'||!Array.isArray(raw.actions)||!raw.actions.length||raw.actions.length>6)throw new UserError('Puedo preparar hasta seis acciones compatibles por solicitud.');
     const actions=raw.actions.map(a=>{
+        if(!a||typeof a!=='object')throw new UserError('Acción inválida.');
         if(a.type==='create_role'){
             const n=name(a.name);
             if(/^(?:everyone|here|admin(?:istrador)?s?|owner|dueno)$/u.test(fold(n)))throw new UserError('No creo roles de autoridad administrativa con este asistente.');
@@ -44,6 +45,7 @@ function validate(raw){
             if(!['text','voice','category'].includes(a.channelType)||!['private','public'].includes(a.visibility))throw new UserError('Indica el tipo de canal y si es público o privado.');
             if(!Array.isArray(a.access)||a.access.length>8)throw new UserError('Indica los roles con acceso.');
             const access=a.access.map(r=>{
+                if(!r||typeof r!=='object')throw new UserError('Acceso de rol inválido.');
                 const p=bits(r.permissions,channelPermissions);
                 if(!p.includes('ViewChannel'))throw new UserError('Cada rol con acceso necesita Ver canal.');
                 return {role:selector(r.role),permissions:p};
@@ -82,9 +84,11 @@ async function inspect(ctx,plan,cfg){
             if(refs.has(fold(a.role))||refs.has(fold(a.anchor)))throw new UserError('Para mover roles recién creados, solicítalo después de confirmar su creación.');
             const r=find(roles,a.role,'rol'),anchor=find(roles,a.anchor,'rol');
             roleBelow(r,actor,me,guild,cfg);roleBelow(anchor,actor,me,guild,cfg);
+            const protectedAdmin=roles.find(x=>x.id===cfg.staffPolicy?.admin);
+            if(protectedAdmin&&(r.comparePositionTo(protectedAdmin)>=0||anchor.comparePositionTo(protectedAdmin)>=0))throw new UserError('No puedo mover roles a la altura del Admin designado o por encima.');
             if(r.id===anchor.id||used.has(r.id))throw new UserError('Cada rol solo puede moverse una vez por solicitud y no encima de sí mismo.');
             used.add(r.id);
-            const limit=[me.roles.highest,...(actor.id!==guild.ownerId?[actor.roles.highest]:[])];
+            const limit=[me.roles.highest,...(actor.id!==guild.ownerId?[actor.roles.highest]:[]),...(protectedAdmin?[protectedAdmin]:[])];
             if(a.direction==='above'&&limit.some(x=>x.position<=anchor.position+1))throw new UserError('El movimiento alcanzaría un rol protegido.');
             a.role=r.id;a.anchor=anchor.id;
         }else{
@@ -113,7 +117,7 @@ async function inspect(ctx,plan,cfg){
 }
 function description(plan){
     const fmt=v=>/^\d{17,20}$/u.test(v)?'<@&'+v+'>':v;
-    return plan.actions.map(a=>a.type==='create_role'?'Crear rol **'+a.name+'**: '+(a.permissions.join(', ')||'sin permisos adicionales'):a.type==='move_role'?'Mover '+fmt(a.role)+' '+(a.direction==='above'?'encima de ':'debajo de ')+fmt(a.anchor):'Crear '+({text:'canal de texto',voice:'canal de voz',category:'categoría'}[a.channelType])+' **'+a.name+'** ('+a.visibility+')'+(a.category?' en '+a.category:'')+(a.topic?'\nTema: '+a.topic:'')+(a.access.length?'\nAcceso: '+a.access.map(r=>fmt(r.role)+': '+r.permissions.join(', ')).join('; '):'')).join('\n');
+    return plan.actions.map(a=>a.type==='create_role'?'Crear rol **'+a.name+'**: '+(a.permissions.join(', ')||'sin permisos adicionales'):a.type==='move_role'?'Mover '+fmt(a.role)+' '+(a.direction==='above'?'encima de ':'debajo de ')+fmt(a.anchor):'Crear '+({text:'canal de texto',voice:'canal de voz',category:'categoría'}[a.channelType])+' **'+a.name+'** ('+a.visibility+(a.visibility==='public'?' · hereda permisos':'')+')'+(a.category?' en '+a.category:'')+(a.topic?'\nTema: '+a.topic:'')+(a.access.length?'\nAcceso: '+a.access.map(r=>fmt(r.role)+': '+r.permissions.join(', ')).join('; '):'')).join('\n');
 }
 async function execute(ctx,plan,cfg){
     const {actor,me}=await inspect(ctx,plan,cfg),{guild}=ctx,createdRoles=new Map(),createdCategories=new Map(),done=[];
@@ -125,8 +129,11 @@ async function execute(ctx,plan,cfg){
             }else if(a.type==='move_role'){
                 const roles=[...(await guild.roles.fetch()).values()],r=find(roles,a.role,'rol'),anchor=find(roles,a.anchor,'rol');
                 roleBelow(r,actor,me,guild,cfg);roleBelow(anchor,actor,me,guild,cfg);
-                const pos=a.direction==='above'?anchor.position+(r.comparePositionTo(anchor)<0?0:1):anchor.position-(r.comparePositionTo(anchor)>0?0:1);
-                if(pos<1||pos>=me.roles.highest.position||actor.id!==guild.ownerId&&pos>=actor.roles.highest.position)throw new UserError('Movimiento fuera de jerarquía.');
+                const relation=r.comparePositionTo(anchor);
+                if((a.direction==='above'&&relation>0&&r.position===anchor.position+1)||(a.direction==='below'&&relation<0&&r.position===anchor.position-1)){done.push('Rol '+r.name+' ya está en la posición solicitada');continue;}
+                const pos=a.direction==='above'?anchor.position+(relation<0?0:1):anchor.position-(relation>0?0:1);
+                const protectedAdmin=roles.find(x=>x.id===cfg.staffPolicy?.admin);
+                if(pos<1||pos>=me.roles.highest.position||actor.id!==guild.ownerId&&pos>=actor.roles.highest.position||protectedAdmin&&pos>=protectedAdmin.position)throw new UserError('Movimiento fuera de jerarquía.');
                 await r.setPosition(pos,{reason:'Timmy AI confirmado por '+ctx.user.id});done.push('Rol '+r.name+' movido');
             }else{
                 const parent=a.category?(createdCategories.get(fold(a.category))||a.category):undefined;
