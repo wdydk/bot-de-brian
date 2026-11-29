@@ -10,6 +10,7 @@ const { P, requirePermission, requireHierarchy, safeRole } = require('./src/perm
 const { isAdmin, canUse, canShow, BASIC } = require('./src/access');
 const { parsePrivateChannel, createPrivateChannel } = require('./src/private-channels');
 const { parseAdminBuild, executeAdminBuild } = require('./src/admin-build');
+const {parseStaffBundle,parseStaffPreset,inspect:inspectStaffBundle,executeStaffBundle}=require('./src/admin-staff-bundle');
 const { Competitive } = require('./src/competitive');
 const { CompetitiveTickets, inviteRequest } = require('./src/competitive-tickets');
 const { ProfileSetup } = require('./src/competitive-profile');
@@ -43,7 +44,7 @@ const { installDesignCommands, sendGreeting } = require('./src/design-commands')
 const { openStore } = require('./src/persistence');
 const { rank, policyOf, savePolicy, installAudit } = require('./src/staff-policy');
 const { validateCustom, saveCustom } = require('./src/custom-commands');
-const { randomInt } = require('node:crypto');
+const { randomInt, randomUUID } = require('node:crypto');
 
 function buildBot({ store, client, ai } = {}) {
     store ||= openStore(process.env.RAILWAY_VOLUME_MOUNT_PATH || process.env.DATA_DIR || path.join(__dirname, 'data'), {
@@ -65,6 +66,7 @@ function buildBot({ store, client, ai } = {}) {
     const emojis = new EmojiPack(client);
     const banPrompts = new ExpiringCache(120000, 1000);
     const channelCreations = new Serial();
+    const staffBuilds=new ExpiringCache(120000,1000);
     const bulkRoles = new BulkRoles(store);
     const moderationChats = new ExpiringCache(5 * 60000, 1000);
     const replyCooldown = new ExpiringCache(5000, 5000);
@@ -209,6 +211,13 @@ function buildBot({ store, client, ai } = {}) {
         return channelCreations.run(ctx.guild.id,async()=>{
             const cfg=store.guild(ctx.guild.id);
             if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('Usa un canal normal con la IA habilitada.');
+            if(plan.kind==='staffBundle'){
+                const checked=await inspectStaffBundle(ctx,plan,cfg);
+                const token=randomUUID();
+                staffBuilds.set(token,{guildId:ctx.guild.id,userId:ctx.user.id,channelId:ctx.channel.id,plan});
+                return ctx.reply({content:'**Timmy · Estructura de Staff**\nCanal privado: #'+checked.name+'\nCrearé dos roles separados (tu orden incluye Staff y Moderador).\n**Staff:** gestionar mensajes, sin timeout, kick ni ban.\n**Moderador:** timeout, kick, ban, gestionar mensajes e hilos, auditoría'+(P.PinMessages?', fijar mensajes':'')+'.\nAcceso: Staff, Moderador, administradores y dueño. No cambiaré canales de reportes existentes ni la jerarquía de /setup. No asignaré roles a usuarios.\nLos permisos de Moderador son permisos nativos de Discord, no solo comandos de Timmy. Confirma en dos minutos.',
+                    components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:staffbuild:'+token+':confirm').setLabel('Crear estructura').setStyle(ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:staffbuild:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))],allowedMentions:{parse:[]}});
+            }
             return executeAdminBuild(ctx,plan,cfg);
         });
     }
@@ -474,7 +483,8 @@ function buildBot({ store, client, ai } = {}) {
         const text=ctx.rawArgs ?? args.join(' ');
         if (!attachments.length) {
             if (/^tsb(?:\s|$)/i.test(text.trim())) return competitive.run(ctx,tokenize(text.trim()).slice(1));
-            const build = parseAdminBuild(text,{botId:client.user?.id});
+            const options={botId:client.user?.id};
+            const build = parseStaffBundle(text,options)||parseStaffPreset(text,options)||parseAdminBuild(text,options);
             if(build)return handleAdminBuild(ctx,build);
             const assignment = parseRoleAssignment(text, { botId: client.user?.id });
             if (assignment) return handleRoleAssignment(ctx, assignment, {fromAsk:true});
@@ -1116,7 +1126,8 @@ function buildBot({ store, client, ai } = {}) {
                 if(request){await competitiveTickets.invite(await makeContext(message),request.target);return;}
             }
             if (!message.attachments?.size) {
-                const build = parseAdminBuild(message.content,{botId:client.user?.id,requireAddress:true});
+                const options={botId:client.user?.id,requireAddress:true};
+                const build = parseStaffBundle(message.content,options)||parseStaffPreset(message.content,options)||parseAdminBuild(message.content,options);
                 if(build){await handleAdminBuild(await makeContext(message),build);return;}
                 const assignment = parseRoleAssignment(message.content, { botId: client.user?.id, requireAddress: true });
                 if (assignment) {
@@ -1197,6 +1208,21 @@ function buildBot({ store, client, ai } = {}) {
     client.on('interactionCreate', async interaction => {
         try {
             if(await profileSetup.handle(interaction))return;
+            if(interaction.isButton()&&interaction.customId.startsWith('tm:staffbuild:')){
+                await interaction.deferReply({flags:MessageFlags.Ephemeral});
+                const m=/^tm:staffbuild:([a-f0-9-]{36}):(confirm|cancel)$/u.exec(interaction.customId);
+                const job=m&&staffBuilds.get(m[1]);
+                if(!job||job.guildId!==interaction.guildId||job.userId!==interaction.user.id||job.channelId!==interaction.channelId)throw new UserError('Esta solicitud caducó o pertenece a otra persona.');
+                staffBuilds.delete(m[1]);
+                await interaction.message.edit({components:[]}).catch(()=>{});
+                if(m[2]==='cancel')return interaction.editReply({content:'Operación cancelada. No creé nada.'});
+                const ctx=await makeContext(interaction,true);
+                return await channelCreations.run(ctx.guild.id,async()=>{
+                    const cfg=store.guild(ctx.guild.id);
+                    if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('Usa un canal normal con la IA habilitada.');
+                    return executeStaffBundle(ctx,job.plan,cfg);
+                });
+            }
             if (interaction.isButton() && interaction.customId.startsWith('tm:bulkrole:')) {
                 await interaction.deferReply({flags:MessageFlags.Ephemeral});
                 const match = /^tm:bulkrole:([a-f0-9-]{36}):(confirm|cancel)$/u.exec(interaction.customId);
