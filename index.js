@@ -30,7 +30,7 @@ const { Music, generateDependencyReport } = require('./src/music');
 const { lavalinkInfo, formatLavalinkInfo } = require('./src/lavalink-info');
 const { MusicSelectionError, parseVoiceInput, supportsSpotifyPlayback, musicLinkInChannel } = require('./src/music-selection');
 const { musicContextKey, spotifyQuery, musicIntent } = require('./src/music-context');
-const { Assistant } = require('./src/ai');
+const { Assistant, casualModeRequest } = require('./src/ai');
 const { isMusicCandidateV2, routeLocal, safeProposal, MusicApprovals } = require('./src/ai-music-actions');
 const { Tickets } = require('./src/tickets');
 const { Studio } = require('./src/studio');
@@ -278,6 +278,11 @@ function buildBot({ store, client, ai } = {}) {
         const candidate = ctx.guild && tickets.get(ctx.channel.id);
         const ticket = candidate?.guildId === ctx.guild?.id ? candidate : null;
         if (ticket && !ticket.aiActive) return;
+        const casual = !ticket && !attachments.length ? casualModeRequest(text) : null;
+        if (casual !== null && typeof casual === 'boolean') {
+            if (cfg && !cfg.ai) throw new UserError('La IA está desactivada en este servidor.');
+            return ctx.reply(ai.setCreatorCasual(ctx.user.id, casual));
+        }
         if (ticket && cfg?.ai && ctx.user.id === ticket.ownerId) {
             const hasFiles = Boolean(ctx.source?.attachments?.size || attachments.length);
             const readImage = attachments.length > 0 && /\b(?:lee(?:me)?|transcrib\w*|describ\w*|analiz\w*|traduc\w*|que (?:dice|pone|ves|muestra|aparece|hay|se ve)|puedes (?:leer|ver))\b/.test(normalise(text));
@@ -438,6 +443,10 @@ function buildBot({ store, client, ai } = {}) {
             recentSpotify.set(key, query);
             if (sent?.id) recentSpotify.set(musicContextKey(ctx, sent.id), query);
         }
+    });
+    add('filtros', 'Cambia el tono personal del creador', '>filtros on|off', {guild:false,category:'IA',params:[textParam('modo','on u off')]}, async(ctx,args)=>{
+        if (args.length !== 1 || !['on','off'].includes(args[0].toLowerCase())) throw new UserError('Usa >filtros on u off.');
+        return ctx.reply(ai.setCreatorCasual(ctx.user.id,args[0].toLowerCase()==='off'));
     });
     add('ask', 'Pregunta a Timmy sobre texto o fotos', '>ask [pregunta] [foto adjunta]', {
         guild: false, aliases: ['ia'], category: 'IA', params: [
