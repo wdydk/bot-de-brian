@@ -94,8 +94,8 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
             'Estado: **'+(s.enabled?'Activado':'Desactivado')+'**',
             'Árbitros: '+roleName(s.refereeRole),'Canal de clasificación: '+channelName(s.channelId),
             'Jugadores inscritos: '+Object.keys(s.players).length,
-            '', 'Phase 0 (élite) → Phase 4 (principiante). Subrangos Low, Mid, High.',
-            'Inscripción: >tsb join · Resultados: >tsb score @a @b 10-7',
+            '', 'Phase 0 (élite) → Phase 4 (principiante). Subrangos Low, Mid, High y Weak, Stable, Strong.',
+            'Perfil: >profile · Árbitros: >tsb add 1 @usuario · >phase 1 low weak @usuario · >tsb score @a @b 10-7',
             'Publica o actualiza la tabla con >tsb publish.'
         ].join('\n'));
         rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx,'tsb-referee')).setPlaceholder('Elegir rol árbitro')));

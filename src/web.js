@@ -10,7 +10,7 @@ const { tabs,settingsView,saveSettings,testMessage } = require('./dashboard');
 const { validateCustom } = require('./custom-commands');
 const { simulateCustom }=require('./dashboard-design');
 const { isAdmin } = require('./access');
-const {state:tsbState,standings:tsbStandings,phaseLabel:tsbPhase}=require('./competitive');
+const {state:tsbState,standings:tsbStandings,phaseLabel:tsbPhase,flag:tsbFlag}=require('./competitive');
 const publicCenter=require('./public-center');
 const official=require('./official-community');
 const { P } = require('./permissions');
@@ -355,8 +355,15 @@ function createWeb({ client, store, definitions, rewards, community, birthdays, 
                 const channel=await guild.channels.fetch(s.channelId).catch(()=>null);
                 if(!member||!channel?.permissionsFor(member)?.has(P.ViewChannel))throw new WebError(403,'No tienes acceso al canal de clasificación.');
                 const entries=tsbStandings(s).filter(([uid,p])=>roblox?.linked(uid)?.roblox===p.roblox&&p.roblox);
-                const table=entries.map(([uid,p],i)=>'<tr><td>#'+(i+1)+'</td><td><a href="https://www.roblox.com/users/'+escape(p.roblox)+'/profile" rel="noopener noreferrer">'+escape(p.username)+'</a><br><small>'+escape(guild.members.cache.get(uid)?.displayName||'Miembro')+'</small></td><td>'+escape(tsbPhase(p))+'</td><td>'+escape(p.wins)+'</td><td>'+escape(p.losses)+'</td></tr>').join('');
-                return reply(res,200,layout('TSB Competitive','<section class="plain"><span class="eyebrow">TIMMY MAX / COMPETITIVE</span><h1>'+escape(guild.name)+' · TSB</h1><p>Clasificación comunitaria · Phase 0 es la máxima · '+entries.length+' jugadores vinculados</p><div class="tsb-table-wrap"><table class="tsb-table"><thead><tr><th>Top</th><th>Jugador Roblox / Discord</th><th>Phase</th><th>Victorias</th><th>Derrotas</th></tr></thead><tbody>'+(table||'<tr><td colspan="5">Sin jugadores inscritos.</td></tr>')+'</tbody></table></div><p><a class="button" href="/roblox">Vincular Roblox</a></p><p>Inscríbete con &gt;tsb join. Sal con &gt;tsb leave. El rango y los resultados son registrados por árbitros de la comunidad, no por el juego.</p></section>',session,configured));
+                const avatars=roblox?await roblox.avatars(entries.map(([,p])=>p.roblox)):new Map();
+                const slots=new Map(entries.map(([uid,p])=>[p.position,[uid,p]]));
+                const table=Array.from({length:10},(_,i)=>{
+                    const entry=slots.get(i+1);
+                    if(!entry)return '<tr><td>#'+(i+1)+'</td><td colspan="5">Vacante</td></tr>';
+                    const [uid,p]=entry,avatar=avatars.get(p.roblox);
+                    return '<tr><td>#'+(i+1)+'</td><td>'+(avatar?'<img class="tsb-avatar" src="'+escape(avatar)+'" width="48" height="48" alt="" loading="lazy">':'')+'<a href="https://www.roblox.com/users/'+escape(p.roblox)+'/profile" rel="noopener noreferrer">'+escape(p.displayName||p.username)+'</a><br><small>'+escape(p.username)+' · '+escape(guild.members.cache.get(uid)?.displayName||'Miembro')+'</small></td><td>'+escape(tsbPhase(p))+'</td><td>'+escape(p.host||'Sin elegir')+'<br>'+escape(tsbFlag(p.country))+'</td><td>'+escape(p.status||'Disponible')+'</td><td>'+escape(p.wins)+'V / '+escape(p.losses)+'D</td></tr>';
+                }).join('');
+                return reply(res,200,layout('TSB Competitive','<section class="plain"><span class="eyebrow">TIMMY MAX / COMPETITIVE</span><h1>'+escape(guild.name)+' · Top 10</h1><p>Phase 0 es la máxima · '+entries.length+' puestos ocupados · Puestos asignados por árbitros</p><div class="tsb-table-wrap"><table class="tsb-table"><thead><tr><th>Top</th><th>Jugador</th><th>Rank</th><th>Host / País</th><th>State</th><th>V/D</th></tr></thead><tbody>'+table+'</tbody></table></div><p>En Discord usa <code>&gt;profile</code> para crear y verificar tu perfil. Un árbitro decide el rango y el puesto.</p></section>',session,configured));
             }
             const publicGuild=route.match(/^\/community\/(\d{17,20})$/)?.[1];
             if(publicGuild){
