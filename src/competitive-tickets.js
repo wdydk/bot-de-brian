@@ -1,6 +1,7 @@
 'use strict';
 const {EmbedBuilder,ActionRowBuilder,ButtonBuilder,ButtonStyle,ModalBuilder,TextInputBuilder,TextInputStyle,ChannelType,MessageFlags}=require('discord.js');
 const {UserError,Serial,ExpiringCache}=require('./core');
+const {randomUUID}=require('node:crypto');
 const {P}=require('./permissions');
 const {state,phaseLabel}=require('./competitive');
 const {downloadAttachment}=require('./attachments');
@@ -48,6 +49,12 @@ class CompetitiveTickets{
         this.store.patchGuild(guild.id,{tsb:{...s,ticketPanelMessage:m.id}});
     }
     async resolve(guild,s,input){
+        const top=/^(?:top\s*#?\s*|#)([1-9]|10)$/iu.exec(input.trim());
+        if(top){
+            const matches=Object.entries(s.players).filter(([,p])=>p.position===Number(top[1]));
+            if(matches.length!==1)throw new UserError('Ese puesto no tiene un jugador verificado único.');
+            return matches[0][0];
+        }
         try{return this.competitive.resolve(s,input.trim());}
         catch(error){
             const query=input.trim().replace(/^@/u,'').toLowerCase();
@@ -129,21 +136,21 @@ class CompetitiveTickets{
             const p=topProof.plan(s,t,claim,score||t.score);
             topProof.plan(valid,t,claim,p.score);
             const old=t.evidence;
-            t.evidence={...old,topPlan:p};
+            t.evidence={...old,topPlan:p,topToken:randomUUID()};
             try{this.store.save();}catch(e){t.evidence=old;throw e;}
             return ctx.reply({embeds:[new EmbedBuilder().setColor(0xe8b44f).setTitle('Revisar cambio de puestos').setDescription(topProof.describe(p))],
-                components:[row(button('approve:'+old.messageId,'Confirmar puestos',ButtonStyle.Success))],allowedMentions:noMentions});
+                components:[row(button('approve:'+old.messageId+':'+t.evidence.topToken,'Confirmar puestos',ButtonStyle.Success))],allowedMentions:noMentions});
         }));
     }
     async handle(i){
         if(!i.customId?.startsWith('tm:tsbticket:'))return false;
         if(!i.guild)throw new UserError('Usa el panel dentro del servidor.');
-        const [, ,action,arg]=i.customId.split(':'),guild=i.guild;
+        const [, ,action,arg,token]=i.customId.split(':'),guild=i.guild;
         if(action==='open'&&i.isButton()&&Object.hasOwn(labels,arg)){
             const s=state(this.store.guild(guild.id));
             if(!s.enabled||s.ticketPanelChannel!==i.channelId||s.ticketPanelMessage!==i.message.id)throw new UserError('Usa el panel competitivo actualizado.');
             const modal=new ModalBuilder().setCustomId('tm:tsbticket:form:'+arg).setTitle(labels[arg]);
-            modal.addComponents(row(new TextInputBuilder().setCustomId('target').setLabel(arg==='report'?'Usuario o incidente':'Discord o username de Roblox rival').setStyle(TextInputStyle.Short).setMaxLength(100)));
+            modal.addComponents(row(new TextInputBuilder().setCustomId('target').setLabel(arg==='report'?'Usuario o incidente':'Rival: Discord, Roblox o Top #1').setStyle(TextInputStyle.Short).setMaxLength(100)));
             if(arg==='proof')modal.addComponents(row(new TextInputBuilder().setCustomId('score').setLabel('Marcador tú-rival (ej. 10-7)').setStyle(TextInputStyle.Short).setMaxLength(5)));
             modal.addComponents(row(new TextInputBuilder().setCustomId('detail').setLabel('Explica tu solicitud').setStyle(TextInputStyle.Paragraph).setMinLength(3).setMaxLength(500)));
             await i.showModal(modal);return true;
@@ -192,6 +199,7 @@ class CompetitiveTickets{
                         await i.editReply({content:'Antes de aprobar los puestos, revisa el marcador con >tsb swap '+(t.score||'10-7')+' (orden solicitante-rival). Se mostrará una confirmación con los puestos exactos.'});return;
                     }
                     if(t.category==='tsb-challenge'&&t.challengeStatus!=='accepted')throw new UserError('El reto debe estar aceptado.');
+                    if(!previous.topToken||token!==previous.topToken)throw new UserError('Esta vista previa ya no es vigente. Usa >tsb swap para revisar los puestos actuales.');
                     const claim=previous.topPlan,valid=this.competitive.verified(s);
                     topProof.plan(valid,t,claim,claim.score);
                     decision=topProof.plan(s,t,claim,claim.score);
@@ -277,12 +285,12 @@ class CompetitiveTickets{
             const prev=t.evidence;
             t.evidence={messageId:message.id,status:'pending',submittedAt:Date.now(),kind:video?'video':'adjuntos'};
             if(t.category==='tsb-proof'&&t.score){
-                try{const s=state(this.store.guild(message.guild.id)),valid=this.competitive.verified(s),claim=t.topClaim||topProof.snapshot(valid,t);topProof.plan(valid,t,claim,t.score);t.evidence.topPlan=topProof.plan(s,t,claim,t.score);}catch{}
+                try{const s=state(this.store.guild(message.guild.id)),valid=this.competitive.verified(s),claim=t.topClaim||topProof.snapshot(valid,t);topProof.plan(valid,t,claim,t.score);t.evidence.topPlan=topProof.plan(s,t,claim,t.score);t.evidence.topToken=randomUUID();}catch{}
             }
             try{this.store.save();}catch(e){t.evidence=prev;throw e;}
             try{await message.channel.send({content:'<@&'+t.refereeRole+'> Prueba recibida. Revisen el mensaje original y decidan si es suficiente.',
                 embeds:[new EmbedBuilder().setColor(0xe8b44f).setTitle('Evidencia pendiente').setDescription('[Abrir prueba]('+message.url+')'+(['tsb-proof','tsb-challenge'].includes(t.category)?'\n\n'+topProof.describe(t.evidence.topPlan):''))],
-                components:[row(button('approve:'+message.id,'Aceptar prueba',ButtonStyle.Success),button('reject:'+message.id,'Rechazar prueba',ButtonStyle.Danger))],
+                components:[row(button('approve:'+message.id+(t.evidence.topToken?':'+t.evidence.topToken:''),t.evidence.topPlan?.swap?'Aceptar e intercambiar':'Aceptar prueba',ButtonStyle.Success),button('reject:'+message.id,'Rechazar prueba',ButtonStyle.Danger))],
                 allowedMentions:{parse:[],roles:[t.refereeRole]}});}catch(e){t.evidence=prev;this.store.save();throw e;}
             const cfg=this.store.guild(message.guild.id);
             if(!video||!/^analizar\s+video[.!]?$/iu.test(message.content.trim())||!cfg.ai||!t.aiActive)return true;
