@@ -507,14 +507,17 @@ function buildBot({ store, client, ai } = {}) {
             const options={botId:client.user?.id};
             const build = parseStaffBundle(text,options)||parseStaffPreset(text,options)||parseAdminBuild(text,options);
             if(build&&!build.problem)return handleAdminBuild(ctx,build);
+            const assignment = parseRoleAssignment(text, { botId: client.user?.id });
+            if (assignment&&!assignment.problem) return handleRoleAssignment(ctx, assignment, {fromAsk:true});
+            const rolePlan = parseRoleCreation(text, { botId: client.user?.id });
+            if (rolePlan&&!rolePlan.problem) return handleRoleCreation(ctx, rolePlan);
+            const plan = parsePrivateChannel(text, { botId: client.user?.id });
+            if (plan&&!plan.problem&&!/\by\s+(?:crea\w*|haz\w*|mueve\w*)\b/iu.test(text)) return handlePrivateChannel(ctx, plan);
             if(await tryAdminIntent(ctx,text,options))return;
             if(build)return handleAdminBuild(ctx,build);
-            const assignment = parseRoleAssignment(text, { botId: client.user?.id });
-            if (assignment) return handleRoleAssignment(ctx, assignment, {fromAsk:true});
-            const rolePlan = parseRoleCreation(text, { botId: client.user?.id });
-            if (rolePlan) return handleRoleCreation(ctx, rolePlan);
-            const plan = parsePrivateChannel(text, { botId: client.user?.id });
-            if (plan) return handlePrivateChannel(ctx, plan);
+            if(assignment)return handleRoleAssignment(ctx,assignment,{fromAsk:true});
+            if(rolePlan)return handleRoleCreation(ctx,rolePlan);
+            if(plan)return handlePrivateChannel(ctx,plan);
             if (await tryMusicRequest(ctx, text, { fromAsk: true })) return;
         }
         return respondAI(ctx,text,{allowMemory:true,attachments});
@@ -1152,23 +1155,17 @@ function buildBot({ store, client, ai } = {}) {
                 const options={botId:client.user?.id,requireAddress:true};
                 const build = parseStaffBundle(message.content,options)||parseStaffPreset(message.content,options)||parseAdminBuild(message.content,options);
                 if(build&&!build.problem){await handleAdminBuild(await makeContext(message),build);return;}
+                const assignment=parseRoleAssignment(message.content,options);
+                if(assignment&&!assignment.problem){await handleRoleAssignment(await makeContext(message),assignment);return;}
+                const rolePlan=parseRoleCreation(message.content,options);
+                if(rolePlan&&!rolePlan.problem){await handleRoleCreation(await makeContext(message),rolePlan);return;}
+                const plan=parsePrivateChannel(message.content,options);
+                if(plan&&!plan.problem&&!/\by\s+(?:crea\w*|haz\w*|mueve\w*)\b/iu.test(message.content)){await handlePrivateChannel(await makeContext(message),plan);return;}
                 if(message.guild&&adminIntent.candidate(message.content,options)&&await tryAdminIntent(await makeContext(message),message.content,options))return;
                 if(build){await handleAdminBuild(await makeContext(message),build);return;}
-                const assignment = parseRoleAssignment(message.content, { botId: client.user?.id, requireAddress: true });
-                if (assignment) {
-                    await handleRoleAssignment(await makeContext(message), assignment);
-                    return;
-                }
-                const rolePlan = parseRoleCreation(message.content, { botId: client.user?.id, requireAddress: true });
-                if (rolePlan) {
-                    await handleRoleCreation(await makeContext(message), rolePlan);
-                    return;
-                }
-                const plan = parsePrivateChannel(message.content, { botId: client.user?.id, requireAddress: true });
-                if (plan) {
-                    await handlePrivateChannel(await makeContext(message), plan);
-                    return;
-                }
+                if(assignment){await handleRoleAssignment(await makeContext(message),assignment);return;}
+                if(rolePlan){await handleRoleCreation(await makeContext(message),rolePlan);return;}
+                if(plan){await handlePrivateChannel(await makeContext(message),plan);return;}
             }
             if (!message.guild) {
                 const attachments = messageFiles(message);
