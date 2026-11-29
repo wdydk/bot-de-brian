@@ -1176,7 +1176,7 @@ function buildBot({ store, client, ai } = {}) {
             const ticket = tickets.get(message.channel.id);
             if(ticket?.competitive&&await competitiveTickets.evidence(message))return;
             const mention = new RegExp(`<@!?${client.user.id}>`, 'g');
-            const directlyMentioned = message.content.match(mention);
+            const directlyMentioned = message.content.match(mention)||/^(?:(?:oye|hey|hola)\s+)?timmy(?:\s+max)?(?:\s|[,:!?¿¡]|$)/iu.test(message.content.trim());
             const verificationTicket = cfg.verificationTickets[message.channel.id];
             if (!ticket && !verificationTicket && !message.attachments?.size && musicLinkInChannel(message, music.sessions.get(message.guild.id))) {
                 await execute(await makeContext(message), 'play', [message.content.trim()]);
