@@ -76,7 +76,9 @@ class CompetitiveTickets{
             const me=await guild.members.fetchMe({force:true});
             if(!ctx.channel.permissionsFor(me)?.has([P.ManageRoles,P.ViewChannel,P.SendMessages]))throw new UserError('Timmy necesita Gestionar roles y acceso a este canal para añadir al rival.');
             // This grants access only to the stored rival, not arbitrary users or roles.
-            await ctx.channel.permissionOverwrites.edit(t.targetId,{ViewChannel:true,SendMessages:true,ReadMessageHistory:true,AttachFiles:true,EmbedLinks:true},{reason:'Rival registrado del reto TSB'});
+            const previousOverwrite=ctx.channel.permissionOverwrites.cache?.get(t.targetId);
+            if(previousOverwrite&&!ctx.channel.permissionsFor(rival)?.has([P.ViewChannel,P.SendMessages,P.ReadMessageHistory,P.AttachFiles,P.EmbedLinks]))throw new UserError('El rival tiene permisos específicos en este canal. Un administrador debe revisarlos antes de invitarlo.');
+            if(!previousOverwrite)await ctx.channel.permissionOverwrites.edit(t.targetId,{ViewChannel:true,SendMessages:true,ReadMessageHistory:true,AttachFiles:true,EmbedLinks:true},{reason:'Rival registrado del reto TSB'});
             const old={challenge:t.challenge,challengeStatus:t.challengeStatus,invitedAt:t.invitedAt};
             t.challenge=current;t.challengeStatus='invited';t.invitedAt=Date.now();
             try{
@@ -86,7 +88,7 @@ class CompetitiveTickets{
                     allowedMentions:{parse:[],users:[t.targetId]}});
             }catch(e){
                 Object.assign(t,old);
-                await ctx.channel.permissionOverwrites.delete(t.targetId,'No se confirmó la invitación TSB').catch(()=>{});
+                if(!previousOverwrite)await ctx.channel.permissionOverwrites.delete(t.targetId,'No se confirmó la invitación TSB').catch(()=>{});
                 try{this.store.save();}catch{}
                 throw e;
             }
