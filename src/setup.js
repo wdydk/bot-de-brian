@@ -15,6 +15,7 @@ const { sections: communitySections } = require('./community-setup');
 const sections = [
     { value: 'moderation', label: 'Moderación', description: 'Baneos, roles, antispam y canal de registros' },
     ...communitySections,
+    { value: 'autorole', label: 'Autorrol de bienvenida', description: 'Entrega un rol automáticamente al entrar' },
     {value:'staffpolicy',label:'Jerarquía de Staff',description:'Staff, Mod, Admin, avisos y protección'},
     { value: 'tickets', label: 'Tickets', description: 'Categoría, equipo de soporte y panel publicado' },
     { value: 'greetings', label: 'Bienvenidas y despedidas', description: 'Revisa los canales y edita el diseño' },
@@ -51,6 +52,7 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
             '**Antispam** · ' + (cfg.automod ? 'Activo' : 'Apagado'),
             '**Registros** · ' + channelName(cfg.logChannel),
             '**Tickets** · ' + (cfg.ticketPanelMessage ? 'Panel publicado' : cfg.ticketCategory && cfg.supportRole ? 'Falta publicar el panel' : 'Pendiente de configurar'),
+            '**Autorrol** · ' + (cfg.autorole ? roleName(cfg.autorole) : 'Desactivado'),
             '**Bienvenida** · ' + greetingChannels(cfg, 'welcome'),
             '**Despedida** · ' + greetingChannels(cfg, 'goodbye'),
             '**Asistente** · ' + (cfg.ai ? 'Habilitado' : 'Apagado'),
@@ -72,6 +74,18 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
         rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx, 'inspect-role')).setPlaceholder('Comprobar un rol')));
         rows.push(row(switchButton(ctx, cfg, 'bans')));
         rows.push(row(button(ctx, 'home', 'Inicio'), button(ctx, 'logs', 'Siguiente', ButtonStyle.Primary), close));
+    } else if (page === 'autorole') {
+        card.setTitle('Autorrol de bienvenida').setDescription([
+            'Estado: **' + (cfg.autorole ? 'Activado' : 'Desactivado') + '**',
+            'Rol automático: ' + roleName(cfg.autorole),
+            '', 'Selecciona el rol que recibirán los nuevos miembros humanos. Se guarda automáticamente.',
+            'Timmy necesita Gestionar roles y su rol debe estar por encima del seleccionado.',
+            'No se permiten roles administrativos, de staff o de recompensas. La protección antiraid puede retrasar la entrega.',
+            'Cambiar o desactivar el autorrol no retira roles ya entregados.'
+        ].join('\n'));
+        rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx, 'set-autorole')).setPlaceholder('Elegir rol automático')));
+        if (cfg.autorole) rows.push(row(button(ctx, 'remove-autorole', 'Desactivar autorrol', ButtonStyle.Danger)));
+        rows.push(row(button(ctx, 'home', 'Inicio'), close));
     } else if (page === 'staffpolicy') {
         const p=policyOf(cfg);
         card.setTitle('Jerarquía de Staff').setDescription('Staff: '+roleName(p.staff)+' · Mod: '+roleName(p.mod)+' · Admin: '+roleName(p.admin)+'\nAvisos: '+channelName(p.channel)+'\nModo: '+p.mode+' · Timeout: '+p.minutes+' min\nSolo el dueño puede modificar esta configuración. Usa /staffconfig o el panel web para editar whitelist y duración.');
@@ -113,7 +127,7 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
     return { content: notice || null, embeds: [card], components: rows, allowedMentions: { parse: [] } };
 }
 
-function installSetup({ add, store, getRole, setLogChannel, community }) {
+function installSetup({ add, store, getRole, setLogChannel, setAutorole, community }) {
     add('setup', 'Configura la moderación y consulta los módulos del servidor', '>setup',
         { adminOnly: true, private: true, category: 'Configuración' }, async ctx => {
             if (ctx.isSlash) return ctx.reply(setupPage(ctx, store.guild(ctx.guild.id)));
@@ -160,6 +174,12 @@ function installSetup({ add, store, getRole, setLogChannel, community }) {
             await setLogChannel(ctx, destination);
             notice = destination === 'off' ? 'Registros desactivados.' : 'Canal de registros guardado.';
             page = 'logs';
+        }
+        if (action === 'set-autorole' || action === 'remove-autorole') {
+            if (action === 'set-autorole' ? !i.isRoleSelectMenu() || i.values.length !== 1 : !i.isButton()) throw new UserError('Control de autorrol inválido.');
+            await setAutorole(ctx, action === 'remove-autorole' ? 'off' : i.values[0]);
+            page = 'autorole';
+            notice = action === 'remove-autorole' ? 'Autorrol desactivado.' : 'Autorrol guardado correctamente.';
         }
         const change = /^(bans|spam|ai)-(on|off)$/.exec(action);
         if (change && i.isButton()) {
