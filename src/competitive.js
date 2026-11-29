@@ -33,6 +33,29 @@ function board(s,guildName,avatars=new Map()){
         return e;
     });
 }
+async function resultCards(ctx,match,players){
+    const [left,right]=match.score.split('-');
+    const summary=new EmbedBuilder().setColor(0x5865f2).setAuthor({name:'TIMMY MAX  /  COMPETITIVE'})
+        .setTitle('Resultado oficial · 1v1')
+        .setDescription('# '+left+' : '+right+'\n<@'+match.a+'>  **VS**  <@'+match.b+'>')
+        .addFields({name:'Ganador',value:'🏆 <@'+match.winner+'>',inline:true},{name:'Árbitro',value:'<@'+match.referee+'>',inline:true},
+            {name:'Nota',value:match.note?escapeMarkdown(match.note):'Sin nota'})
+        .setFooter({text:'Partida '+match.id.slice(0,8)}).setTimestamp(match.at);
+    const cards=await Promise.all([match.a,match.b].map(async(uid,i)=>{
+        const p=players[uid],won=uid===match.winner;
+        const member=await ctx.guild.members.fetch({user:uid,force:true}).catch(()=>null);
+        const name=member?.displayName||member?.user?.username||p.displayName||p.username||'Jugador';
+        const e=new EmbedBuilder().setColor(won?0x57f287:0xed4245)
+            .setTitle((won?'VICTORIA':'DERROTA')+' · '+name.slice(0,80))
+            .setDescription('<@'+uid+'> · **'+(i===0?left:right)+' puntos**')
+            .addFields({name:'Rank',value:phaseLabel(p),inline:true},{name:'Récord',value:p.wins+'V / '+p.losses+'D',inline:true},
+                {name:'Top',value:p.position?'#'+p.position:'Sin puesto',inline:true});
+        const avatar=member?.displayAvatarURL?.({size:256,extension:'png',forceStatic:true})||member?.user?.displayAvatarURL?.({size:256,extension:'png',forceStatic:true});
+        if(avatar)e.setThumbnail(avatar);
+        return e;
+    }));
+    return [summary,...cards];
+}
 class Competitive{
     constructor(store,roblox){this.store=store;this.roblox=roblox;this.serial=new Serial();}
     async configure(ctx,key,value){
@@ -127,7 +150,7 @@ class Competitive{
         return this.serial.run(ctx.guild.id,async()=>{
             let s=state(this.store.guild(ctx.guild.id));
             const action=(args[0]||'help').toLowerCase(), rest=args.slice(1);
-            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7\nAdmins: >tsb publish. Configura canales y árbitros en /setup.');
+            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb score\nAdmins: >tsb publish. Configura canales y árbitros en /setup.');
             if(!s.enabled&&action!=='leave')throw new UserError('Activa TSB Competitive en /setup.');
             const save=()=>this.store.patchGuild(ctx.guild.id,{tsb:s});
             const refresh=()=>this.publish(ctx,s).catch(()=>{});
@@ -182,21 +205,18 @@ class Competitive{
                 }
                 await this.authorise(ctx,s);
                 const score=/^(\d{1,2})-(\d{1,2})$/u.exec(rest[2]||'');
-                if(rest.length!==3||!score||score[1]===score[2])throw new UserError('Indica un marcador sin empate, por ejemplo 10-7.');
+                if(!score||score[1]===score[2])throw new UserError('Indica un marcador sin empate, por ejemplo 10-7.');
                 const x=Number(score[1]),y=Number(score[2]);if(x===y)throw new UserError('No se permiten empates.');
                 const winner=x>y?a:b;
-                const match={id:randomUUID(),a,b,score:x+'-'+y,winner,referee:ctx.user.id,at:Date.now()};
+                const note=rest.slice(3).join(' ').trim();
+                if(note.length>300)throw new UserError('La nota admite hasta 300 caracteres.');
+                const match={id:randomUUID(),a,b,score:x+'-'+y,winner,referee:ctx.user.id,at:Date.now(),note};
                 s={...s,players:{...s.players,[a]:{...pa,wins:pa.wins+Number(winner===a),losses:pa.losses+Number(winner!==a)},[b]:{...pb,wins:pb.wins+Number(winner===b),losses:pb.losses+Number(winner!==b)}},matches:[...s.matches,match].slice(-500)};
                 save();await refresh();
-                const result=new EmbedBuilder().setColor(0x5865f2).setTitle('TSB · Resultado confirmado')
-                    .setDescription('**<@'+a+'> VS <@'+b+'>**\n# '+match.score+'\nGanador: <@'+winner+'>\nÁrbitro: <@'+ctx.user.id+'>')
-                    .addFields({name:pa.username,value:phaseLabel(pa)+' · '+s.players[a].wins+'V / '+s.players[a].losses+'D',inline:true},
-                        {name:pb.username,value:phaseLabel(pb)+' · '+s.players[b].wins+'V / '+s.players[b].losses+'D',inline:true})
-                    .setFooter({text:'Partida '+match.id.slice(0,8)}).setTimestamp();
-                return ctx.reply({embeds:[result],allowedMentions:{parse:[]}});
+                return ctx.reply({embeds:await resultCards(ctx,match,s.players),allowedMentions:{parse:[]}});
             }
             throw new UserError('Usa >tsb help.');
         });
     }
 }
-module.exports={Competitive,state,standings,phaseLabel,board,flag,PHASES};
+module.exports={Competitive,state,standings,phaseLabel,board,flag,PHASES,resultCards};
