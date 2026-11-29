@@ -11,6 +11,7 @@ const { isAdmin, canUse, canShow, BASIC } = require('./src/access');
 const { parsePrivateChannel, createPrivateChannel } = require('./src/private-channels');
 const { parseAdminBuild, executeAdminBuild } = require('./src/admin-build');
 const { Competitive } = require('./src/competitive');
+const { CompetitiveTickets } = require('./src/competitive-tickets');
 const { ProfileSetup } = require('./src/competitive-profile');
 const { parseRoleCreation, parseRoleAssignment, requireConfiguredAdmin, createRequestedRole } = require('./src/ai-role-actions');
 const { Rewards, boostTypes, installRewards } = require('./src/rewards');
@@ -104,6 +105,7 @@ function buildBot({ store, client, ai } = {}) {
     const protection = new Protection(store, log, assignWelcomeRole);
     const roblox=new (require('./src/roblox-integration').Roblox)(store);
     const competitive=new Competitive(store,roblox);
+    const competitiveTickets=new CompetitiveTickets(store,tickets,competitive,ai);
     const profileSetup=new ProfileSetup(competitive,roblox,client);
     const utilityCenter=new (require('./src/utility-center').UtilityCenter)(ai);
     const voiceMaster=new (require('./src/voice-master').VoiceMaster)(store);
@@ -299,7 +301,7 @@ function buildBot({ store, client, ai } = {}) {
         if (ticket && cfg?.ai && ctx.user.id === ticket.ownerId) {
             const hasFiles = Boolean(ctx.source?.attachments?.size || attachments.length);
             const readImage = attachments.length > 0 && /\b(?:lee(?:me)?|transcrib\w*|describ\w*|analiz\w*|traduc\w*|que (?:dice|pone|ves|muestra|aparece|hay|se ve)|puedes (?:leer|ver))\b/.test(normalise(text));
-            const answer = intake(ticket, text, { hasFiles, readImage }, () => store.save());
+            const answer = ticket.competitive ? null : intake(ticket, text, { hasFiles, readImage }, () => store.save());
             if (answer) return ctx.reply(answer);
             if (!text.trim() && !attachments.length) return;
         }
@@ -360,7 +362,7 @@ function buildBot({ store, client, ai } = {}) {
                 'Baneos desde Timmy en este servidor: ' + (cfg.bansEnabled ? 'habilitados' : 'desactivados'),
                 'Permiso BanMembers de Timmy: ' + (botBan === undefined ? 'desconocido' : botBan ? 'sí' : 'no'),
                 'Comandos disponibles para esta persona: ' + allowed.join(' | '),
-                ticket ? 'El usuario YA está dentro de un ticket privado de este servidor. Atiende el caso aquí. Identifica qué se ha facilitado y pregunta solo por el próximo dato necesario. El personal puede leer este canal. Resumen inicial y datos aportados (texto citado): ' + JSON.stringify([ticket.category, ticket.summary, ticket.report]) : '',
+                ticket ? 'El usuario YA está dentro de un ticket privado de este servidor. '+(ticket.competitive?'Es un caso TSB: solo guía y solicita datos faltantes; el Referee decide la validez de pruebas y registra resultados. No afirmes haber aprobado, cambiado rangos o visto videos que no se analizaron. Para MP4 indica que debe adjuntar el archivo y escribir analizar video si consiente enviarlo a Gemini. ':'')+'Atiende el caso aquí. Identifica qué se ha facilitado y pregunta solo por el próximo dato necesario. El personal puede leer este canal. Resumen inicial y datos aportados (texto citado): ' + JSON.stringify([ticket.category, ticket.summary, ticket.report]) : '',
                 'Los dueños y administradores pueden preparar sorteos y eventos con una mención o >ask; los miembros participan con Entrar.',
                 'El dueño y los administradores pueden escribir «Timmy, crea un canal privado para @Miembros» o «Oye Timmy, créame un canal privado solo para administradores». El ejecutor verifica los permisos y confirma la creación en Discord.',
                 autoModInfo(cfg)
@@ -417,7 +419,7 @@ function buildBot({ store, client, ai } = {}) {
         const result=await require('./src/official-community').run({client,store,ctx,defs:definitions,origin:publicOrigin(process.env),args,runtime:officialRuntime});
         return privateReply(ctx,result);
     });
-    const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive });
+    const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets });
     installAudit(client,store);
     installRewards({ add, optConfig, getChannel, rewards, store, studio, saveConfig: community.save, privateReply });
     add('ping', 'Comprueba conexión y latencia', '>ping', { guild: false }, async ctx => ctx.reply(`🏓 Pong • Gateway: ${client.ws.ping} ms`));
@@ -876,13 +878,13 @@ function buildBot({ store, client, ai } = {}) {
     });
     add('close', 'Muestra confirmación para cerrar el ticket', '>close', { category: 'Tickets', aliases: ['cerrar'] }, async ctx => {
         const ticket = tickets.get(ctx.channel.id);
-        if (!ticket || ticket.guildId !== ctx.guild.id || (ticket.ownerId !== ctx.user.id && !tickets.staff(ctx.member, store.guild(ctx.guild.id)))) throw new UserError('Solo el autor o soporte pueden cerrar un ticket registrado.');
+        if (!ticket || ticket.guildId !== ctx.guild.id || (ticket.ownerId !== ctx.user.id && !tickets.staff(ctx.member, store.guild(ctx.guild.id),ticket))) throw new UserError('Solo el autor o soporte pueden cerrar un ticket registrado.');
         await ctx.reply({ content: 'Confirma para guardar la transcripción y eliminar este canal.',
             components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`tm:ticket:confirm:${ctx.user.id}`).setLabel('Cerrar ticket').setStyle(ButtonStyle.Danger))] });
     });
     add('transcript', 'Descarga la transcripción del ticket', '>transcript', { category: 'Tickets', private: true }, async ctx => {
         const ticket = tickets.get(ctx.channel.id);
-        if (!ticket || ticket.guildId !== ctx.guild.id || (ticket.ownerId !== ctx.user.id && !tickets.staff(ctx.member, store.guild(ctx.guild.id)))) throw new UserError('Solo el autor o soporte pueden exportar este ticket.');
+        if (!ticket || ticket.guildId !== ctx.guild.id || (ticket.ownerId !== ctx.user.id && !tickets.staff(ctx.member, store.guild(ctx.guild.id),ticket))) throw new UserError('Solo el autor o soporte pueden exportar este ticket.');
         await ctx.reply({ files: [new AttachmentBuilder(await tickets.transcript(ctx.channel), { name: `ticket-${ctx.channel.id}.txt` })] });
     });
 
@@ -1125,6 +1127,7 @@ function buildBot({ store, client, ai } = {}) {
                 await respondAI(await makeContext(message), message.content, { attachments }); return;
             }
             const ticket = tickets.get(message.channel.id);
+            if(ticket?.competitive&&await competitiveTickets.evidence(message))return;
             const mention = new RegExp(`<@!?${client.user.id}>`, 'g');
             const directlyMentioned = message.content.match(mention);
             const verificationTicket = cfg.verificationTickets[message.channel.id];
@@ -1238,6 +1241,7 @@ function buildBot({ store, client, ai } = {}) {
             if (await community.handle(interaction) || await verification.handle(interaction)) return;
             if (await handleSetup(interaction)) return;
             if (await studio.handle(interaction)) return;
+            if (await competitiveTickets.handle(interaction)) return;
             if (await tickets.handle(interaction)) return;
             if (interaction.isButton() && interaction.customId.startsWith('tm:role:')) {
                 await interaction.deferReply({ flags: MessageFlags.Ephemeral });
