@@ -46,15 +46,20 @@ class Competitive{
         return this.serial.run(ctx.guild.id,async()=>{
             let s=state(this.store.guild(ctx.guild.id));
             const action=(args[0]||'help').toLowerCase(), rest=args.slice(1);
-            if(action==='help')return ctx.reply('**TSB Competitive**\n>tsb join | leave | top | vs @a @b\nÁrbitros: >tsb phase @usuario 0-4 low|mid|high\n>tsb score @a @b 10-7 [nota]\nAdmins: >tsb publish. Configura canales y árbitros en /setup.');
-            if(!s.enabled)throw new UserError('Activa TSB Competitive en /setup.');
+            if(action==='help')return ctx.reply('**TSB Competitive**\n>tsb join | leave | top | vs @a @b\nÁrbitros: >tsb phase @usuario 0-4 low|mid|high\n>tsb score @a @b 10-7\nAdmins: >tsb publish. Configura canales y árbitros en /setup.');
+            if(!s.enabled&&action!=='leave')throw new UserError('Activa TSB Competitive en /setup.');
             const save=()=>this.store.patchGuild(ctx.guild.id,{tsb:s});
             const refresh=()=>this.publish(ctx,s).catch(()=>{});
             const get=uid=>{if(!id.test(uid||'')||!Object.hasOwn(s.players,uid))throw new UserError('Ambos jugadores deben inscribirse con >tsb join.');return s.players[uid];};
             if(action==='join'){
                 if(rest.length)throw new UserError('Uso: >tsb join.');
-                if(!this.roblox.linked(ctx.user.id))throw new UserError('Primero vincula tu Roblox con >robloxlink.');
-                if(!s.players[ctx.user.id]){s={...s,players:{...s.players,[ctx.user.id]:{phase:null,tier:'mid',wins:0,losses:0}}};save();await refresh();}
+                const linked=this.roblox.linked(ctx.user.id);
+                if(!linked)throw new UserError('Primero vincula tu Roblox con >robloxlink.');
+                const profile=await this.roblox.profile(linked.roblox);
+                if(this.roblox.linked(ctx.user.id)?.roblox!==linked.roblox)throw new UserError('Tu vinculación cambió. Reintenta.');
+                const old=s.players[ctx.user.id];
+                if(old&&old.roblox!==linked.roblox)throw new UserError('Tu cuenta Roblox cambió. Usa >tsb leave y vuelve a inscribirte.');
+                s={...s,players:{...s.players,[ctx.user.id]:{...(old||{phase:null,tier:'mid',wins:0,losses:0}),roblox:linked.roblox,username:profile.name}}};save();await refresh();
                 return ctx.reply('Inscripción confirmada. Tu perfil Roblox y estadísticas se muestran a miembros del servidor. Usa >tsb leave para salir.');
             }
             if(action==='leave'){
@@ -77,14 +82,14 @@ class Competitive{
             if(action==='vs'||action==='score'){
                 const a=userId(rest[0]),b=userId(rest[1]);if(a===b)throw new UserError('Selecciona dos jugadores diferentes.');
                 const pa=get(a),pb=get(b);
-                if(!this.roblox.linked(a)||!this.roblox.linked(b))throw new UserError('Los dos jugadores necesitan una cuenta Roblox vinculada.');
+                if(this.roblox.linked(a)?.roblox!==pa.roblox||this.roblox.linked(b)?.roblox!==pb.roblox||!pa.roblox||!pb.roblox)throw new UserError('Los dos jugadores necesitan una cuenta Roblox vinculada.');
                 if(action==='vs'){
                     if(rest.length!==2)throw new UserError('Uso: >tsb vs @jugador1 @jugador2.');
                     return ctx.reply({embeds:[new EmbedBuilder().setColor(0x5865f2).setTitle('TSB · Versus').setDescription('**<@'+a+'> VS <@'+b+'>**\n'+phaseLabel(pa)+' · '+phaseLabel(pb)+'\n'+pa.wins+'V / '+pa.losses+'D — '+pb.wins+'V / '+pb.losses+'D')],allowedMentions:{parse:[]}});
                 }
                 await this.authorise(ctx,s);
                 const score=/^(\d{1,2})-(\d{1,2})$/u.exec(rest[2]||'');
-                if(!score||score[1]===score[2])throw new UserError('Indica un marcador sin empate, por ejemplo 10-7.');
+                if(rest.length!==3||!score||score[1]===score[2])throw new UserError('Indica un marcador sin empate, por ejemplo 10-7.');
                 const x=Number(score[1]),y=Number(score[2]);if(x===y)throw new UserError('No se permiten empates.');
                 const winner=x>y?a:b;
                 const match={id:randomUUID(),a,b,score:x+'-'+y,winner,referee:ctx.user.id,at:Date.now()};
