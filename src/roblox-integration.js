@@ -7,7 +7,7 @@ const rbxId=x=>typeof x==='string'&&/^[1-9]\d{0,19}$/.test(x);
 const discordId=x=>typeof x==='string'&&/^\d{17,20}$/.test(x);
 const eq=(a,b)=>typeof a==='string'&&typeof b==='string'&&Buffer.byteLength(a)===Buffer.byteLength(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 class Roblox{
- constructor(store,env=process.env,fetchImpl=fetch){this.store=store;this.env=env;this.fetch=fetchImpl;this.cache=new ExpiringCache(60000,1000);this.bioPending=new ExpiringCache(600000,2000);this.bioRate=new ExpiringCache(5000,5000);this.bioBusy=new Set();}
+ constructor(store,env=process.env,fetchImpl=fetch){this.store=store;this.env=env;this.fetch=fetchImpl;this.cache=new ExpiringCache(60000,1000);this.bioPending=new ExpiringCache(600000,2000);this.bioRate=new ExpiringCache(5000,5000);this.bioBusy=new Set();this.avatarCache=new ExpiringCache(600000,2000);}
  ready(){return Boolean(this.env.ROBLOX_CLIENT_ID&&this.env.ROBLOX_CLIENT_SECRET);}
  db(){if(!this.database){this.database=new DatabaseSync(path.join(this.store.directory,'roblox-links.sqlite'));this.database.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS links(discord TEXT PRIMARY KEY,roblox TEXT NOT NULL UNIQUE,at INTEGER NOT NULL)');}return this.database;}
  linked(user){return this.db().prepare('SELECT roblox,at FROM links WHERE discord=?').get(user)||null;}
@@ -92,6 +92,22 @@ class Roblox{
    const revoke=token.refresh_token||token.access_token;
    await this.fetch('https://apis.roblox.com/oauth/v1/token/revoke',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:this.env.ROBLOX_CLIENT_ID,client_secret:this.env.ROBLOX_CLIENT_SECRET,token:revoke}).toString(),redirect:'error',signal:AbortSignal.timeout(5000)}).catch(()=>{});
   }
+ }
+ async avatars(ids){
+  const unique=[...new Set(ids.filter(rbxId))].slice(0,100),out=new Map();
+  const missing=unique.filter(id=>{const v=this.avatarCache.get(id);if(v){out.set(id,v);return false;}return true;});
+  if(missing.length){
+   const query=new URLSearchParams({userIds:missing.join(','),size:'150x150',format:'Png',isCircular:'false'});
+   const result=await this.json('https://thumbnails.roblox.com/v1/users/avatar-headshot?'+query).catch(()=>null);
+   for(const item of Array.isArray(result?.data)?result.data:[]){
+    const id=String(item.targetId);
+    if(!missing.includes(id)||item.state!=='Completed'||typeof item.imageUrl!=='string')continue;
+    try{const u=new URL(item.imageUrl);if(u.protocol!=='https:'||!u.hostname.endsWith('.rbxcdn.com')||u.username||u.password||u.port)continue;
+     out.set(id,u.href);this.avatarCache.set(id,u.href);
+    }catch{}
+   }
+  }
+  return out;
  }
  async profile(id){
   if(!rbxId(id))throw new UserError('Usa un ID numérico de Roblox.');
