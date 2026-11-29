@@ -940,9 +940,12 @@ function buildBot({ store, client, ai } = {}) {
     });
 
     function slashDefinitions() {
-        return definitions.map(d => ({ name: d.name, description: d.description.slice(0, 100),
+        const list=definitions.filter(d=>d.name!=='audiotest').map(d => ({ name: d.name, description: d.description.slice(0, 100),
             default_member_permissions: d.adminOnly ? P.Administrator.toString() : d.permission && !['snipe','editsnipe'].includes(d.name) ? d.permission.toString() : null,
             contexts: d.guild ? [0] : [0, 1], integration_types: [0], options: d.params }));
+        // Keep the existing prefix diagnostic; free one slash slot for the competitive command.
+        list.push({name:'tsb',description:'The Strongest Battlegrounds competitivo',contexts:[0],integration_types:[0],default_member_permissions:null,options:[{type:1,name:'score',description:'Registrar el resultado de una partida 1v1 (árbitros)',options:[userParam('jugador_a'),userParam('jugador_b'),{...textParam('resultado','Marcador en orden A-B, ejemplo 10-7'),max_length:5},{...textParam('nota','Observaciones de la partida',false),max_length:300}]}]});
+        return list;
     }
     async function makeContext(source, isSlash = false) {
         const guild = source.guild;
@@ -1252,6 +1255,15 @@ function buildBot({ store, client, ai } = {}) {
                 await interaction.editReply({ content: remove ? 'Rol retirado.' : 'Rol añadido.' }); return;
             }
             if (!interaction.isChatInputCommand()) return;
+            if(interaction.commandName==='tsb'){
+                if(!interaction.guild||interaction.channel?.isThread?.())throw new UserError('Usa /tsb score en un canal normal del servidor.');
+                if(interaction.options.getSubcommand()!=='score')throw new UserError('Subcomando TSB no disponible.');
+                const a=interaction.options.getUser('jugador_a',true),b=interaction.options.getUser('jugador_b',true);
+                const score=interaction.options.getString('resultado',true),note=interaction.options.getString('nota')||'';
+                await interaction.deferReply({});
+                const ctx=await makeContext(interaction,true);
+                return await competitive.run(ctx,['score',a.id,b.id,score,note]);
+            }
             const d = commands.get(interaction.commandName);
             if (!d) return interaction.reply({ content: 'Comando antiguo. Vuelve a abrir el menú / y usa /help.', flags: MessageFlags.Ephemeral });
             const askTopic = d.name === 'ask' && topicOf(String(interaction.options.get('pregunta')?.value || ''));

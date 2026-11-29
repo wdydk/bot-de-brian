@@ -119,7 +119,7 @@ function fixture(t) {
             const options={
                 get(key){const i=definition.params.findIndex(p=>p.name===key);if(i<0||values[i]===undefined)return null;
                     return {value:definition.params[i].type===4?Number(values[i]):values[i]};},
-                getSubcommandGroup:()=>'fakepermissions',getSubcommand:()=>'list',getRole:()=>null,getString:()=>null,getAttachment:()=>null
+                getSubcommandGroup:()=>'fakepermissions',getSubcommand:()=>name==='tsb'?'score':'list',getRole:()=>null,getString:key=>name==='tsb'?({resultado:values[2],nota:values[3]}[key]??null):null,getUser:key=>({id:key==='jugador_a'?values[0]:values[1]}),getAttachment:()=>null
             };
             const interaction={guild,guildId:G,channel:text,channelId:CHANNEL,user:actor.user,member:actor,commandName:name,
                 isButton:()=>false,isChatInputCommand:()=>true,options,editReply:send,followUp:send,reply:send,
@@ -193,8 +193,8 @@ for(const surface of ['prefix','slash']){
         const values={...inputs};
         const names=[...app.commands.keys()].filter(n=>!musicOrder.includes(n)).concat(musicOrder);
         assert.equal(new Set(names).size,app.commands.size);
-        assert.deepEqual(app.slashDefinitions().map(d=>d.name),[...app.commands.keys()]);
-        for(const name of names){
+        assert.deepEqual(app.slashDefinitions().map(d=>d.name),[...app.commands.keys()].filter(n=>n!=='audiotest').concat('tsb'));
+        for(const name of names.filter(n=>surface!=='slash'||n!=='audiotest')){
             if(name==='close'||name==='transcript')store.data.tickets[CHANNEL]={guildId:G,ownerId:OWNER};
             if(name==='join')delete store.data.tickets[CHANNEL];
             if(name==='snipe')deletedAndEditedMessages();
@@ -237,4 +237,36 @@ test('cada alias por prefijo despacha el mismo comando canónico', async t=>{
         }
     }
     assert.ok(seen.size>0);
+});
+
+test('native TSB slash score accepts independent fields and enforces referee role',async t=>{
+    const {app,store,invoke}=fixture(t);
+    const {Roblox}=require('../src/roblox-integration');
+    const r=new Roblox(store);
+    try{
+        r.db().prepare('INSERT INTO links VALUES(?,?,?)').run(OWNER,'42',Date.now());
+        r.db().prepare('INSERT INTO links VALUES(?,?,?)').run(OTHER,'43',Date.now());
+    }finally{r.close();}
+    const cfg=store.guild(G);
+    cfg.tsb={enabled:true,refereeRole:ROLE,players:{
+        [OWNER]:{roblox:'42',username:'A',phase:1,tier:'low',wins:0,losses:0},
+        [OTHER]:{roblox:'43',username:'B',phase:2,tier:'mid',wins:0,losses:0}
+    },matches:[]};
+    const definition=app.slashDefinitions().find(d=>d.name==='tsb');
+    assert.deepEqual(definition.options[0].options.map(p=>[p.name,p.type,p.required]),[['jugador_a',6,true],['jugador_b',6,true],['resultado',3,true],['nota',3,false]]);
+    let out=await invoke('slash','tsb',{params:[]},[OWNER,OTHER,'10-7','Buen combate']);
+    assert.match(out.at(-1).content,/árbitro/);
+    assert.equal(cfg.tsb.matches.length,0);
+    const guild=app.client.guilds.cache.get(G),member=await guild.members.fetch(OWNER);
+    member.roles.cache.set(ROLE,{id:ROLE});
+    out=await invoke('slash','tsb',{params:[]},[OWNER,OTHER,'10-7','Buen combate']);
+    assert.equal(cfg.tsb.matches[0].note,'Buen combate');
+    assert.equal(cfg.tsb.players[OWNER].wins,1);
+    const result=out.at(-1).embeds;
+    assert.equal(result.length,3);
+    assert.match(result[0].description,/10 : 7/);
+    assert.equal(result[1].thumbnail.url,avatar);
+    assert.equal(result[2].thumbnail.url,avatar);
+    assert.match(result[1].title,/VICTORIA/);
+    assert.match(result[2].title,/DERROTA/);
 });
