@@ -432,6 +432,9 @@ test('setup privado por prefijo o barra, selector de roles y pérdida de Adminis
     h.role.permissions.add(P.Administrator);
     assert.match((await pressSetup(h, h.owner, inspect, [ids.role])).payload.content, /concede \*\*Administrador/);
     h.mod.permissions.add(P.Administrator);
+    // Native Administrator alone no longer opens Timmy's setup.
+    assert.match(await h.send(h.mod, '>setup'), /Solo el dueño/);
+    h.store.guild(ids.guild).staffPolicy={mode:'off',admin:ids.role};
     const slash = await pressSetup(h, h.mod, null);
     assert.equal(slash.flags, 64);
     const adminView = (await pressSetup(h, h.mod, setupControl(slash.payload, 'Configurar moderación'))).payload;
