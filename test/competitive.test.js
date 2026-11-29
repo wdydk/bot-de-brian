@@ -68,3 +68,29 @@ test('profile form accepts optional country and availability, not ranks',()=>{
     assert.throws(()=>details('Test','US','Phase 0'),/Estado/);
     assert.ok(regions.every(x=>x.length<=25));
 });
+
+test('profile wizard verifies bio before saving and cannot be used by another member',async()=>{
+    const {ProfileSetup}=require('../src/competitive-profile');
+    const uid='210000000000000001',gid='110000000000000001';
+    let linked=null,pending=null,saved=null,verified=false;
+    const guild={id:gid,members:{fetch:async({user})=>({id:user})}};
+    const competitive={store:{guild:()=>({tsb:{enabled:true}})},profileCard:async()=>null,saveProfile:async(ctx,d)=>{assert.equal(ctx.user.id,uid);assert.ok(verified);saved=d;return d;}};
+    const roblox={linked:()=>linked,beginBio:async()=>{pending={code:'TEST-CODE'};return {id:'42',name:'Test',...pending};},bioPending:{get:()=>pending},verifyBio:async()=>{verified=true;linked={roblox:'42'};return {id:'42'};}};
+    const setup=new ProfileSetup(competitive,roblox,{guilds:{cache:new Map([[gid,guild]])}});
+    let start;await setup.open({guild,user:{id:uid},reply:async p=>{start=p;}});
+    const initial=start.components[0].components[0].data.custom_id;
+    const base=initial.slice(0,initial.lastIndexOf(':')+1);
+    let result,modal;
+    const i=(action,kind,user=uid,extra={})=>({customId:base+action,guild,user:{id:user},isButton:()=>kind==='button',isModalSubmit:()=>kind==='modal',isStringSelectMenu:()=>kind==='select',reply:async p=>{result=p;},update:async p=>{result=p;},deferUpdate:async()=>{},editReply:async p=>{result=p;},showModal:async p=>{modal=p;},...extra});
+    await setup.handle(i('here','button','210000000000000002'));
+    assert.match(result.content,/otra persona/);
+    await setup.handle(i('here','button'));
+    assert.equal(modal.data.title,'Configurar perfil TSB');
+    await setup.handle(i('form','modal',uid,{fields:{getTextInputValue:k=>({display:'Tester',country:'CO',status:'disponible',roblox:'Test'})[k]}}));
+    await setup.handle(i('region0','select',uid,{values:['Miami, Florida']}));
+    assert.match(result.embeds[0].data.description,/TEST-CODE/);
+    assert.equal(saved,null);
+    await setup.handle(i('verify','button'));
+    assert.deepEqual(saved,{displayName:'Tester',country:'CO',status:'Disponible',host:'Miami, Florida'});
+    assert.match(result.content,/Perfil guardado/);
+});
