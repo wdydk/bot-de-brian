@@ -99,7 +99,7 @@ class CompetitiveTickets{
         if(ctx.user.id!==t.ownerId&&!(t.invitedAt&&ctx.user.id===t.targetId))return false;
         const valid=this.competitive.verified(state(this.store.guild(ctx.guild.id))),p=valid.players[t.ownerId],q=valid.players[t.targetId];
         const status=t.challengeStatus||'waiting';
-        if(!p||!q)return ctx.reply('Uno de los perfiles ya no está verificado. Un Referee debe revisar este reto.'),true;
+        if(!p||!q){await ctx.reply('Uno de los perfiles ya no está verificado. Un Referee debe revisar este reto.');return true;}
         if(/\bphase\s*[0-4]\b/iu.test(text)||/\b(?:mi|soy|tengo)\s+(?:rank|rango|fase)\b/iu.test(text)){
             await ctx.reply('Según los registros, tu rango es **'+phaseLabel(valid.players[ctx.user.id]||{})+'**. Solo un Referee puede cambiarlo. '+(status==='accepted'?'Coordina el combate con el árbitro.':'Todavía no necesitas subir pruebas.'));return true;
         }
@@ -209,7 +209,7 @@ class CompetitiveTickets{
             const e=new EmbedBuilder().setColor(0x5865f2).setTitle(labels[kind]).setDescription(t.summary)
                 .addFields({name:'Solicitante',value:'<@'+uid+'>'},{name:'Rival',value:target?'<@'+target+'>':'Por revisar'});
             if(challenge)e.addFields({name:'Reto verificado',value:'Top #'+challenge.position+' · '+challenge.rank+' vs '+challenge.targetRank});
-            if(kind==='challenge')t.challengeStatus='waiting';
+            if(kind==='challenge'){t.challengeStatus='waiting';this.store.save();}
             e.setFooter({text:kind==='challenge'?'Reto registrado · Añade al rival para coordinar el combate. No se requieren pruebas todavía.':'Pendiente de árbitro · Adjunta pruebas; escribe analizar video para revisión IA opcional.'});
             const m=await channel.send({content:'<@&'+ref.id+'> Nuevo caso competitivo.',embeds:[e],components:[this.tickets.row(t),...(kind==='challenge'?[row(button('invite','Añadir rival',ButtonStyle.Primary))]:[])],allowedMentions:{roles:[ref.id],users:[],parse:[]}});
             t.messageId=m.id;this.store.save();
