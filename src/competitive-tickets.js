@@ -84,11 +84,12 @@ class CompetitiveTickets{
     }
     async open(i,kind){
         const guild=i.guild,uid=i.user.id;
-        return this.serial.run(guild.id+':'+uid,async()=>{
+        return this.competitive.serial.run(guild.id,async()=>{
             const cfg=this.store.guild(guild.id),s=state(cfg),valid=this.competitive.verified(s);
             if(!s.enabled||!s.ticketCategory||!s.refereeRole||!s.ticketPanelMessage||s.ticketPanelChannel!==i.channelId)throw new UserError('El panel competitivo no está configurado.');
             let target=null,challenge=null,score=null;
             const input=i.fields.getTextInputValue('target').trim(),detail=i.fields.getTextInputValue('detail').trim();
+            if(!input||detail.length<3||input.length>100||detail.length>500)throw new UserError('Completa los datos del formulario.');
             if(kind!=='report'){
                 if(!valid.players[uid])throw new UserError('Primero crea tu perfil verificado con >profile.');
                 target=await this.resolve(guild,valid,input);
