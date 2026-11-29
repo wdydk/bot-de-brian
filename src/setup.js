@@ -100,7 +100,18 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
         ].join('\n'));
         rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx,'tsb-referee')).setPlaceholder('Elegir rol árbitro')));
         rows.push(row(new ChannelSelectMenuBuilder().setCustomId(idFor(ctx,'tsb-channel')).setPlaceholder('Elegir canal de top').addChannelTypes(ChannelType.GuildText)));
-        rows.push(row(button(ctx,s.enabled?'tsb-off':'tsb-on',s.enabled?'Desactivar':'Activar',ButtonStyle.Primary),button(ctx,'home','Inicio'),close));
+        rows.push(row(button(ctx,s.enabled?'tsb-off':'tsb-on',s.enabled?'Desactivar':'Activar',ButtonStyle.Primary),button(ctx,'tsbtickets','Tickets TSB',ButtonStyle.Primary),button(ctx,'rankroles','Roles de rango'),button(ctx,'home','Inicio'),close));
+    } else if (page === 'tsbtickets') {
+        const s=tsbState(cfg);
+        card.setTitle('TSB · Tickets competitivos').setDescription([
+            'Categoría privada: '+channelName(s.ticketCategory),'Canal del panel: '+channelName(s.ticketPanelChannel),
+            'Phase mínima: '+(s.challengePhase??2)+' (0 es la más alta)','IA general: '+(cfg.ai?'Activa':'Desactivada'),
+            'Configura la categoría y el canal; publica el panel. Los árbitros reciben y resuelven los casos.'
+        ].join('\n'));
+        rows.push(row(new ChannelSelectMenuBuilder().setCustomId(idFor(ctx,'tsb-ticketcategory')).setPlaceholder('Categoría de tickets').addChannelTypes(ChannelType.GuildCategory)));
+        rows.push(row(new ChannelSelectMenuBuilder().setCustomId(idFor(ctx,'tsb-ticketpanel')).setPlaceholder('Canal del panel').addChannelTypes(ChannelType.GuildText)));
+        rows.push(row(new StringSelectMenuBuilder().setCustomId(idFor(ctx,'tsb-minphase')).setPlaceholder('Phase mínima para retar').addOptions([0,1,2,3,4].map(n=>({label:'Phase '+n+' o superior',value:String(n),default:n===(s.challengePhase??2)})))));
+        rows.push(row(button(ctx,'tsb-publishpanel','Publicar panel',ButtonStyle.Success),button(ctx,'tsb','Volver'),close));
     } else if (page === 'staffpolicy') {
         const p=policyOf(cfg);
         card.setTitle('Jerarquía de Staff').setDescription('Staff: '+roleName(p.staff)+' · Mod: '+roleName(p.mod)+' · Admin: '+roleName(p.admin)+'\nAvisos: '+channelName(p.channel)+'\nModo: '+p.mode+' · Timeout: '+p.minutes+' min\nSolo el dueño puede modificar esta configuración. Usa /staffconfig o el panel web para editar whitelist y duración.');
@@ -142,7 +153,7 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
     return { content: notice || null, embeds: [card], components: rows, allowedMentions: { parse: [] } };
 }
 
-function installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive }) {
+function installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets }) {
     add('setup', 'Configura la moderación y consulta los módulos del servidor', '>setup',
         { adminOnly: true, private: true, category: 'Configuración' }, async ctx => {
             if (ctx.isSlash) return ctx.reply(setupPage(ctx, store.guild(ctx.guild.id)));
@@ -202,6 +213,15 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
             else if(['tsb-on','tsb-off'].includes(action)&&i.isButton())await competitive.configure(ctx,'enabled',action==='tsb-on');
             else throw new UserError('Control TSB inválido.');
             page='tsb';notice='Configuración TSB guardada.';
+        }
+        if(['tsb-ticketcategory','tsb-ticketpanel','tsb-minphase','tsb-publishpanel','rankroles'].includes(action)){
+            if(action==='tsb-ticketcategory'&&i.isChannelSelectMenu())await competitive.configure(ctx,'ticketCategory',i.values[0]);
+            else if(action==='tsb-ticketpanel'&&i.isChannelSelectMenu())await competitive.configure(ctx,'ticketPanelChannel',i.values[0]);
+            else if(action==='tsb-minphase'&&i.isStringSelectMenu())await competitive.configure(ctx,'challengePhase',i.values[0]);
+            else if(action==='tsb-publishpanel'&&i.isButton())await competitive.serial.run(guildId,()=>competitiveTickets.publish(ctx,tsbState(store.guild(guildId))));
+            else if(action==='rankroles'&&i.isButton())await competitive.configure(ctx,'rankRoles',true);
+            else throw new UserError('Control TSB inválido.');
+            page=action==='rankroles'?'tsb':'tsbtickets';notice=action==='rankroles'?'Roles de rango preparados.':'Configuración de tickets guardada.';
         }
         const change = /^(bans|spam|ai)-(on|off)$/.exec(action);
         if (change && i.isButton()) {
