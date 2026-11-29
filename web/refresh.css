@@ -326,3 +326,14 @@ textarea:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
  .tm-quick-results a{min-height:44px}
  .tm-quick-dialog{padding:16px}
 }
+
+/* Timmy Competitive Center */
+.tsb-table-wrap{overflow-x:auto;border:1px solid rgba(129,145,255,.22);border-radius:16px;margin:1.5rem 0;background:rgba(95,110,180,.07)}
+.tsb-table{width:100%;border-collapse:collapse;min-width:520px;text-align:left}
+.tsb-table th,.tsb-table td{padding:1rem .85rem;border-bottom:1px solid rgba(129,145,255,.15);vertical-align:middle}
+.tsb-table th{font-size:.77rem;text-transform:uppercase;letter-spacing:.08em}
+.tsb-table td:first-child{font-size:1.2rem;font-weight:800;color:#8295ff}
+.tsb-table a{font-weight:700}
+.tsb-table tr:last-child td{border-bottom:0}
+.tsb-table td small{opacity:.75}
+@media(max-width:600px){.tsb-table td,.tsb-table th{padding:.8rem .6rem}}
