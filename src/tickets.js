@@ -16,7 +16,7 @@ class Tickets {
         fs.mkdirSync(this.directory, { recursive: true });
     }
     get(channelId) { return this.store.data.tickets[channelId]; }
-    staff(member, cfg) { return member.permissions.has(P.ManageChannels) || Boolean(cfg.supportRole && member.roles.cache.has(cfg.supportRole)); }
+    staff(member, cfg, ticket) { if(ticket?.competitive)return member.id===member.guild?.ownerId||member.permissions.has(P.Administrator)||Boolean(ticket.refereeRole&&ticket.refereeRole===cfg.tsb?.refereeRole&&member.roles.cache.has(ticket.refereeRole)); return member.permissions.has(P.ManageChannels) || Boolean(cfg.supportRole && member.roles.cache.has(cfg.supportRole)); }
     options(cfg) {
         return cfg.ticketOptions || Object.entries(CATEGORIES).map(([key,label])=>({key,label,question:'Tu solicitud y usuario de Roblox (si aplica)'}));
     }
@@ -101,7 +101,7 @@ class Tickets {
             const support = await guild.roles.fetch(cfg.supportRole).catch(() => null);
             if (!parent || parent.type !== ChannelType.GuildCategory || !support || support.id === guild.id) throw new UserError('La categoría o rol de soporte ya no existe. Repite >ticketsetup.');
             for (const [channelId, ticket] of Object.entries(this.store.data.tickets)) {
-                if (ticket.guildId !== guild.id || ticket.ownerId !== interaction.user.id) continue;
+                if (ticket.competitive || ticket.guildId !== guild.id || ticket.ownerId !== interaction.user.id) continue;
                 const exists = await guild.channels.fetch(channelId).catch(error => {
                     if (error.code === 10003) return null;
                     throw error;
@@ -161,7 +161,7 @@ class Tickets {
         const ticket = this.get(interaction.channelId);
         if (!ticket || ticket.guildId !== interaction.guildId) throw new UserError('Este canal no es un ticket registrado.');
         const member = await interaction.guild.members.fetch(interaction.user.id);
-        const staff = this.staff(member, this.store.guild(interaction.guildId));
+        const staff = this.staff(member, this.store.guild(interaction.guildId),ticket);
         const owner = ticket.ownerId === member.id;
         if (!staff && !owner) throw new UserError('Solo el autor y soporte pueden gestionar este ticket.');
         const action = interaction.customId.split(':')[2];
