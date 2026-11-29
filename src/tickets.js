@@ -184,7 +184,11 @@ class Tickets {
             } else ticket.aiActive = !ticket.aiActive;
             this.store.save();
             const first = await interaction.channel.messages.fetch(ticket.messageId).catch(() => null);
-            if (first) await first.edit({ components: [this.row(ticket)] });
+            if (first) {
+                const components=[this.row(ticket)];
+                if(ticket.competitive&&ticket.category==='tsb-challenge'&&!ticket.invitedAt)components.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:tsbticket:invite').setLabel('Añadir rival').setStyle(ButtonStyle.Primary)));
+                await first.edit({components});
+            }
             await interaction.editReply({ content: action === 'claim' ? 'Ticket asignado a ti. IA pausada.' : `IA ${ticket.aiActive ? 'activada' : 'pausada'}.` });
             if (action === 'claim') await interaction.channel.send(`🙋 <@${member.id}> atenderá tu ticket.`);
         } else if (action === 'confirm') {

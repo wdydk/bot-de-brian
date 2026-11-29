@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {Collection,PermissionsBitField,ChannelType}=require('discord.js');
-const {CompetitiveTickets,validateChallenge}=require('../src/competitive-tickets');
+const {CompetitiveTickets,validateChallenge,inviteRequest}=require('../src/competitive-tickets');
 const {ensureRankRoles,syncRankRoles,names}=require('../src/competitive-ranks');
 const {Competitive}=require('../src/competitive');
 const {P}=require('../src/permissions');
@@ -54,12 +54,12 @@ test('private challenge ticket validates the top, evidence is referred to staff,
     const cfg={ai:true,tsb:{enabled:true,refereeRole:roleId,ticketCategory:cat,ticketPanelChannel:panel,ticketPanelMessage:msgId,challengePhase:2,
         players:{[a]:{phase:2,tier:'low',strength:'weak',roblox:'42'},[b]:{phase:1,tier:'high',position:4,roblox:'43'}}}};
     const store={data:{tickets:{}},guild:()=>cfg,save:()=>{}};
-    const replies=[],sent=[],created=[];
-    const channel={id:chId,send:async p=>{sent.push(p);return {id:msgId};},delete:async()=>{}};
+    const replies=[],sent=[],created=[],overwrites=[];
+    const channel={id:chId,send:async p=>{sent.push(p);return {id:msgId};},delete:async()=>{},permissionsFor:()=>new PermissionsBitField([P.Administrator]),permissionOverwrites:{edit:async(id,flags)=>overwrites.push({id,flags}),delete:async()=>{}}};
     const guild={id:g,roles:{fetch:async()=>({id:roleId,managed:false})},members:{fetch:async({user})=>({id:user,roles:{cache:new Collection(user===ref?[[roleId,true]]:[])}}),fetchMe:async()=>({id:'410000000000000099',permissions:new PermissionsBitField([P.Administrator])})},
         channels:{fetch:async id=>id===cat?{id:cat,type:ChannelType.GuildCategory}:null,create:async opts=>{created.push(opts);return channel;}}};
     const competitive=new Competitive(store,{linked:uid=>({roblox:uid===a?'42':'43'})});
-    const tickets={get:id=>store.data.tickets[id],row:()=>new (require('discord.js').ActionRowBuilder)().addComponents(new (require('discord.js').ButtonBuilder)().setCustomId('close').setLabel('Cerrar').setStyle(2))};
+    const tickets={get:id=>store.data.tickets[id],staff:m=>m.id===ref,row:()=>new (require('discord.js').ActionRowBuilder)().addComponents(new (require('discord.js').ButtonBuilder)().setCustomId('close').setLabel('Cerrar').setStyle(2))};
     let generated=0;
     const manager=new CompetitiveTickets(store,tickets,competitive,{available:true,active:0,generate:async()=>{generated++;return {text:'Test'};}});
     const interaction={guild,channelId:panel,user:{id:a},fields:{getTextInputValue:k=>({target:b,detail:'Quiero retarlo'})[k]},editReply:async p=>replies.push(p)};
@@ -68,10 +68,30 @@ test('private challenge ticket validates the top, evidence is referred to staff,
     assert.ok(created[0].permissionOverwrites.find(x=>x.id===g).deny.includes(P.ViewChannel));
     assert.ok(created[0].permissionOverwrites.find(x=>x.id===roleId).allow.includes(P.ViewChannel));
     const message={id:msgId,guild,channel,author:{id:a},url:'https://discord.com/channels/'+g+'/'+chId+'/'+msgId,content:'no analizar video',attachments:new Collection([['file',{name:'test.mp4'}]])};
-    await manager.evidence(message);assert.equal(generated,0);
+    await manager.evidence(message);assert.equal(store.data.tickets[chId].evidence,undefined);
+    const ctx={guild,channel,user:{id:a},reply:async p=>replies.push(p)};
+    await manager.challengeReply(ctx,'soy phase 0');assert.match(replies.at(-1),/Phase 2 Low Weak/);
+    await manager.challengeReply(ctx,'quiero retar al 4');assert.match(replies.at(-1),/No necesitas video/);
+    await assert.rejects(manager.invite({...ctx,user:{id:b}},null),/solicitante/);
+    await assert.rejects(manager.invite(ctx,a),/rival registrado/);
+    await manager.invite(ctx,b);assert.equal(overwrites.length,1);assert.equal(overwrites[0].id,b);assert.equal(overwrites[0].flags.ViewChannel,true);
+    assert.equal(store.data.tickets[chId].challengeStatus,'invited');
+    const response=id=>({guild,channel,channelId:chId,user:{id},customId:'tm:tsbticket:accept',isButton:()=>true,deferReply:async()=>{},editReply:async p=>replies.push(p),message:{edit:async()=>{}}});
+    await assert.rejects(manager.handle(response(a)),/rival invitado/);
+    await manager.handle(response(b));assert.equal(store.data.tickets[chId].challengeStatus,'accepted');
+    await manager.evidence({...message,author:{id:b}});assert.equal(generated,0);
     assert.equal(store.data.tickets[chId].evidence.status,'pending');
     const button=id=>({guild,channel,channelId:chId,user:{id},customId:'tm:tsbticket:approve:'+msgId,isButton:()=>true,deferReply:async()=>{},editReply:async p=>replies.push(p),message:{edit:async()=>{}}});
     await assert.rejects(manager.handle(button(a)),/árbitro/);
     await manager.handle(button(ref));assert.equal(store.data.tickets[chId].evidence.status,'approved');
     assert.equal(cfg.tsb.matches,undefined);
+});
+
+test('natural invitation is explicit, addressed and preserves the target',()=>{
+    assert.deepEqual(inviteRequest('<@123> agregar en el ticket a <@210000000000000002>','123'),{target:'<@210000000000000002>'});
+    assert.deepEqual(inviteRequest('Timmy añade a Player al ticket','123'),{target:'Player'});
+    assert.deepEqual(inviteRequest('>tsb invite','123'),{target:null});
+    assert.equal(inviteRequest('Timmy no agregues a Player al ticket','123'),null);
+    assert.equal(inviteRequest('agrega a Player al ticket','123'),null);
+    assert.equal(inviteRequest('<@456> agrega a Player al ticket','123'),null);
 });

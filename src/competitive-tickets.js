@@ -16,6 +16,16 @@ function validateChallenge(s,actor,target){
     if(q.status==='No disponible')throw new UserError('Ese jugador figura como no disponible.');
     return {position:q.position,rank:phaseLabel(p),targetRank:phaseLabel(q)};
 }
+function inviteRequest(text,botId){
+    const raw=String(text||'').trim();
+    const addressed=new RegExp('^(?:<@!?'+botId+'>\\s*|(?:oye\\s+)?timmy(?:\\s+max)?[ ,:]+)','iu');
+    const body=raw.replace(addressed,'').trim();
+    if(body===raw&&!/^>tsb invite(?:\s|$)/iu.test(raw))return null;
+    const command=/^>tsb invite(?:\s+(.+))?$/iu.exec(body);
+    if(command)return {target:command[1]?.trim()||null};
+    const match=/^(?:agrega(?:r|me)?|a[nñ]ade|a[nñ]adir|invita(?:r)?|mete|meter)\s+(?:(?:en|al|a\s+el)\s+(?:el\s+)?ticket\s+(?:a\s+)?(.+)|(?:a\s+)?(.+?)\s+(?:al|en\s+el)\s+ticket)[.!]?$/iu.exec(body);
+    return match?{target:(match[1]||match[2]).trim()}:null;
+}
 class CompetitiveTickets{
     constructor(store,tickets,competitive,ai){
         Object.assign(this,{store,tickets,competitive,ai});
@@ -47,6 +57,64 @@ class CompetitiveTickets{
             return exact.first().id;
         }
     }
+    async invite(ctx,input){
+        return this.serial.run(ctx.channel.id,async()=>{
+            const t=this.tickets.get(ctx.channel.id),guild=ctx.guild;
+            if(!t?.competitive||t.guildId!==guild.id||t.category!=='tsb-challenge')throw new UserError('Solo puedes incorporar al rival registrado dentro de un ticket de reto. Los reportes y verificaciones privadas no se comparten.');
+            const member=await guild.members.fetch({user:ctx.user.id,force:true});
+            const cfg=this.store.guild(guild.id);
+            if(t.ownerId!==ctx.user.id&&!this.tickets.staff(member,cfg,t))throw new UserError('Solo el solicitante o un árbitro autorizado puede invitar al rival.');
+            const valid=this.competitive.verified(state(cfg));
+            if(!valid.enabled)throw new UserError('TSB está desactivado.');
+            if(input&&await this.resolve(guild,valid,input)!==t.targetId)throw new UserError('Solo se puede añadir al rival registrado en este reto.');
+            const rival=await guild.members.fetch({user:t.targetId,force:true}).catch(()=>null);
+            if(!rival||rival.user?.bot)throw new UserError('El rival ya no está en el servidor.');
+            const current=validateChallenge(this.competitive.verified(state(this.store.guild(guild.id))),t.ownerId,t.targetId);
+            if(t.challengeStatus==='accepted')return ctx.reply('El rival ya aceptó este reto.');
+            if(t.challengeStatus==='declined')throw new UserError('El rival rechazó el reto. Pide a un árbitro que gestione el caso.');
+            if(t.invitedAt)return ctx.reply('El rival ya fue invitado. Estamos esperando su respuesta.');
+            const me=await guild.members.fetchMe({force:true});
+            if(!ctx.channel.permissionsFor(me)?.has([P.ManageRoles,P.ViewChannel,P.SendMessages]))throw new UserError('Timmy necesita Gestionar roles y acceso a este canal para añadir al rival.');
+            // This grants access only to the stored rival, not arbitrary users or roles.
+            const previousOverwrite=ctx.channel.permissionOverwrites.cache?.get(t.targetId);
+            if(previousOverwrite&&!ctx.channel.permissionsFor(rival)?.has([P.ViewChannel,P.SendMessages,P.ReadMessageHistory,P.AttachFiles,P.EmbedLinks]))throw new UserError('El rival tiene permisos específicos en este canal. Un administrador debe revisarlos antes de invitarlo.');
+            if(!previousOverwrite)await ctx.channel.permissionOverwrites.edit(t.targetId,{ViewChannel:true,SendMessages:true,ReadMessageHistory:true,AttachFiles:true,EmbedLinks:true},{reason:'Rival registrado del reto TSB'});
+            const old={challenge:t.challenge,challengeStatus:t.challengeStatus,invitedAt:t.invitedAt};
+            t.challenge=current;t.challengeStatus='invited';t.invitedAt=Date.now();
+            try{
+                this.store.save();
+                await ctx.channel.send({content:'<@'+t.targetId+'>, <@'+t.ownerId+'> te ha retado por el Top #'+current.position+'. ¿Aceptas? Coordinen horario y host con un Referee. No necesitan pruebas antes de jugar.',
+                    components:[row(button('accept','Aceptar reto',ButtonStyle.Success),button('decline','Rechazar reto',ButtonStyle.Danger))],
+                    allowedMentions:{parse:[],users:[t.targetId]}});
+            }catch(e){
+                Object.assign(t,old);
+                if(!previousOverwrite)await ctx.channel.permissionOverwrites.delete(t.targetId,'No se confirmó la invitación TSB').catch(()=>{});
+                try{this.store.save();}catch{}
+                throw e;
+            }
+            return ctx.reply('Rival añadido al ticket. Esperando que acepte el reto.');
+        });
+    }
+    async challengeReply(ctx,text){
+        const t=this.tickets.get(ctx.channel.id);
+        if(!t?.competitive||t.guildId!==ctx.guild?.id||t.category!=='tsb-challenge')return false;
+        if(ctx.user.id!==t.ownerId&&!(t.invitedAt&&ctx.user.id===t.targetId))return false;
+        const valid=this.competitive.verified(state(this.store.guild(ctx.guild.id))),p=valid.players[t.ownerId],q=valid.players[t.targetId];
+        const status=t.challengeStatus||'waiting';
+        if(!p||!q){await ctx.reply('Uno de los perfiles ya no está verificado. Un Referee debe revisar este reto.');return true;}
+        if(/\bphase\s*[0-4]\b/iu.test(text)||/\b(?:mi|soy|tengo)\s+(?:rank|rango|fase)\b/iu.test(text)){
+            await ctx.reply('Según los registros, tu rango es **'+phaseLabel(valid.players[ctx.user.id]||{})+'**. Solo un Referee puede cambiarlo. '+(status==='accepted'?'Coordina el combate con el árbitro.':'Todavía no necesitas subir pruebas.'));return true;
+        }
+        if(/\b(?:retar|reto|desafiar|desafio|desafío)\b/iu.test(text)&&!/\b(?:video|prueba|gan[eé]|resultado|marcador)\b/iu.test(text)){
+            await ctx.reply('Este ticket corresponde a <@'+t.ownerId+'> ('+phaseLabel(p)+') vs <@'+t.targetId+'> ('+phaseLabel(q)+'), Top #'+(q.position||'sin puesto')+'. '+(status==='accepted'?'El reto fue aceptado. Acuerden horario y host con el Referee.':status==='invited'?'El rival ya está invitado; espera su respuesta.':status==='declined'?'El rival rechazó el reto; consulta al Referee.':'Usa el botón Añadir rival o escribe >tsb invite. Después debe aceptar. No necesitas video antes del combate.'));return true;
+        }
+        return false;
+    }
+    context(ctx,t){
+        const s=this.competitive.verified(state(this.store.guild(ctx.guild.id)));
+        const p=s.players[t.ownerId],q=s.players[t.targetId];
+        return JSON.stringify({tipo:t.category,solicitante:t.ownerId,rango:p?phaseLabel(p):'Sin perfil vigente',rival:t.targetId,rangoRival:q?phaseLabel(q):'Sin perfil vigente',puesto:q?.position||null,estadoReto:t.challengeStatus||'waiting',estadoPrueba:t.evidence?.status||null});
+    }
     async handle(i){
         if(!i.customId?.startsWith('tm:tsbticket:'))return false;
         if(!i.guild)throw new UserError('Usa el panel dentro del servidor.');
@@ -63,6 +131,28 @@ class CompetitiveTickets{
         if(action==='form'&&i.isModalSubmit()&&Object.hasOwn(labels,arg)){
             await i.deferReply({flags:MessageFlags.Ephemeral});
             await this.open(i,arg);return true;
+        }
+        if(action==='invite'&&i.isButton()){
+            await i.deferReply({flags:MessageFlags.Ephemeral});
+            await this.invite({guild,channel:i.channel,user:i.user,reply:content=>i.editReply({content})},null);return true;
+        }
+        if(['accept','decline'].includes(action)&&i.isButton()){
+            await i.deferReply({flags:MessageFlags.Ephemeral});
+            await this.serial.run(i.channelId,async()=>{
+                const t=this.tickets.get(i.channelId);
+                if(!t?.competitive||t.guildId!==guild.id||t.category!=='tsb-challenge'||t.targetId!==i.user.id||t.challengeStatus!=='invited')throw new UserError('Solo el rival invitado puede responder a un reto pendiente.');
+                if(action==='accept'){
+                    const valid=this.competitive.verified(state(this.store.guild(guild.id)));
+                    if(!valid.enabled)throw new UserError('TSB está desactivado.');
+                    t.challenge=validateChallenge(valid,t.ownerId,t.targetId);
+                }
+                t.challengeStatus=action==='accept'?'accepted':'declined';
+                t.respondedAt=Date.now();
+                try{this.store.save();}catch(e){t.challengeStatus='invited';delete t.respondedAt;throw e;}
+                await i.message.edit({components:[]}).catch(()=>{});
+                await i.channel.send({content:action==='accept'?'✅ Reto aceptado. Acuerden host y horario con el Referee <@&'+t.refereeRole+'>. Cuando termine el combate, cualquiera de los dos puede presentar evidencia.':'El rival rechazó el reto. Un Referee puede gestionar o cerrar este ticket.',allowedMentions:{parse:[],roles:[t.refereeRole]}});
+                await i.editReply({content:action==='accept'?'Reto aceptado.':'Reto rechazado.'});
+            });return true;
         }
         if((action==='approve'||action==='reject')&&i.isButton()){
             await i.deferReply({flags:MessageFlags.Ephemeral});
@@ -121,17 +211,21 @@ class CompetitiveTickets{
             const e=new EmbedBuilder().setColor(0x5865f2).setTitle(labels[kind]).setDescription(t.summary)
                 .addFields({name:'Solicitante',value:'<@'+uid+'>'},{name:'Rival',value:target?'<@'+target+'>':'Por revisar'});
             if(challenge)e.addFields({name:'Reto verificado',value:'Top #'+challenge.position+' · '+challenge.rank+' vs '+challenge.targetRank});
-            e.setFooter({text:'Pendiente de árbitro · Adjunta pruebas; escribe analizar video para revisión IA opcional.'});
-            const m=await channel.send({content:'<@&'+ref.id+'> Nuevo caso competitivo.',embeds:[e],components:[this.tickets.row(t)],allowedMentions:{roles:[ref.id],users:[],parse:[]}});
+            if(kind==='challenge'){t.challengeStatus='waiting';this.store.save();}
+            e.setFooter({text:kind==='challenge'?'Reto registrado · Añade al rival para coordinar el combate. No se requieren pruebas todavía.':'Pendiente de árbitro · Adjunta pruebas; escribe analizar video para revisión IA opcional.'});
+            const m=await channel.send({content:'<@&'+ref.id+'> Nuevo caso competitivo.',embeds:[e],components:[this.tickets.row(t),...(kind==='challenge'?[row(button('invite','Añadir rival',ButtonStyle.Primary))]:[])],allowedMentions:{roles:[ref.id],users:[],parse:[]}});
             t.messageId=m.id;this.store.save();
             await i.editReply({content:'Ticket creado: <#'+channel.id+'>.'});
         });
     }
     async evidence(message){
         const t=this.tickets.get(message.channel.id);
-        if(!t?.competitive||t.guildId!==message.guild?.id||t.ownerId!==message.author.id||!message.attachments?.size)return false;
+        if(!t?.competitive||t.guildId!==message.guild?.id||(t.ownerId!==message.author.id&&!(t.category==='tsb-challenge'&&t.challengeStatus==='accepted'&&t.targetId===message.author.id))||!message.attachments?.size)return false;
         return this.serial.run(message.channel.id,async()=>{
             if(this.tickets.get(message.channel.id)!==t)return true;
+            if(t.category==='tsb-challenge'&&t.challengeStatus&&t.challengeStatus!=='accepted'){
+                await message.channel.send({content:'Este reto todavía no está aceptado. Coordina con el rival y el Referee primero; si el combate ya ocurrió, abre Verificar set.',allowedMentions:noMentions});return true;
+            }
             const files=[...message.attachments.values()],video=files.find(f=>/\.mp4$/iu.test(f.name||''));
             if(t.evidence?.messageId===message.id)return true;
             if(t.evidence?.status==='pending'){
@@ -166,4 +260,4 @@ class CompetitiveTickets{
         });
     }
 }
-module.exports={CompetitiveTickets,validateChallenge};
+module.exports={CompetitiveTickets,validateChallenge,inviteRequest};
