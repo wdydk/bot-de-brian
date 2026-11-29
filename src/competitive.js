@@ -158,7 +158,7 @@ class Competitive{
         return this.serial.run(ctx.guild.id,async()=>{
             let s=state(this.store.guild(ctx.guild.id));
             const action=(args[0]||'help').toLowerCase(), rest=args.slice(1);
-            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb score\nÁrbitros: >tsb syncroles @usuario. Admins: >tsb publish y /setup. Dueño: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
+            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave\nEn ticket de reto: >tsb invite (añade al rival registrado).\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb score\nÁrbitros: >tsb syncroles @usuario. Admins: >tsb publish y /setup. Dueño: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
             if(!s.enabled&&action!=='leave')throw new UserError('Activa TSB Competitive en /setup.');
             const save=()=>this.store.patchGuild(ctx.guild.id,{tsb:s});
             const refresh=()=>this.publish(ctx,s).catch(()=>{});
