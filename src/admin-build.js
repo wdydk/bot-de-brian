@@ -6,7 +6,7 @@ const { requireConfiguredAdmin } = require('./ai-role-actions');
 const fold = s => s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
 const wake = /^(?:(?:oye|hey|hola)\s+)?(?:timmy(?:\s+max)?\b|<@!?(\d+)>)[\s,:!¡¿-]*/u;
 const make = '(?:creame|crea|hazme|haz)';
-const namePattern = '[\\p{L}\\p{N} _-]{1,80}';
+const namePattern = '[\\p{L}\\p{N} _-]{1,80}?';
 function parseAdminBuild(text,{botId,requireAddress=false}={}) {
     let t=fold(text).replace(/\s+/gu,' ');
     const a=wake.exec(t);
