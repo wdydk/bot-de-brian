@@ -22,6 +22,26 @@ function board(s,guildName){
 }
 class Competitive{
     constructor(store,roblox){this.store=store;this.roblox=roblox;this.serial=new Serial();}
+    async configure(ctx,key,value){
+        return this.serial.run(ctx.guild.id,async()=>{
+            const member=await ctx.guild.members.fetch({user:ctx.user.id,force:true});
+            if(!isAdmin(member,ctx.guild))throw new UserError('Solo administradores configuran TSB.');
+            const s=state(this.store.guild(ctx.guild.id));
+            if(key==='enabled')s.enabled=Boolean(value);
+            else if(key==='refereeRole'){
+                const role=await ctx.guild.roles.fetch(value,{force:true});
+                if(!role||role.id===ctx.guild.id||role.managed)throw new UserError('Elige un rol normal de árbitro.');
+                s.refereeRole=role.id;
+            }else if(key==='channelId'){
+                const ch=await ctx.guild.channels.fetch(value);
+                const me=await ctx.guild.members.fetchMe({force:true});
+                const {P}=require('./permissions');
+                if(!ch?.isTextBased()||ch.isThread?.()||!ch.permissionsFor(me)?.has([P.ViewChannel,P.SendMessages,P.EmbedLinks,P.ReadMessageHistory]))throw new UserError('Timmy necesita acceso al canal y permiso para publicar embeds.');
+                if(s.channelId!==ch.id){s.channelId=ch.id;s.messageId=null;}
+            }else throw new UserError('Ajuste desconocido.');
+            this.store.patchGuild(ctx.guild.id,{tsb:s});
+        });
+    }
     async authorise(ctx,s){
         const m=await ctx.guild.members.fetch({user:ctx.user.id,force:true});
         if(!isAdmin(m,ctx.guild)&&(!s.refereeRole||!m.roles.cache.has(s.refereeRole)))throw new UserError('Solo un administrador o árbitro configurado puede registrar resultados.');
