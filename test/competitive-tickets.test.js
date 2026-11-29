@@ -87,7 +87,11 @@ test('private challenge ticket validates the top, evidence is referred to staff,
     await manager.reviewTop({...ctx,user:{id:ref}},'10-7');
     const approved=button(ref);approved.customId+=':'+store.data.tickets[chId].evidence.topToken;
     await manager.handle(approved);assert.equal(store.data.tickets[chId].evidence.status,'approved');
-    assert.equal(cfg.tsb.matches,undefined);
+    assert.deepEqual(cfg.tsb.matches,[]); // state() normalizes the empty match history; no match was recorded.
+    assert.equal(cfg.tsb.players[a].position,undefined);
+    assert.equal(cfg.tsb.players[b].position,4);
+    assert.equal(store.data.tickets[chId].evidence.topDecision.swap,false);
+    assert.equal(cfg.tsb.audit.at(-1).action,'approved-top-proof');
 });
 
 test('natural invitation is explicit, addressed and preserves the target',()=>{
