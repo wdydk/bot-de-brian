@@ -10,12 +10,12 @@ const { Rewards } = require('../src/rewards');
 const { Birthdays } = require('../src/birthdays');
 const { communitySetup } = require('../src/community-setup');
 const A = '11111111111111111', B = '22222222222222222', U = '33333333333333333';
-async function harness(t, {legacyLocal=false}={}) {
+async function harness(t, {legacyLocal=false, ownerDashboardId}={}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'timmy-web-'));
     const store = new Store(dir);
     store.guild(A).knowledgePages = { 'solo-a': 'INFORMACION_A' };
     store.guild(B).knowledgePages = { 'solo-b': 'INFORMACION_B' };
-    const controls = { permission: P.Administrator, oauth: P.Administrator, owner: false, tokenCalls: 0 };
+    const controls = { permission: P.Administrator, oauth: P.Administrator, owner: false, tokenCalls: 0, identity: U };
     const makeGuild = id => ({ id, name: id === A ? 'Servidor A' : 'Servidor B', memberCount: id === A ? 43 : 146, ownerId: '99999999999999999',
         async fetch() { return this; }, roles: { fetch: async () => {} },
         members: { fetchMe: async () => ({}), fetch: async () => ({ id: U, user:{id:U,username:'Alex'}, permissions: new PermissionsBitField([controls.permission]) }) } });
@@ -29,7 +29,7 @@ async function harness(t, {legacyLocal=false}={}) {
             return Response.json({ access_token: 'fake-user-token', scope: 'identify guilds', expires_in: 86400 });
         }
         assert.equal(options.headers.Authorization, 'Bearer fake-user-token');
-        if (url.endsWith('/users/@me')) return Response.json({ id: U, username: 'Usuario de prueba' });
+        if (url.endsWith('/users/@me')) return Response.json({ id: controls.identity, username: 'Usuario de prueba' });
         if (url.includes('/users/@me/guilds')) return Response.json([{ id: A, name: 'Servidor A', permissions: controls.oauth.toString(), owner: controls.owner }, { id: B, name: 'Servidor B', permissions: '0', owner: false }]);
         throw Error('Unexpected URL');
     };
@@ -41,7 +41,7 @@ async function harness(t, {legacyLocal=false}={}) {
     const ai={customDraft:async()=>({name:'obliterar',type:'timeout',minutes:10})};
     const musicCalls=[],music={legacyLocal,library:{managed:{info:()=>({revision:0,playlists:[],trash:[],usage:0,quota:1073741824}),upload:async(req,input,verify)=>{await verify();for await(const chunk of req){};musicCalls.push({upload:input.title});return 'w-test';}},list:()=>[]},sessions:new Map(),snapshot:g=>({active:true,voice:'ready',player:'idle',volume:65,current:'<script>secret</script>',queue:[],total:0,diag:{last:'RATE_LIMIT',cooldownSeconds:900,suppressed:2},library:[],spotify:true,youtubeApi:false}),webAction:async(ctx,action,value)=>musicCalls.push({guild:ctx.guild.id,action,value})};
     music.sessions.set(A,{text:{guild:{id:A},permissionsFor:()=>new PermissionsBitField([P.ViewChannel,P.SendMessages])}});
-    const web = createWeb({ client, store, definitions, fetchImpl, rewards, birthdays, ai, music, catalog, community, env: { WEB_BASE_URL: 'https://timmy.example', DISCORD_CLIENT_ID: A, DISCORD_CLIENT_SECRET: 'fake-secret', NODE_ENV: 'production' } });
+    const web = createWeb({ client, store, definitions, fetchImpl, rewards, birthdays, ai, music, catalog, community, env: { WEB_BASE_URL: 'https://timmy.example', DISCORD_CLIENT_ID: A, DISCORD_CLIENT_SECRET: 'fake-secret', NODE_ENV: 'production', OWNER_DASHBOARD_USER_ID: ownerDashboardId } });
     const address = await web.listen(0);
     t.after(async () => { await web.close(); rewards.close(); fs.rmSync(dir, { recursive: true, force: true }); });
     const base = `http://127.0.0.1:${address.port}`;
@@ -476,4 +476,31 @@ test('legal pages are bilingual, public and linked without exposing private serv
  for(const term of ['Supabase','OpenAI','Gemini','deletion','transcripts','backups'])assert.ok(privacy.includes(term));
  const home=await (await h.request('/')).text();
  assert.ok(home.includes('href="/terms"'));assert.ok(home.includes('href="/privacy"'));
+});
+
+test('private installation inventory is disabled without a single configured Discord ID',async t=>{
+ const h=await harness(t);const {cookie}=await h.login();
+ assert.equal((await h.request('/owner')).status,404);
+ assert.equal((await h.request('/owner',cookie)).status,404);
+});
+test('private inventory requires the exact verified Discord identity, not administrator or team permissions',async t=>{
+ const h=await harness(t,{ownerDashboardId:U});
+ const anon=await h.request('/owner');assert.equal(anon.status,303);assert.equal(anon.headers.get('location'),'/auth/login?owner=1');
+ const start=await h.request('/auth/login?owner=1');
+ const state=new URL(start.headers.get('location')).searchParams.get('state');
+ const finish=await h.request('/auth/callback?code=code123&state='+state,start.headers.get('set-cookie').split(';')[0]);
+ assert.equal(finish.headers.get('location'),'/owner');
+ const cookie=finish.headers.get('set-cookie').split(';')[0];
+ h.client.guilds.cache.get(B).name='<script>other server</script>';
+ const response=await h.request('/owner',cookie);
+ assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');
+ const body=await response.text();assert.match(body,/Servidor A/);assert.ok(body.includes(B));assert.ok(body.includes('&lt;script&gt;other server&lt;/script&gt;'));
+ assert.doesNotMatch(body,/INFORMACION_A|INFORMACION_B|fake-secret|<script>other server/);
+ const home=await (await h.request('/')).text();assert.ok(!home.includes('href="/owner"'));
+ h.controls.identity=B;
+ assert.equal((await h.request('/owner',cookie)).status,403);
+ const other=await h.login();h.controls.owner=true;
+ h.controls.botOwner=B;
+ const denied=await h.request('/owner',other.cookie);assert.equal(denied.status,403);
+ assert.ok(!(await denied.text()).includes('other server'));
 });
