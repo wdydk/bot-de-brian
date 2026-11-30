@@ -213,18 +213,21 @@ function buildBot({ store, client, ai } = {}) {
         }
     }
     async function tryAdminAction(ctx,text,options={}){
-        const plan=adminActions.request(text,client.user?.id,Boolean(options.requireAddress));
-        if(!plan||!ctx.guild)return false;
+        let plan=adminActions.request(text,client.user?.id,Boolean(options.requireAddress));
+        const semantic=!plan&&options.semantic&&adminActions.candidate(text,client.user?.id,Boolean(options.requireAddress));
+        if((!plan&&!semantic)||!ctx.guild)return false;
         const cfg=store.guild(ctx.guild.id);
         if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
         // An explicit request never grants authority: use the designated admin and normal dispatcher.
         ctx.member=await requireConfiguredAdmin(ctx,cfg);
+        if(semantic){plan=await adminActions.propose(ai,ctx,text);if(!plan)return false;}
         const action=await adminActions.resolve(ctx,plan,client.user?.id);
+        if(semantic&&plan.type!=='bulk')action.confirm=true;
         if(action.confirm){
             const token=randomUUID();
             adminModerationPlans.set(token,{guildId:ctx.guild.id,userId:ctx.user.id,channelId:ctx.channel.id,action});
-            await ctx.reply({content:'Confirma '+(action.command==='ban'?'banear':'expulsar')+' a <@'+action.args[0]+'>. Motivo: '+action.args[1].slice(0,500),
-                components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:adminmod:'+token+':confirm').setLabel('Confirmar sanción').setStyle(ButtonStyle.Danger),new ButtonBuilder().setCustomId('tm:adminmod:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))],allowedMentions:{parse:[]}});
+            await ctx.reply({content:'**Confirmar acción administrativa**\n'+(action.summary|| (plan.type==='whitelist'?'Whitelist: '+plan.operation+' <@'+action.args[2]+'>':'Retirar timeout a <@'+action.args[0]+'>'))+(action.command==='role'?' · <@&'+action.args[1]+'>':''),
+                components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:adminmod:'+token+':confirm').setLabel('Confirmar acción').setStyle(ButtonStyle.Danger),new ButtonBuilder().setCustomId('tm:adminmod:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))],allowedMentions:{parse:[]}});
         }else await execute(ctx,action.command,action.args,{fromAsk:true});
         return true;
     }
@@ -540,6 +543,7 @@ function buildBot({ store, client, ai } = {}) {
             if (rolePlan&&!rolePlan.problem) return handleRoleCreation(ctx, rolePlan);
             const plan = parsePrivateChannel(text, { botId: client.user?.id });
             if (plan&&!plan.problem&&!/\by\s+(?:crea\w*|haz\w*|mueve\w*)\b/iu.test(text)) return handlePrivateChannel(ctx, plan);
+            if(await tryAdminAction(ctx,text,{...options,semantic:true}))return;
             if(await tryAdminIntent(ctx,text,options))return;
             if(build)return handleAdminBuild(ctx,build);
             if(assignment)return handleRoleAssignment(ctx,assignment,{fromAsk:true});
@@ -904,7 +908,7 @@ function buildBot({ store, client, ai } = {}) {
         if (target.id !== ctx.user.id) requireHierarchy(ctx.member, target, me);
         if (!['add', 'remove'].includes(args[2])) throw new UserError('Usa add o remove.');
         await target.roles[args[2]](role, `Solicitado por ${ctx.user.id}`);
-        await ctx.reply(ctx.strictRoleAssignment ? 'Asignado <@&' + role.id + '> a <@' + target.id + '> correctamente.' : 'Rol actualizado.'); await log(ctx.guild, 'Rol actualizado', {actor:ctx.user,target,role,action:args[2]==='add'?'Asignar rol':'Retirar rol'});
+        await ctx.reply(ctx.strictRoleAssignment ? (args[2]==='add'?'Asignado <@&':'Retirado <@&') + role.id + '> a <@' + target.id + '> correctamente.' : 'Rol actualizado.'); await log(ctx.guild, 'Rol actualizado', {actor:ctx.user,target,role,action:args[2]==='add'?'Asignar rol':'Retirar rol'});
     });
     for (const name of ['lock', 'unlock']) add(name, name === 'lock' ? 'Bloquea el canal para @everyone' : 'Restaura el permiso anterior', `>${name}`, { permission: P.ManageChannels, category: 'Moderación' }, async ctx => {
         await ctx.reply(await protection.lock(ctx, ctx.channel, name === 'lock'));
@@ -1065,7 +1069,7 @@ function buildBot({ store, client, ai } = {}) {
             cooldown.set(key, true);
         }
         if (strictRoleAssignment) {
-            if (actual !== 'role' || args[2] !== 'add') throw new UserError('Acción de rol inválida.');
+            if (actual !== 'role' || !['add','remove'].includes(args[2])) throw new UserError('Acción de rol inválida.');
             ctx.member = await requireConfiguredAdmin(ctx, store.guild(ctx.guild.id));
             ctx.strictRoleAssignment = true;
         }
@@ -1190,6 +1194,7 @@ function buildBot({ store, client, ai } = {}) {
                 if(rolePlan&&!rolePlan.problem){await handleRoleCreation(await makeContext(message),rolePlan);return;}
                 const plan=parsePrivateChannel(message.content,options);
                 if(plan&&!plan.problem&&!/\by\s+(?:crea\w*|haz\w*|mueve\w*)\b/iu.test(message.content)){await handlePrivateChannel(await makeContext(message),plan);return;}
+                if(message.guild&&adminActions.candidate(message.content,client.user?.id,true)&&await tryAdminAction(await makeContext(message),message.content,{...options,semantic:true}))return;
                 if(message.guild&&adminIntent.candidate(message.content,options)&&await tryAdminIntent(await makeContext(message),message.content,options))return;
                 if(build){await handleAdminBuild(await makeContext(message),build);return;}
                 if(assignment){await handleRoleAssignment(await makeContext(message),assignment);return;}
@@ -1250,7 +1255,7 @@ function buildBot({ store, client, ai } = {}) {
                 }
                 await message.channel.sendTyping().catch(() => {});
                 const ctx = await makeContext(message);
-                if(!attachments.length&&replyToTimmy&&!directlyMentioned&&await tryAdminAction(ctx,text))return;
+                if(!attachments.length&&replyToTimmy&&!directlyMentioned&&await tryAdminAction(ctx,text,{semantic:true}))return;
                 if(!attachments.length&&replyToTimmy&&!directlyMentioned&&await tryAdminIntent(ctx,text))return;
                 if(!attachments.length && (directlyMentioned||replyToTimmy) && await tryMusicRequest(ctx,text))return;
                 await respondAI(ctx, text, { allowMemory: Boolean((directlyMentioned||replyToTimmy) && !ticket), attachments });
@@ -1270,7 +1275,7 @@ function buildBot({ store, client, ai } = {}) {
                 const ctx=await makeContext(interaction,true),cfg=store.guild(ctx.guild.id);
                 if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('No puedo ejecutar la acción en este canal.');
                 ctx.member=await requireConfiguredAdmin(ctx,cfg);
-                return await execute(ctx,job.action.command,job.action.args,{fromAsk:true});
+                return await execute(ctx,job.action.command,job.action.args,{fromAsk:true,strictRoleAssignment:Boolean(job.action.strict)});
             }
             if(interaction.isButton()&&interaction.customId.startsWith('tm:adminplan:')){
                 await interaction.deferReply({flags:MessageFlags.Ephemeral});
