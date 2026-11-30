@@ -14,7 +14,7 @@ function clean(text,botId,required=false){
 }
 function profile(text){const t=fold(text).replace(/[.!?]+$/u,'');return /^(?:(?:los )?permisos (?:de|del) )?(?:un )?(?:mod|moderador(?:es)?)$/u.test(t)?'mod':/^(?:(?:los )?permisos (?:de|del) )?(?:un )?staff$/u.test(t)?'staff':null;}
 function parseCreate(text){
- const m=/^(?:crea(?:me)?|haz(?:me)?|(?:me )?puedes crear(?:me)?|quiero crear)\s+(?:un )?rol\s+(?:llamad[oa]|que se llame|de nombre)\s+(.+?)\s*$/iu.exec(text);
+ const m=/^(?:cr[eé]a(?:me)?|haz(?:me)?|(?:me )?puedes crear(?:me)?|quiero crear)\s+(?:un )?rol\s+(?:llamad[oa]|que se llame|de nombre)\s+(.+?)\s*$/iu.exec(text);
  if(!m)return null;
  const tail=m[1].replace(/[.!?]+$/u,'').trim();
  const split=/^(.+?)\s+(?:y\s+)?(?:con\s+)?(?:los\s+)?permisos\s+(?:de|del)\s+(.+)$/iu.exec(tail);
@@ -25,7 +25,7 @@ function parseCreate(text){
 }
 function channelRequest(text){
  const t=fold(text);
- if(!/^(?:agrega\w*|anade\w*|da\w*|dale|pon\w*|permite\w*|concede\w*)\b/u.test(t)||! /\brol\b/u.test(t)||! /\bcanal\b/u.test(t))return null;
+ if(!/^(?:agrega\w*|anad\w*|da\w*|dale|pon\w*|permite\w*|concede\w*)\b/u.test(t)||! /\brol\b/u.test(t)||! /\bcanal\b/u.test(t))return null;
  if(/\b(?:no|sin|excepto|menos|quita\w*|retira\w*|todos|everyone|si|cuando|pero|otro)\b/u.test(t))return null;
  const roles=[...text.matchAll(/<@&(\d{17,20})>/gu)].map(m=>m[1]);
  const channels=[...text.matchAll(/<#(\d{17,20})>/gu)].map(m=>m[1]);
@@ -36,7 +36,7 @@ function channelRequest(text){
  if(/\b(?:ver|acceder|entrar)\b/u.test(t))permissions.push('ViewChannel');
  if(/\b(?:leer|historial)\b/u.test(t))permissions.push('ReadMessageHistory');
  if(/\b(?:escribir|enviar|mandar|hablar)\b/u.test(t))permissions.push('SendMessages');
- if(/\b(?:administrador|banear|expulsar|gestionar|eliminar|moderar|voz|adjuntar|reacciones|solo|solamente|unicamente|exclusivamente)\b/u.test(t))return null;
+ if(/\b(?:administrador|administrar|banear|expulsar|gestionar|eliminar|moderar|voz|adjuntar|reacciones|solo|solamente|unicamente|exclusivamente|mencionar|enlaces|archivos|hilos|invitar|editar|webhooks|permisos de administrador)\b/u.test(t))return null;
  return {role:roles[0]||null,channel:channels[0]||null,permissions};
 }
 function createContext(){
