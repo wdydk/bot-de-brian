@@ -2,6 +2,7 @@
 const {ActionRowBuilder,ButtonBuilder,ButtonStyle,StringSelectMenuBuilder,ChannelType,MessageFlags}=require('discord.js');
 const {UserError,Serial,idOf,integer,ExpiringCache}=require('./core');
 const {P,safeRole}=require('./permissions');
+const {isAdmin}=require('./access');
 const {guardCommunityRole,guardEarnedRole}=require('./delegation');
 const {saveRequest,removeMemory}=require('./memory');
 const serial=new Serial();
@@ -10,8 +11,8 @@ async function channel(g,actor,id){const c=await g.channels.fetch(idOf(id)),me=a
 async function volunteer(g,cfg,id,actor=null){const role=await g.roles.fetch(id,{force:true}),me=await g.members.fetchMe({force:true});if(!me.permissions.has(P.ManageRoles))throw new UserError('Timmy necesita Gestionar roles.');safeRole(role,me,actor);guardCommunityRole(role,cfg);guardEarnedRole(role,cfg);if(role.permissions.any([P.ViewAuditLog,P.MuteMembers,P.DeafenMembers,P.MoveMembers,P.ManageGuildExpressions,P.PinMessages]))throw new UserError('Elige un rol sin privilegios.');return role;}
 class CommunityExpansion{
  constructor(store){this.store=store;this.rate=new ExpiringCache(10000,5000);}
- async save(g,member,form){
-  if(member.id!==g.ownerId)throw new UserError('Solo el dueño puede editar estos módulos.');
+ async save(g,member,form,{discord=false}={}){
+  if(member.id!==g.ownerId&&!(discord&&form.get('section')==='volunteer'&&form.get('action')==='publish'&&isAdmin(member,g)))throw new UserError('Solo el dueño puede editar estos módulos.');
   const section=form.get('section'),action=form.get('action'),cfg=this.store.guild(g.id);
   if(section==='responders'){
    if(action==='remove')return removeMemory(this.store,g.id,form.get('trigger'));
