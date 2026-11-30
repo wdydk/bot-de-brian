@@ -8,7 +8,7 @@ test('compact cleanup log includes named responsible user, channel, message coun
  assert.equal(e.title,'Mensajes eliminados');assert.equal(e.author.name,'TIMMY MAX · MODERACIÓN');
  assert.match(e.description,new RegExp('Moderator · <@'+actor+'>'));
  assert.match(e.description,new RegExp('<#'+channel+'>'));
- assert.match(e.description,/Mensajes eliminados\*\*: 7/);
+ assert.ok(e.description.split('\n').includes('**Mensajes eliminados:** 7'));
  assert.equal(e.timestamp,'2026-11-29T12:00:00.000Z');
 });
 test('verification and sanctions have distinguishable colors and real avatar, no untrusted mention syntax',()=>{
