@@ -1,5 +1,6 @@
 'use strict';
 // The live dispatcher and slash registration are the source of truth, not AI memory.
+const {CREATOR_ID}=require('./sensei');
 const GUIDE = 'Para recomendar comandos, usa únicamente las entradas del CATÁLOGO VERIFICADO. Copia el nombre completo (incluido el comando padre y subcomando), respeta el prefijo y los argumentos documentados; nunca inventes abreviaturas, opciones ni rutas slash. Usa ejemplos entre comillas invertidas. No conviertas un subcomando en un comando independiente. Si el catálogo no permite confirmar la sintaxis o el acceso, dilo y recomienda >help. Los permisos y requisitos finales siempre se comprueban al ejecutar.';
 const serverActions={
  check:'>serverpro check',staff:'>serverpro staff [7|30]',history:'>serverpro history @usuario',design:'>serverpro design community|competitive|support',backup:'>serverpro backup create|list|export|preview|restore'
@@ -18,11 +19,13 @@ function catalog({definitions,slashDefinitions,ctx,cfg,ticket,canShow,canConfigu
  };
  for(const d of definitions){
   if(!canShow(d,access,ticket))continue;
+  if(ctx.guild&&ctx.channel?.isThread?.()&&!['help','ping','ask','forget','privacy','sorteos'].includes(d.name))continue;
   if(d.name==='serverpro'&&!canConfigure(ctx.member,ctx.guild,cfg))continue;
   if(d.name==='serverpro'){
    add(d.name,Object.entries(serverActions).filter(([k])=>k!=='backup'||owner).map(([,v])=>v).join(' ; ')+(owner?' ; >serverpro backup export ID ; >serverpro backup preview ID ; >serverpro backup restore ID CONFIRMAR':''),d.description,d.aliases);
   }else add(d.name,d.usage,d.description,d.aliases);
  }
+ if(ctx.user.id===CREATOR_ID)add('filtros','>filtros on|off','Preferencia de conversación del creador');
  const allowedTsb=new Set();
  if(ctx.guild&&!ctx.channel?.isThread?.()){
   const referee=cfg?.tsb?.refereeRole&&cfg.tsb.refereeRole!==ctx.guild.id&&ctx.member?.roles?.cache?.has(cfg.tsb.refereeRole);
@@ -74,7 +77,7 @@ function validateAnswer(answer,c){
   }
   const e=c.prefix.get(root);
   if(!e){invalid.push({root,marker,sub});continue;}
-  if(e.name==='serverpro'&&sub&&(!Object.hasOwn(serverActions,sub)||(sub==='backup'&&!c.owner)||(sub==='design'&&next&&!['community','competitive','support'].includes(next))))invalid.push({root,marker,sub});
+  if(e.name==='serverpro'&&sub&&(!Object.hasOwn(serverActions,sub)||(sub==='backup'&&(!c.owner||(next&&!['create','list','export','preview','restore'].includes(next))))||(sub==='design'&&next&&!['community','competitive','support'].includes(next))))invalid.push({root,marker,sub});
   if(e.name==='tsb'&&sub&&!c.allowedTsb.has(sub))invalid.push({root,marker,sub});
  }
  if(!invalid.length)return answer;
