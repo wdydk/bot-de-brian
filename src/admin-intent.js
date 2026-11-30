@@ -9,6 +9,7 @@ const fold=s=>String(s).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().tri
 const permissions=['ViewChannel','SendMessages','ReadMessageHistory','AttachFiles','EmbedLinks','AddReactions','UseExternalEmojis','UseApplicationCommands','Connect','Speak','Stream','MuteMembers','DeafenMembers','MoveMembers','ManageMessages','PinMessages','ManageThreads','ModerateMembers','KickMembers','BanMembers','ViewAuditLog'].filter(k=>typeof P[k]==='bigint');
 const channelPermissions=new Set(['ViewChannel','SendMessages','ReadMessageHistory','AttachFiles','EmbedLinks','AddReactions','UseExternalEmojis','UseApplicationCommands','Connect','Speak','Stream','MuteMembers','DeafenMembers','MoveMembers','ManageMessages','PinMessages','ManageThreads']);
 function candidate(text,{botId,requireAddress=false}={}){
+    if(editor.parsePreset(text,{botId,requireAddress}))return true;
     const a=/^(?:(?:oye|hey|hola)\s+)?(?:timmy(?:\s+max)?\b|<@!?(\d+)>)[\s,:!¡¿-]*/iu.exec(text.trim());
     if((requireAddress&&!a)||(a?.[1]&&a[1]!==botId))return false;
     const t=fold(a?text.trim().slice(a[0].length):text).replace(/^[¿¡]+\s*/u,'');
