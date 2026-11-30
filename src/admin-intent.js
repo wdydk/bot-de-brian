@@ -15,6 +15,7 @@ function candidate(text,{botId,requireAddress=false}={}){
     if((requireAddress&&!a)||(a?.[1]&&a[1]!==botId))return false;
     const t=fold(a?text.trim().slice(a[0].length):text).replace(/^[¿¡]+\s*/u,'');
     if(/^(?:como|que|cual|por que|cuando|donde|no|si|imagina|explica|dime como|ensename|ejemplo)/u.test(t))return false;
+    if(/^(?:puedes|podrias|sabes|es posible)\s+(?:crear|hacer|configurar)\s+(?:(?:un|una|los|las)\s+)?(?:canales?|categorias?|roles?)(?:[\s?,.!¿]+(?:y\s+)?(?:canales?|categorias?|roles?))*[\s?.!]*$/u.test(t))return false;
     return /(?:^|\s)(?:modifica\w*|edita\w*|cambia\w*|configura\w*|ajusta\w*|crea\w*|haz\w*|mueve\w*|mover|sube\w*|baja\w*|coloca\w*|pon\w*|ordena\w*|organiza\w*|crear|hacer)\b/u.test(t)&&/\b(?:role?s?|canal(?:es)?|categorias?|categories|channels?)\b/u.test(t);
 }
 function name(value){
