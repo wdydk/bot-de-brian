@@ -12,6 +12,9 @@ const { parsePrivateChannel, createPrivateChannel } = require('./src/private-cha
 const { parseAdminBuild, executeAdminBuild } = require('./src/admin-build');
 const {parseStaffBundle,parseStaffPreset,inspect:inspectStaffBundle,executeStaffBundle}=require('./src/admin-staff-bundle');
 const adminIntent=require('./src/admin-intent');
+const adminActions=require('./src/admin-actions');
+const expressions=require('./src/expression-import');
+const {installServerAudit}=require('./src/server-audit');
 const { Competitive } = require('./src/competitive');
 const { CompetitiveTickets, inviteRequest } = require('./src/competitive-tickets');
 const { ProfileSetup } = require('./src/competitive-profile');
@@ -69,6 +72,7 @@ function buildBot({ store, client, ai } = {}) {
     const channelCreations = new Serial();
     const staffBuilds=new ExpiringCache(120000,1000);
     const adminPlans=new ExpiringCache(120000,1000);
+    const adminModerationPlans=new ExpiringCache(120000,1000);
     const bulkRoles = new BulkRoles(store);
     const moderationChats = new ExpiringCache(5 * 60000, 1000);
     const replyCooldown = new ExpiringCache(5000, 5000);
@@ -207,6 +211,22 @@ function buildBot({ store, client, ai } = {}) {
                 }
             }
         }
+    }
+    async function tryAdminAction(ctx,text,options={}){
+        const plan=adminActions.request(text,client.user?.id,Boolean(options.requireAddress));
+        if(!plan||!ctx.guild)return false;
+        const cfg=store.guild(ctx.guild.id);
+        if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
+        // An explicit request never grants authority: use the designated admin and normal dispatcher.
+        ctx.member=await requireConfiguredAdmin(ctx,cfg);
+        const action=await adminActions.resolve(ctx,plan,client.user?.id);
+        if(action.confirm){
+            const token=randomUUID();
+            adminModerationPlans.set(token,{guildId:ctx.guild.id,userId:ctx.user.id,channelId:ctx.channel.id,action});
+            await ctx.reply({content:'Confirma '+(action.command==='ban'?'banear':'expulsar')+' a <@'+action.args[0]+'>. Motivo: '+action.args[1].slice(0,500),
+                components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:adminmod:'+token+':confirm').setLabel('Confirmar sanción').setStyle(ButtonStyle.Danger),new ButtonBuilder().setCustomId('tm:adminmod:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))],allowedMentions:{parse:[]}});
+        }else await execute(ctx,action.command,action.args,{fromAsk:true});
+        return true;
     }
     async function tryAdminIntent(ctx,text,options={}){
         if(!adminIntent.candidate(text,options))return false;
@@ -456,11 +476,17 @@ function buildBot({ store, client, ai } = {}) {
     });
     const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets });
     installAudit(client,store);
+    installServerAudit(client,store,log);
     installRewards({ add, optConfig, getChannel, rewards, store, studio, saveConfig: community.save, privateReply });
     add('ping', 'Comprueba conexión y latencia', '>ping', { guild: false }, async ctx => ctx.reply(`🏓 Pong • Gateway: ${client.ws.ping} ms`));
     add('avatar', 'Muestra un avatar', '>avatar [@usuario]', { aliases: ['av', 'pfp'], params: [userParam('usuario', false)] }, async (ctx, args) => {
         const target = await getMember(ctx, args[0] || ctx.user.id);
         await ctx.reply({ embeds: [embed(`Avatar de ${target.user.username}`, `[Abrir imagen](${target.user.displayAvatarURL({ size: 1024 })})`).setImage(target.user.displayAvatarURL({ size: 1024 }))] });
+    });
+    for(const [cmd,type] of [['stealemoji','emoji'],['stealsticker','sticker']])add(cmd,'Importa un '+type+' al servidor','>'+cmd+' nombre [emoji] (o adjunta/responde a una imagen)',{category:'Utilidades',adminOnly:true,params:[textParam('nombre','Nombre de la expresión'),textParam('emoji','Emoji personalizado para copiar',false),{type:11,name:'imagen',description:'Imagen para importar',required:false}]},async(ctx,args)=>{
+        const name=ctx.isSlash?ctx.source.options.getString('nombre',true):args[0];
+        const emoji=ctx.isSlash?ctx.source.options.getString('emoji'):args.slice(1).join(' ');
+        return expressions.create(ctx,()=>store.guild(ctx.guild.id),type,name,emoji,log);
     });
     add('banner', 'Muestra el banner de un usuario', '>banner [@usuario]', { params: [userParam('usuario', false)] }, async (ctx, args) => {
         const user = await client.users.fetch(idOf(args[0] || ctx.user.id), { force: true });
@@ -505,6 +531,7 @@ function buildBot({ store, client, ai } = {}) {
         if (!attachments.length) {
             if (/^tsb(?:\s|$)/i.test(text.trim())) return competitive.run(ctx,tokenize(text.trim()).slice(1));
             const options={botId:client.user?.id};
+            if(await tryAdminAction(ctx,text,options))return;
             const build = parseStaffBundle(text,options)||parseStaffPreset(text,options)||parseAdminBuild(text,options);
             if(build&&!build.problem)return handleAdminBuild(ctx,build);
             const assignment = parseRoleAssignment(text, { botId: client.user?.id });
@@ -854,12 +881,12 @@ function buildBot({ store, client, ai } = {}) {
         await log(ctx.guild, 'Cambio de apodo', {actor:ctx.user,target,detail:nick==='reset'?'Apodo restablecido':'Nuevo apodo: '+nick});
         await ctx.reply(nick === 'reset' ? 'Apodo restablecido.' : 'Apodo actualizado.');
     });
-    add('role', 'Añade o quita un rol sin privilegios', '>role @usuario @rol add|remove | >role all @rol (solo Admin)', { permission: P.ManageRoles, category: 'Moderación', params: [userParam(), { type: 8, name: 'rol', description: 'Rol sin privilegios', required: true }, textParam('accion', 'add o remove')] }, async (ctx, args) => {
-        if (!ctx.isSlash && args[0]?.toLowerCase() === 'all') {
-            if (args.length !== 2) throw new UserError('Uso: >role all @rol');
-            const preview = await bulkRoles.prepare(ctx, args[1]);
-            if (!preview.count) return ctx.reply('No hay miembros elegibles sin ese rol. Omitidos: ' + preview.skipped + '.');
-            return ctx.reply({content:'**Asignación masiva de roles**\nRol: <@&' + preview.roleId + '>\nMiembros elegibles: ' + preview.count + '\nOmitidos (bots, jerarquía o ya tienen el rol): ' + preview.skipped + '\nConfirma en 2 minutos. Todavía no se ha asignado nada.',components:[
+    add('role', 'Añade o quita un rol sin privilegios', '>role @usuario @rol add|remove | >role all @rol [add|remove] (solo Admin)', { permission: P.ManageRoles, category: 'Moderación', params: [userParam(), { type: 8, name: 'rol', description: 'Rol sin privilegios', required: true }, textParam('accion', 'add o remove')] }, async (ctx, args) => {
+        if (args[0]?.toLowerCase() === 'all') {
+            if (args.length<2||args.length>3||!['add','remove'].includes(args[2]||'add')) throw new UserError('Uso: >role all @rol [add|remove]');
+            const preview = await bulkRoles.prepare(ctx,args[1],args[2]||'add');
+            if (!preview.count) return ctx.reply('No hay miembros elegibles para ese cambio. Omitidos: ' + preview.skipped + '.');
+            return ctx.reply({content:'**'+(preview.operation==='remove'?'Retirada masiva de roles':'Asignación masiva de roles')+'**\nRol: <@&' + preview.roleId + '>\nMiembros elegibles: ' + preview.count + '\nOmitidos (bots, jerarquía o estado del rol): ' + preview.skipped + '\nConfirma en 2 minutos. Todavía no se ha modificado nada.',components:[
                 new ActionRowBuilder().addComponents(
                     new ButtonBuilder().setCustomId('tm:bulkrole:'+preview.token+':confirm').setLabel('Confirmar').setStyle(ButtonStyle.Success),
                     new ButtonBuilder().setCustomId('tm:bulkrole:'+preview.token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))
@@ -1154,6 +1181,7 @@ function buildBot({ store, client, ai } = {}) {
             }
             if (!message.attachments?.size) {
                 const options={botId:client.user?.id,requireAddress:true};
+                if(message.guild&&adminActions.request(message.content,client.user?.id,true)&&await tryAdminAction(await makeContext(message),message.content,options))return;
                 const build = parseStaffBundle(message.content,options)||parseStaffPreset(message.content,options)||parseAdminBuild(message.content,options);
                 if(build&&!build.problem){await handleAdminBuild(await makeContext(message),build);return;}
                 const assignment=parseRoleAssignment(message.content,options);
@@ -1222,6 +1250,7 @@ function buildBot({ store, client, ai } = {}) {
                 }
                 await message.channel.sendTyping().catch(() => {});
                 const ctx = await makeContext(message);
+                if(!attachments.length&&replyToTimmy&&!directlyMentioned&&await tryAdminAction(ctx,text))return;
                 if(!attachments.length&&replyToTimmy&&!directlyMentioned&&await tryAdminIntent(ctx,text))return;
                 if(!attachments.length && (directlyMentioned||replyToTimmy) && await tryMusicRequest(ctx,text))return;
                 await respondAI(ctx, text, { allowMemory: Boolean((directlyMentioned||replyToTimmy) && !ticket), attachments });
@@ -1231,6 +1260,18 @@ function buildBot({ store, client, ai } = {}) {
     client.on('interactionCreate', async interaction => {
         try {
             if(await profileSetup.handle(interaction))return;
+            if(interaction.isButton()&&interaction.customId.startsWith('tm:adminmod:')){
+                await interaction.deferReply({flags:MessageFlags.Ephemeral});
+                const m=/^tm:adminmod:([a-f0-9-]{36}):(confirm|cancel)$/u.exec(interaction.customId),job=m&&adminModerationPlans.get(m[1]);
+                if(!job||job.guildId!==interaction.guildId||job.userId!==interaction.user.id||job.channelId!==interaction.channelId)throw new UserError('Esta solicitud caducó o pertenece a otra persona.');
+                adminModerationPlans.delete(m[1]);
+                await interaction.message.edit({components:[]}).catch(()=>{});
+                if(m[2]==='cancel')return interaction.editReply({content:'Cancelado. No se realizó ninguna sanción.'});
+                const ctx=await makeContext(interaction,true),cfg=store.guild(ctx.guild.id);
+                if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('No puedo ejecutar la acción en este canal.');
+                ctx.member=await requireConfiguredAdmin(ctx,cfg);
+                return await execute(ctx,job.action.command,job.action.args,{fromAsk:true});
+            }
             if(interaction.isButton()&&interaction.customId.startsWith('tm:adminplan:')){
                 await interaction.deferReply({flags:MessageFlags.Ephemeral});
                 const m=/^tm:adminplan:([a-f0-9-]{36}):(confirm|cancel)$/u.exec(interaction.customId);
@@ -1270,19 +1311,19 @@ function buildBot({ store, client, ai } = {}) {
                 if (!match || !interaction.guild) throw new UserError('Solicitud inválida.');
                 const ctx = await makeContext(interaction,true);
                 const result = await bulkRoles.finish(ctx,match[1],match[2]==='cancel',async()=>{
-                    await interaction.message.edit({content:'Asignación masiva en curso. Timmy está comprobando y entregando los roles.',components:[]});
+                    await interaction.message.edit({content:'Cambio masivo en curso. Timmy está comprobando los roles.',components:[]});
                     await interaction.editReply({content:'Confirmado. El resultado aparecerá en el mensaje original.',allowedMentions:{parse:[]}});
                 });
                 if (!result) {
                     await interaction.message.edit({content:'Asignación masiva cancelada.',components:[]}).catch(()=>{});
                     return interaction.editReply({content:'Cancelada.'});
                 }
-                const summary = (result.stopped?'**Asignación masiva interrumpida**':'**Asignación masiva terminada**')+
-                    '\nRol: <@&'+result.roleId+'>\nAsignados: '+result.added+'\nOmitidos: '+result.skipped+
+                const summary = (result.stopped?'**Cambio masivo interrumpido**':'**Cambio masivo terminado**')+
+                    '\nRol: <@&'+result.roleId+'>\nAsignados: '+result.added+'\nRetirados: '+result.removed+'\nOmitidos: '+result.skipped+
                     '\nFallidos: '+result.failed+'\nPendientes sin intentar: '+result.remaining;
                 const payload={content:summary,components:[],allowedMentions:{parse:[]}};
                 await interaction.message.edit(payload).catch(()=>ctx.channel.send(payload).catch(()=>{}));
-                await log(ctx.guild,'Asignación masiva de roles',{actor:ctx.user,role:result.roleId,detail:'Asignados: '+result.added+' · Omitidos: '+result.skipped+' · Fallidos: '+result.failed+' · Pendientes: '+result.remaining});
+                await log(ctx.guild,'Asignación masiva de roles',{actor:ctx.user,role:result.roleId,detail:'Asignados: '+result.added+' · Retirados: '+result.removed+' · Omitidos: '+result.skipped+' · Fallidos: '+result.failed+' · Pendientes: '+result.remaining});
                 return;
             }
             if (interaction.isButton() && interaction.customId.startsWith('tm:spotify:')) {
