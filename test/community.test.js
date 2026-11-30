@@ -47,7 +47,7 @@ function harness(t, assistant) {
     async function send(who, text, extra = {}) {
         now += 9000; seen.length = 0; reactions.length = 0;
         const message = { author: who.user, member: who, content: text, guild, channel,
-            react: async emoji => reactions.push(emoji), ...extra };
+            react: async emoji => reactions.push(emoji), reply: async payload => {seen.push(payload);return {id:'sensei-reply'};}, ...extra };
         await client.listeners('messageCreate')[0](message);
         return seen.map(data => typeof data === 'string' ? data : data.content || '').join('\n');
     }
@@ -105,7 +105,9 @@ test('responder de versiones anteriores admite brian, >brian y >ask brian', asyn
     const h = harness(t);
     h.store.guild(ids.guild).custom.brian = 'ola soy yo';
     for (const text of ['brian', '>brian', '>ask brian']) assert.equal(await h.send(h.normal, text), 'ola soy yo');
-    assert.equal(await h.send(h.normal, 'le escribí a brian'), '');
+    // The new global Sensei fallback handles standalone names in sentences; the legacy command still wins on an exact match.
+    assert.match(await h.send(h.normal, 'le escribí a brian'), /Qué Brian/);
+    assert.equal(await h.send(h.normal, 'le escribí a brians'), '');
 });
 test('los fallos de disco no dejan reglas ni autorizaciones en memoria', async t => {
     const h = harness(t);
