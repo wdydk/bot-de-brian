@@ -12,6 +12,7 @@ const { parsePrivateChannel, createPrivateChannel } = require('./src/private-cha
 const { parseAdminBuild, executeAdminBuild } = require('./src/admin-build');
 const {parseStaffBundle,parseStaffPreset,inspect:inspectStaffBundle,executeStaffBundle}=require('./src/admin-staff-bundle');
 const adminIntent=require('./src/admin-intent');
+const serverBuilder=require('./src/server-builder');
 const adminConversation=require('./src/admin-conversation');
 const adminActions=require('./src/admin-actions');
 const expressions=require('./src/expression-import');
@@ -289,6 +290,16 @@ function buildBot({ store, client, ai } = {}) {
         }
         return false;
     }
+    async function tryServerBuilder(ctx,text,options={}){
+        const request=serverBuilder.request(text,options);
+        if(!request||!ctx.guild)return false;
+        const cfg=store.guild(ctx.guild.id);
+        if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
+        await requireConfiguredAdmin(ctx,cfg);
+        const inventory={roles:[...(await ctx.guild.roles.fetch()).values()],channels:[...(await ctx.guild.channels.fetch()).values()].filter(Boolean)};
+        const plan=adminIntent.validate(serverBuilder.build(request,inventory),{builder:true});
+        await previewAdminPlan(ctx,plan);return true;
+    }
     async function tryAdminIntent(ctx,text,options={}){
         if(!adminIntent.candidate(text,options))return false;
         if(!ctx.guild)return false;
@@ -307,9 +318,11 @@ function buildBot({ store, client, ai } = {}) {
         await channelCreations.run(ctx.guild.id,async()=>{
             await adminIntent.inspect(ctx,plan,store.guild(ctx.guild.id));
             const token=randomUUID(),description=adminIntent.description(plan);
-            if(description.length>1800)throw new UserError('La vista previa es demasiado larga. Divide la solicitud.');
+            if(!plan.builder&&description.length>1800)throw new UserError('La vista previa es demasiado larga. Divide la solicitud.');
+            const sections=[];let part='';for(const line of description.split('\n')){if(part.length+line.length+1>3500){sections.push(part);part='';}part+=(part?'\n':'')+line;}if(part)sections.push(part);
+            if(sections.length>5||description.length>5200)throw new UserError('El plan supera el límite de vista previa; divide la estructura.');
             adminPlans.set(token,{guildId:ctx.guild.id,userId:ctx.user.id,channelId:ctx.channel.id,plan});
-            await ctx.reply({embeds:[new EmbedBuilder().setColor(0x5865f2).setTitle('Timmy · Plan de administración').setDescription(description).setFooter({text:'Revisa los cambios y confirma en 2 minutos. No se ha ejecutado nada todavía.'})],
+            await ctx.reply({embeds:sections.map((section,i)=>new EmbedBuilder().setColor(0x5865f2).setTitle((plan.builder?'Timmy · Server Builder':'Timmy · Plan de administración')+(sections.length>1?' · '+(i+1)+'/'+sections.length:'')).setDescription(section).setFooter({text:plan.builder?'Solo añade elementos. Admin nuevo es etiqueta sin autoridad. No asigna roles ni activa módulos. Confirma en 2 minutos.':'Revisa los cambios y confirma en 2 minutos. No se ha ejecutado nada todavía.'})),
                 components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:adminplan:'+token+':confirm').setLabel('Ejecutar plan').setStyle(ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:adminplan:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))],allowedMentions:{parse:[]}});
         });
         return true;
@@ -605,6 +618,7 @@ function buildBot({ store, client, ai } = {}) {
         if (!attachments.length) {
             if (/^tsb(?:\s|$)/i.test(text.trim())) return competitive.run(ctx,tokenize(text.trim()).slice(1));
             const options={botId:client.user?.id};
+            if(await tryServerBuilder(ctx,text,options))return;
             if(await guided.route(ctx,text))return;
             if(await tryAdminConversation(ctx,text,options))return;
             if(adminIntent.parsePreset(text,options)&&await tryAdminIntent(ctx,text,options))return;
@@ -1268,6 +1282,7 @@ function buildBot({ store, client, ai } = {}) {
             }
             if (!message.attachments?.size) {
                 const options={botId:client.user?.id,requireAddress:true};
+                if(message.guild&&serverBuilder.request(message.content,options)&&await tryServerBuilder(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await guided.route(await makeContext(message),message.content))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await tryAdminConversation(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminIntent.parsePreset(message.content,options)&&await tryAdminIntent(await makeContext(message),message.content,options))return;
@@ -1347,6 +1362,7 @@ function buildBot({ store, client, ai } = {}) {
                 }
                 await message.channel.sendTyping().catch(() => {});
                 const ctx = await makeContext(message);
+                if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryServerBuilder(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await guided.route(ctx,text))return;
                 if(!attachments.length&&replyToTimmy&&!directlyMentioned&&await tryAdminConversation(ctx,text))return;
                 if(!attachments.length&&replyToTimmy&&!directlyMentioned&&adminIntent.parsePreset(text)&&await tryAdminIntent(ctx,text))return;
@@ -1390,7 +1406,7 @@ function buildBot({ store, client, ai } = {}) {
                     else if(result.roleResults?.length>1)adminContext.recent.delete(adminContext.key(ctx));
                     const content=(result.done.length?'Acciones confirmadas:\n'+result.done.join('\n'):'No se confirmó ninguna acción.')+(result.error?'\nOperación detenida: '+result.error:'');
                     await log(ctx.guild,'Plan administrativo IA',{actor:ctx.user,channel:ctx.channel,detail:content}).catch(()=>{});
-                    return ctx.reply({content,allowedMentions:{parse:[]}});
+                    for(const chunk of content.match(/[\s\S]{1,1900}/g)||[])await ctx.reply({content:chunk,allowedMentions:{parse:[]}});return;
                 });
             }
             if(interaction.isButton()&&interaction.customId.startsWith('tm:staffbuild:')){
