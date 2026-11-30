@@ -46,7 +46,7 @@ class ChannelDialogue{
   const key=this.key(ctx),old=this.pending.get(key),request=parse(text,options),f=fold(t);
   const linked=old&&old.messageId&&ctx.source?.reference?.messageId===old.messageId;
   if(!request&&!linked)return false;
-  if(!request&&!/^(?:privado|publico|cancelar|cancela|solo (?:para )?administradores|(?:para |rol |@|<@&).+)[.!]?$/u.test(f))return false;
+  if(!request&&!/^(?:privado|publico|cancelar|cancela|solo (?:para )?administradores)[.!]?$/u.test(f)&&!(old?.stage==='audience'&&rolesRe.test(t)))return false;
   await requireConfiguredAdmin(ctx,cfg);
   const ask=async(d,message)=>{const sent=await ctx.reply(message);this.pending.set(key,{...d,messageId:sent?.id||null});return true;};
   if(request?.kind==='rename'){
@@ -66,8 +66,10 @@ class ChannelDialogue{
   const reference=request?.kind==='audience'?request.role:rolesRe.exec(t)?.[1];
   if(!reference)return false;
   // New standalone requests keep legacy handling unless an exact pending dialogue or a missing typed role is involved.
+  if(!old&&/^(?:solo (?:para )?)?administradores?$/u.test(fold(reference)))return false;
   const {role,key:roleName}=await roleFor(ctx.guild,reference);
   if(!old&&role&&request?.kind==='audience')return false;
+  if(!role&&/^\d{17,20}$/u.test(roleName))throw new UserError('Ese rol ya no existe. Elige otro rol del servidor.');
   const name=old?.name||styled(role?.name||roleName);
   if(!role)return ask({name,stage:'audience'},'El rol «'+roleName+'» todavía no existe. Pídeme «crea un rol llamado '+roleName+' sin permisos» y confirma su creación; después dime «Timmy, crea un canal privado para @'+roleName+'». Conservaré #'+name+' durante cinco minutos.');
   await preview(ctx,create(name,role));this.pending.delete(key);return true;
