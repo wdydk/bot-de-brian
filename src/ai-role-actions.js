@@ -1,6 +1,7 @@
 'use strict';
 const { UserError } = require('./core');
 const { P } = require('./permissions');
+const {roleIds}=require('./staff-policy');
 
 const fold = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 const address = /^(?:(?:oye|hey|hola)[\s,!¡]+)?(?:timmy(?:\s+max)?\b|<@!?(\d+)>)[\s,:!¡¿-]*/iu;
@@ -65,13 +66,15 @@ function parseRoleAssignment(text, { botId, requireAddress = false } = {}) {
 }
 
 async function requireConfiguredAdmin(ctx, cfg) {
-    const roleId = cfg?.staffPolicy?.admin;
-    if (!roleId || roleId === ctx.guild.id) throw new UserError('El dueño debe configurar el rol Admin en la jerarquía de Timmy antes de usar esta función.');
-    const role = await ctx.guild.roles.fetch(roleId, { force: true });
-    const member = await ctx.guild.members.fetch({ user: ctx.user.id, force: true });
-    if (!role || role.managed || !role.permissions.has(P.Administrator) || !member.roles.cache.has(roleId)) {
-        throw new UserError('Solo los miembros con el rol Admin configurado pueden pedirle a Timmy que cree roles, asigne roles o cree canales privados.');
+    const ids=roleIds(cfg?.staffPolicy?.admin).filter(id=>id!==ctx.guild.id);
+    if(!ids.length)throw new UserError('El dueño debe configurar el rol Admin en la jerarquía de Timmy antes de usar esta función.');
+    const member=await ctx.guild.members.fetch({user:ctx.user.id,force:true});
+    let authorized=false;
+    for(const id of ids.filter(id=>member.roles.cache.has(id))){
+        const role=await ctx.guild.roles.fetch(id,{force:true});
+        if(role&&!role.managed&&role.permissions.has(P.Administrator)){authorized=true;break;}
     }
+    if(!authorized)throw new UserError('Solo los miembros con un rol Admin configurado pueden pedirle a Timmy acciones administrativas.');
     return member;
 }
 
