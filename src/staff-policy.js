@@ -31,6 +31,10 @@ function canConfigure(member,guild,cfg) {
     if(member.id===guild.ownerId)return true;
     return Boolean(member.permissions?.has(P.Administrator)&&roleIds(policyOf(cfg||{}).admin).some(id=>id!==guild.id&&member.roles?.cache?.has(id)));
 }
+function automaticRoleSources(cfg,id){
+    const sources=[['Autorrol de bienvenida',cfg.autorole],['Cumpleaños',cfg.birthday?.roleId],['Recompensas de boost',cfg.boosts?.roleId],['Verificación',cfg.verification?.roleId],['Rol retirado al verificar',cfg.verification?.removeRoleId],['Solicitantes de verificación',cfg.verification?.applicantRole],['Botones de roles',...Object.values(cfg.roleButtons||{})],['Recompensas de nivel',...Object.values(cfg.levelRoles||{})],['Roles personales',...Object.values(cfg.personalRoles||{})],['Rangos competitivos TSB',...Object.values(cfg.tsb?.rankRoles||{})]];
+    return sources.filter(([, ...ids])=>ids.includes(id)).map(([label])=>label);
+}
 async function savePolicy({store,guild,member,next,expected}) {
     const cfg=store.guild(guild.id), old=policyOf(cfg);
     if(!canConfigure(member,guild,cfg))throw new UserError('Solo el dueño real o el rol Admin configurado puede cambiar la jerarquía.');
@@ -55,8 +59,9 @@ async function savePolicy({store,guild,member,next,expected}) {
             if (role.permissions.has(P.Administrator)) throw new UserError('Staff y Mod no pueden tener Administrador. El rol '+role.name+' tiene ese permiso. Pídele a Timmy: modifica el rol <@&'+role.id+'> con permisos de '+(level==='staff'?'un staff':'un moderador')+', confirma el plan y vuelve a seleccionarlo.');
             if (!role.editable || me.roles.highest.comparePositionTo(role)<=0) throw new UserError('El rol de Timmy debe estar por encima de Staff y Mod.');
         }
-        const auto=[cfg.autorole,cfg.supportRole,cfg.birthday?.roleId,cfg.boosts?.roleId,cfg.verification?.roleId,cfg.verification?.removeRoleId,cfg.verification?.applicantRole,...Object.values(cfg.roleButtons||{}),...Object.values(cfg.levelRoles||{}),...Object.values(cfg.personalRoles||{})];
-        if(auto.includes(role.id)) throw new UserError('No uses roles de soporte, autorrol, recompensas o botones como rangos de esta jerarquía.');
+        // Ticket support is manually assigned authority, not a self-service reward.
+        const sources=automaticRoleSources(cfg,role.id);
+        if(sources.length)throw new UserError('El rol '+role.name+' (nivel '+level.toUpperCase()+') también está configurado en: '+sources.join(', ')+'. Retíralo de esas asignaciones automáticas antes de usarlo en la jerarquía. Los roles de soporte de tickets sí son compatibles.');
         }
     }
     p.whitelist=[...new Set(p.whitelist||[])];
@@ -129,4 +134,4 @@ function installAudit(client,store) {
         }).catch(e=>console.warn('[STAFF AUDIT]',e.code||e.name));
     });
 }
-module.exports={roleIds,rank,restriction,policyOf,isProtected,canConfigure,savePolicy,auditAction,installAudit};
+module.exports={automaticRoleSources,roleIds,rank,restriction,policyOf,isProtected,canConfigure,savePolicy,auditAction,installAudit};
