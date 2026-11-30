@@ -56,6 +56,17 @@ function publicStats(client) {
     const guilds = [...client.guilds.cache.values()];
     return { servers: guilds.length, members: guilds.every(g => Number.isSafeInteger(g.memberCount) && g.memberCount >= 0) ? guilds.reduce((n,g)=>n+g.memberCount,0) : null, online: true };
 }
+// Read-only, private installation inventory. No member lists, messages or configuration.
+function ownerServersPage(client, session, configured) {
+    const guilds=[...client.guilds.cache.values()].sort((a,b)=>String(a.name).localeCompare(String(b.name),'es'));
+    const stats=publicStats(client);
+    const cards=guilds.map(g=>{
+        const joined=Number.isSafeInteger(g.joinedTimestamp)&&g.joinedTimestamp>0&&g.joinedTimestamp<=8640000000000000
+            ?new Date(g.joinedTimestamp).toISOString().slice(0,10):'No disponible';
+        return '<article class="tm-server-card">'+guildBadge(g)+'<h2>'+escape(g.name)+'</h2><p>ID: <code>'+escape(g.id)+'</code></p><p>'+countText(g.memberCount)+' miembros</p><p>Timmy se unió: '+escape(joined)+'</p></article>';
+    }).join('');
+    return layout('Owner Center','<section class="plain"><span class="eyebrow">TIMMY MAX / ACCESO PRIVADO</span><h1>Servidores de Timmy</h1><p>Solo la cuenta de Discord autorizada puede consultar este inventario de instalaciones. Los datos provienen de la instancia conectada; los miembros no son usuarios únicos.</p><div class="tm-actions"><span class="tag">'+countText(stats.servers)+' servidores</span><span class="tag">'+countText(stats.members)+' miembros en total</span><a class="button" href="/owner">Actualizar</a></div><div class="tm-server-grid">'+(cards||'<p>No hay servidores disponibles.</p>')+'</div></section>',session,configured);
+}
 function inviteURL(env, guildId) {
     if (!id(env.DISCORD_CLIENT_ID)) return null;
     // Basic permissions only by default; server owners can grant more for enabled modules.
@@ -425,10 +436,28 @@ function createWeb({ client, store, definitions, rewards, community, birthdays, 
             if (route === '/') return reply(res, 200, landing(configured, client, Boolean(inviteURL(env)), session?.expires > Date.now() ? session : null));
             if (route === '/guia') return reply(res, 200, layout('Guía rápida', guideContent(), session, configured));
             if (route === '/privacy' || route === '/terms') return reply(res, 200, layout(route === '/privacy' ? 'Política de privacidad' : 'Condiciones del servicio', legalPage(route), session, configured));
+            if (route === '/owner') {
+                // A single explicitly configured Discord user ID, never a role or team membership.
+                // Invalid or absent configuration disables this route.
+                const allowed = env.OWNER_DASHBOARD_USER_ID;
+                if (!id(allowed) || !configured) throw new WebError(404, 'Esta página no existe.');
+                if (req.method !== 'GET') throw new WebError(405, 'Método no permitido.');
+                if (!session?.user || session.expires <= Date.now()) {
+                    if (sid) sessions.delete(sid);
+                    return redirect(res, '/auth/login?owner=1');
+                }
+                if (session.user.id !== allowed) throw new WebError(403, 'Acceso denegado.');
+                // Revalidate the authenticated identity with Discord; revoked OAuth access fails closed.
+                const current = await discord('v10/users/@me', session.token);
+                if (current.id !== allowed || sessions.get(sid)!==session || session.expires<=Date.now()) throw new WebError(403, 'Acceso denegado.');
+                if (!client.isReady()) throw new WebError(503, 'Timmy aún no está conectado a Discord.');
+                res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+                return reply(res, 200, ownerServersPage(client, session, configured));
+            }
             if (route === '/auth/login') {
                 if (!configured) throw new WebError(503, 'El propietario del bot debe completar OAuth2 en Railway.');
                 if (sid) sessions.delete(sid);
-                sid = random(); session = { csrf: random(), pending: { state: random(), verifier: random(), at: Date.now(), panel: url.searchParams.get('panel') === '1', music: url.searchParams.get('musica') === '1', roblox: url.searchParams.get('roblox') === '1', tsb: url.searchParams.get('tsb') === '1', guild: id(url.searchParams.get('guild')) ? url.searchParams.get('guild') : null } };
+                sid = random(); session = { csrf: random(), pending: { state: random(), verifier: random(), at: Date.now(), owner: url.searchParams.get('owner') === '1', panel: url.searchParams.get('panel') === '1', music: url.searchParams.get('musica') === '1', roblox: url.searchParams.get('roblox') === '1', tsb: url.searchParams.get('tsb') === '1', guild: id(url.searchParams.get('guild')) ? url.searchParams.get('guild') : null } };
                 sessions.set(sid, session); res.setHeader('Set-Cookie', cookie(sid));
                 const auth = new URL('https://discord.com/oauth2/authorize');
                 auth.search = new URLSearchParams({ client_id: env.DISCORD_CLIENT_ID, response_type: 'code', redirect_uri: origin + '/auth/callback', scope: 'identify guilds', state: session.pending.state, code_challenge_method: 'S256', code_challenge: createHash('sha256').update(session.pending.verifier).digest('base64url') }).toString();
@@ -448,7 +477,7 @@ function createWeb({ client, store, definitions, rewards, community, birthdays, 
                 sessions.delete(sid); sid = random();
                 session = { user: { id: user.id, username: user.username }, token: token.access_token, csrf: random(), expires: Date.now() + Math.min(Number(token.expires_in) || 3600, 3600) * 1000 };
                 sessions.set(sid, session); res.setHeader('Set-Cookie', cookie(sid));
-                redirect(res, pending.roblox ? '/roblox' : pending.music ? '/musica/spotify' : pending.guild ? `/servers/${pending.guild}${pending.tsb ? '/tsb' : pending.panel ? '/panel' : ''}` : '/servers'); return;
+                redirect(res, pending.owner ? '/owner' : pending.roblox ? '/roblox' : pending.music ? '/musica/spotify' : pending.guild ? `/servers/${pending.guild}${pending.tsb ? '/tsb' : pending.panel ? '/panel' : ''}` : '/servers'); return;
             }
             const selected = panelGuild || route.match(/^\/servers\/(\d{17,20})$/)?.[1];
             if (route !== '/servers' && !selected) throw new WebError(404, 'Esta página no existe.');
