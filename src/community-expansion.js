@@ -6,6 +6,7 @@ const {isAdmin}=require('./access');
 const {guardCommunityRole,guardEarnedRole}=require('./delegation');
 const {saveRequest,removeMemory}=require('./memory');
 const serial=new Serial();
+const voluntaryText=(name,kind)=>'Rol voluntario: '+name+'\n'+(kind==='reaction'?'Reacciona con ✅ para obtenerlo o ❌ para quitarlo.':'Elige obtener o retirar el rol.');
 const starConfig=cfg=>({enabled:false,source:null,destination:null,threshold:3,revision:0,...cfg.starboard});
 async function channel(g,actor,id){const c=await g.channels.fetch(idOf(id)),me=await g.members.fetchMe({force:true});if(c?.type!==ChannelType.GuildText||!c.permissionsFor(actor)?.has([P.ViewChannel,P.SendMessages])||!c.permissionsFor(me)?.has([P.ViewChannel,P.SendMessages,P.ReadMessageHistory]))throw new UserError('Elige un canal de texto accesible.');return c;}
 async function volunteer(g,cfg,id,actor=null){const role=await g.roles.fetch(id,{force:true}),me=await g.members.fetchMe({force:true});if(!me.permissions.has(P.ManageRoles))throw new UserError('Timmy necesita Gestionar roles.');safeRole(role,me,actor);guardCommunityRole(role,cfg);guardEarnedRole(role,cfg);if(role.permissions.any([P.ViewAuditLog,P.MuteMembers,P.DeafenMembers,P.MoveMembers,P.ManageGuildExpressions,P.PinMessages]))throw new UserError('Elige un rol sin privilegios.');return role;}
@@ -28,15 +29,17 @@ class CommunityExpansion{
    if(Object.keys(cfg.voluntaryPanels||{}).length>=30)throw new UserError('Máximo 30 paneles nuevos.');
    const ch=await channel(g,member,form.get('channel')),role=await volunteer(g,cfg,idOf(form.get('role')),member),kind=form.get('kind');
    if(!['button','menu','reaction'].includes(kind))throw new UserError('Tipo inválido.');
-   const payload={content:'Rol voluntario: '+role.name+'\n'+(kind==='reaction'?'Reacciona con ✅ para obtenerlo o ❌ para quitarlo.':'Elige obtener o retirar el rol.'),allowedMentions:{parse:[]},components:[]};
+   const payload={content:voluntaryText(role.name,kind),allowedMentions:{parse:[]},components:[]};
    if(kind==='button')payload.components=[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:vol:add').setLabel('Obtener').setStyle(ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:vol:remove').setLabel('Quitar').setStyle(ButtonStyle.Secondary))];
    if(kind==='menu')payload.components=[new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId('tm:vol:menu').setPlaceholder('Elige una acción').addOptions({label:'Obtener '+role.name.slice(0,70),value:'add'},{label:'Quitar '+role.name.slice(0,70),value:'remove'}))];
    return serial.run(g.id,async()=>{
      const live=this.store.guild(g.id);if(Object.keys(live.voluntaryPanels||{}).length>=30)throw new UserError('Límite alcanzado.');
      await volunteer(g,live,role.id,member);
      const msg=await ch.send(payload);
-     this.store.patchGuild(g.id,{voluntaryPanels:{...live.voluntaryPanels,[msg.id]:{channel:ch.id,role:role.id,kind}},roleButtons:{...live.roleButtons,[msg.id]:role.id}});
-     if(kind==='reaction'){await msg.react('✅');await msg.react('❌');}
+     try {
+       if(kind==='reaction'){await msg.react('✅');await msg.react('❌');}
+       this.store.patchGuild(g.id,{voluntaryPanels:{...live.voluntaryPanels,[msg.id]:{channel:ch.id,role:role.id,kind}},roleButtons:{...live.roleButtons,[msg.id]:role.id}});
+     }catch(error){await msg.delete().catch(()=>{});throw error;}
    });
   }
   if(section==='starboard'){
@@ -85,4 +88,4 @@ class CommunityExpansion{
   });
  }
 }
-module.exports={CommunityExpansion,starConfig,volunteer};
+module.exports={CommunityExpansion,starConfig,volunteer,voluntaryText};
