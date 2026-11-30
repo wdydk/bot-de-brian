@@ -99,3 +99,37 @@ test('custom role edits retain unrelated permissions, reject mixed plans and pre
  assert.throws(()=>validate({kind:'plan',actions:[{type:'edit_role_permissions',role:role1,operation:'preset',preset:'staff'},{type:'create_role',name:'Test',permissions:[]}]}),/por solicitud/);
  assert.equal(parsePreset('Timmy cómo modifico el rol Staff con permisos de staff'),null);
 });
+
+test('ticket support can also be staff, moderator or a previously configured admin without blocking other levels',async()=>{
+ const {guild,actor,boss,cfg,store}=fixture();
+ cfg.supportRole=adminRole;
+ await savePolicy({store,guild,member:actor,next:{staff:role1}});
+ cfg.supportRole=role1;
+ await savePolicy({store,guild,member:actor,next:{staff:[role1,role2]}});
+ assert.deepEqual(policyOf(cfg).staff,[role1,role2]);
+ await savePolicy({store,guild,member:actor,next:{staff:role2,mod:role1}});
+ assert.equal(policyOf(cfg).mod,role1);
+});
+test('support overlap does not bypass automated-role protection and reports exact conflicting feature',async()=>{
+ const {guild,actor,cfg,store}=fixture();
+ cfg.supportRole=role1;cfg.autorole=role1;
+ await assert.rejects(savePolicy({store,guild,member:actor,next:{staff:role1}}),/Member \(nivel STAFF\).*Autorrol de bienvenida/);
+ assert.equal(policyOf(cfg).staff,null);
+ cfg.autorole=null;cfg.roleButtons={button:role2};cfg.levelRoles={'5':role2};
+ await assert.rejects(savePolicy({store,guild,member:actor,next:{staff:[role1,role2]}}),/VIP \(nivel STAFF\).*Botones de roles.*Recompensas de nivel/);
+ assert.equal(policyOf(cfg).staff,null);
+ cfg.roleButtons={};cfg.levelRoles={};cfg.tsb={rankRoles:{low:role2}};
+ await assert.rejects(savePolicy({store,guild,member:actor,next:{mod:role2}}),/Rangos competitivos TSB/);
+});
+test('role editor can adjust manually assigned ticket support role while still rejecting automatic overlaps',async()=>{
+ const {ctx,cfg,calls}=fixture();
+ cfg.supportRole=role1;
+ const plan=validate({kind:'plan',actions:[{type:'edit_role_permissions',role:role1,operation:'preset',preset:'staff'}]});
+ await inspect(ctx,plan,cfg);
+ assert.equal(calls.length,0);
+ const result=await execute(ctx,plan,cfg);
+ assert.equal(result.error,null);
+ assert.deepEqual(calls,[['permissions',role1,P.ManageMessages|P.ModerateMembers]]);
+ cfg.autorole=role1;
+ await assert.rejects(inspect(ctx,validate({kind:'plan',actions:[{type:'edit_role_permissions',role:role1,operation:'preset',preset:'staff'}]}),cfg),/autorroles/);
+});
