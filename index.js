@@ -41,7 +41,7 @@ const { Music, generateDependencyReport } = require('./src/music');
 const { lavalinkInfo, formatLavalinkInfo } = require('./src/lavalink-info');
 const { MusicSelectionError, parseVoiceInput, supportsSpotifyPlayback, musicLinkInChannel } = require('./src/music-selection');
 const { musicContextKey, spotifyQuery, musicIntent } = require('./src/music-context');
-const { Assistant, casualModeRequest } = require('./src/ai');
+const { Assistant, casualModeRequest, roastModeRequest } = require('./src/ai');
 const { isMusicCandidateV2, routeLocal, safeProposal, MusicApprovals } = require('./src/ai-music-actions');
 const { Tickets } = require('./src/tickets');
 const { Studio } = require('./src/studio');
@@ -409,6 +409,11 @@ function buildBot({ store, client, ai } = {}) {
         }
         if (ticket && !ticket.aiActive) return;
         if(ticket?.competitive&&cfg?.ai&&!attachments.length&&await competitiveTickets.challengeReply(ctx,text))return;
+        const roast = !ticket && !attachments.length ? roastModeRequest(text) : null;
+        if(roast!==null){
+            if(cfg&&!cfg.ai)throw new UserError('La IA está desactivada en este servidor.');
+            return ctx.reply(ai.setPersonalRoast(ctx.user.id,roast));
+        }
         const casual = !ticket && !attachments.length ? casualModeRequest(text) : null;
         if (casual !== null && typeof casual === 'boolean') {
             if (cfg && !cfg.ai) throw new UserError('La IA está desactivada en este servidor.');
@@ -1228,8 +1233,8 @@ function buildBot({ store, client, ai } = {}) {
                 ctx.rawArgs = message.content.slice(prefix.length).trim().replace(/^\S+\s*/, '');
                 // Prefix-only creator preference: the slash catalog is already at its 100-command limit.
                 if (name === 'filtros') {
-                    if (args.length !== 1 || !['on','off'].includes(args[0].toLowerCase())) throw new UserError('Usa >filtros on u off.');
-                    return await ctx.reply(ai.setCreatorCasual(ctx.user.id,args[0].toLowerCase()==='off'));
+                    if (args.length !== 1 || !['on','off','0','1'].includes(args[0].toLowerCase())) throw new UserError('Usa >filtros off (0) u on (1).');
+                    return await ctx.reply(ai.setCreatorCasual(ctx.user.id,['off','0'].includes(args[0].toLowerCase())));
                 }
                 if(name==='tsb'&&args[0]?.toLowerCase()==='swap'){
                     if(!ctx.guild||args.length>2)throw new UserError('Usa >tsb swap [marcador solicitante-rival] en el ticket.');
