@@ -24,8 +24,9 @@ function createSensei(){
  const key=m=>[m.guild?.id||'dm',m.channel.id,m.author.id].join(':');
  async function respond(message,emojis,{replyToTimmy=false}={}){
   const k=key(message),old=pending.get(k);
-  const clarify=old&&clarification(message.content);
-  let answer;
+  const parsed=old&&clarification(message.content);
+  const clarify=parsed==='sensei'&&message.reference?.messageId!==old?.messageId?null:parsed;
+  let answer,askName=false;
   if(clarify){
    pending.delete(k);
    answer=clarify==='other'?'Oh, bueno. Pensé que hablabas de mi sensei '+CREATOR_MENTION+'. [[emoji:wut]]':'Entendido. ¿Qué pasó con mi sensei? [[emoji:pensando]]';
@@ -36,11 +37,13 @@ function createSensei(){
    if(trigger==='mention'){
     pending.delete(k);answer='¿Qué pasa con mi sensei? [[emoji:pensando]]';
    }else{
-    pending.set(k,true);answer='¿Qué Brian? ¿Mi sensei o alguien más? [[emoji:wut]]';
+    askName=true;answer='¿Qué Brian? ¿Mi sensei o alguien más? [[emoji:wut]]';
    }
    rate.set(k,true);
   }
-  await message.reply({content:emojis.style(answer,message.content)||answer.replace(/\[\[emoji:[^\]]+\]\]/g,''),allowedMentions:{parse:[],repliedUser:false}});
+  await emojis.refreshIfStale?.().catch(()=>{});
+  const sent=await message.reply({content:emojis.style(answer,message.content)||answer.replace(/\[\[emoji:[^\]]+\]\]/g,''),allowedMentions:{parse:[],repliedUser:false}});
+  if(askName)pending.set(k,{messageId:sent?.id});
   return true;
  }
  return {respond};
