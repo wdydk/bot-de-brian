@@ -19,6 +19,7 @@ const sections = [
     {value:'tsb',label:'TSB Competitive',description:'Fases, árbitros, clasificación y combates'},
     { value: 'autorole', label: 'Autorrol de bienvenida', description: 'Entrega un rol automáticamente al entrar' },
     {value:'staffpolicy',label:'Jerarquía de Staff',description:'Staff, Mod, Admin, avisos y protección'},
+    {value:'serverpro',label:'Server Pro',description:'Copias, auditoría, historial y diagnóstico'},
     { value: 'tickets', label: 'Tickets', description: 'Categoría, equipo de soporte y panel publicado' },
     { value: 'greetings', label: 'Bienvenidas y despedidas', description: 'Revisa los canales y edita el diseño' },
     { value: 'assistant', label: 'Asistente', description: 'Activa la IA y revisa las fichas del servidor' }
@@ -112,6 +113,19 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
         rows.push(row(new ChannelSelectMenuBuilder().setCustomId(idFor(ctx,'tsb-ticketpanel')).setPlaceholder('Canal del panel').addChannelTypes(ChannelType.GuildText)));
         rows.push(row(new StringSelectMenuBuilder().setCustomId(idFor(ctx,'tsb-minphase')).setPlaceholder('Phase mínima para retar').addOptions([0,1,2,3,4].map(n=>({label:'Phase '+n+' o superior',value:String(n),default:n===(s.challengePhase??2)})))));
         rows.push(row(button(ctx,'tsb-publishpanel','Publicar panel',ButtonStyle.Success),button(ctx,'tsb','Volver'),close));
+    } else if (page === 'serverpro') {
+        card.setTitle('TIMMY MAX · Server Pro').setDescription([
+            '**Diagnóstico** — `/server serverpro check`',
+            '**Actividad Staff** — `/server serverpro staff 7` o `staff 30`',
+            '**Historial de usuario** — `>serverpro history @usuario`',
+            '**Copias guardadas:** '+(cfg.serverBackups||[]).length+'/3',
+            '**Crear copia (Owner)** — `>serverpro backup create`',
+            '**Ver copias (Owner)** — `>serverpro backup list`',
+            '**Vista previa (Owner)** — `>serverpro backup preview ID`',
+            '**Seguridad Anti-Nuke:** '+(cfg.securityExpansion?.nuke?'Activa':'Desactivada'),
+            'Configura Anti-Nuke en el panel web. Los canales recuperados quedan privados para revisión; nunca se eliminan los actuales.'
+        ].join('\n'));
+        rows.push(row(button(ctx,'staffpolicy','Jerarquía'),button(ctx,'logs','Registros'),button(ctx,'home','Inicio'),close));
     } else if (page === 'staffpolicy') {
         const p=policyOf(cfg);
         card.setTitle('Jerarquía de Staff').setDescription('Staff: '+(roleIds(p.staff).map(roleName).join(', ')||'—')+' · Mod: '+(roleIds(p.mod).map(roleName).join(', ')||'—')+' · Admin: '+(roleIds(p.admin).map(roleName).join(', ')||'—')+'\nAvisos: '+channelName(p.channel)+'\nModo: '+p.mode+' · Timeout: '+p.minutes+' min\nEl dueño y el Admin designado pueden configurar Staff, Mod, avisos, sanciones y whitelist. Solo el dueño cambia el rol Admin.');
