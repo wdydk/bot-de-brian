@@ -99,3 +99,55 @@ test('custom role edits retain unrelated permissions, reject mixed plans and pre
  assert.throws(()=>validate({kind:'plan',actions:[{type:'edit_role_permissions',role:role1,operation:'preset',preset:'staff'},{type:'create_role',name:'Test',permissions:[]}]}),/por solicitud/);
  assert.equal(parsePreset('Timmy cómo modifico el rol Staff con permisos de staff'),null);
 });
+
+const builder=require('../src/server-builder');
+const {topic}=require('../src/guided-community');
+test('server request with welcome channel is routed to builder, not greeting editor',()=>{
+ const text='Timmy, quiero un servidor competitivo de The Strongest Battlegrounds con un diseño profesional y minimalista.\nCrea canales welcome, rankings, match-results y roles.';
+ const req=builder.request(text,{requireAddress:true});
+ assert.equal(req.kind,'server');assert.equal(req.theme,'competitive');
+ assert.equal(topic(text),null);
+ assert.equal(topic('Timmy, crea un canal llamado welcome'),null);
+ assert.equal(topic('Timmy, créame una bienvenida morada'),'welcome');
+ assert.equal(builder.request('Timmy, cómo creo un servidor competitivo'),null);
+ assert.equal(builder.request('Timmy, no crees un servidor competitivo'),null);
+ assert.equal(builder.request('Timmy, crea un canal en mi servidor competitivo'),null);
+ assert.equal(builder.request('crea un servidor competitivo',{requireAddress:true}),null);
+ assert.equal(builder.request('Timmy, crea un rol Staff y dale Administrador'),null);
+});
+test('builder preflights complete competitive blueprint, creates channels under new categories and does not overwrite existing roles',async()=>{
+ const {ctx,cfg,calls,roles,channels,other}=fixture();
+ const req=builder.request('Timmy créame un servidor competitivo con canales, roles y permisos');
+ const raw=builder.build(req,{roles:[...roles.values()],channels:[...channels.values()]});
+ assert.ok(raw.actions.length>30&&raw.actions.length<=40);
+ assert.throws(()=>validate(raw),/seis acciones/);
+ const plan=validate(raw,{builder:true});
+ const existing=[...roles.values()].map(r=>[r.id,r.name,String(r.permissions.bitfield)]);
+ await inspect(ctx,plan,cfg);assert.equal(calls.length,0);
+ await assert.rejects(inspect({...ctx,user:{id:other.id}},plan,cfg),/Admin/);
+ const result=await execute(ctx,plan,cfg);
+ assert.equal(result.error,null);assert.equal(result.done.length,plan.actions.length);
+ for(const [id,n,p] of existing){assert.equal(roles.get(id).name,n);assert.equal(String(roles.get(id).permissions.bitfield),p);}
+ const newRoles=calls.filter(c=>c[0]==='role').map(c=>c[1]);
+ assert.ok(newRoles.every(r=>!r.permissions.includes(P.Administrator)&&!r.permissions.includes(P.ManageRoles)));
+ assert.deepEqual(newRoles.find(r=>r.name==='Staff').permissions,[P.ManageMessages,P.ModerateMembers]);
+ assert.deepEqual(newRoles.find(r=>r.name==='Moderator').permissions,[P.ManageMessages,P.ModerateMembers,P.KickMembers]);
+ assert.ok(newRoles.some(r=>r.name==='Admin-2'&&r.permissions.length===0));
+ const board=calls.find(c=>c[0]==='channel'&&c[1].name==='rankings')[1];
+ assert.ok(board.permissionOverwrites[0].deny.includes(P.SendMessages));
+ assert.equal(channels.get(board.parent).name,'COMPETITIVE');
+ const staff=calls.find(c=>c[0]==='channel'&&c[1].name==='staff-chat')[1];
+ assert.deepEqual(staff.permissionOverwrites[0].deny,[P.ViewChannel]);
+ assert.equal(staff.permissionOverwrites.some(o=>o.id===role1),false);
+ const logs=calls.find(c=>c[0]==='channel'&&c[1].name==='moderation-logs')[1];
+ assert.ok(logs.permissionOverwrites[1].deny.includes(P.SendMessages));
+});
+test('automatic staff role preset, style choice, custom scope and safety checks',()=>{
+ const req=builder.request('Timmy créame un rol staff');
+ assert.deepEqual(builder.build(req).actions[0].permissions,['ManageMessages','ModerateMembers']);
+ assert.throws(()=>builder.build(builder.request('Timmy crea un rol administrador')),/Administrador/);
+ const aesthetic=builder.build(builder.request('Timmy crea un servidor competitivo aesthetic'));
+ assert.ok(aesthetic.actions.some(a=>a.name==='〔 ⚔ 〕 COMPETITIVE'));
+ assert.throws(()=>builder.build(builder.request('Timmy crea un servidor competitivo\n- otro-canal')),/lista personalizada/);
+ assert.throws(()=>validate({kind:'plan',actions:[{type:'create_role',name:'Admin',permissions:['Administrator']}]},{builder:true}));
+});
