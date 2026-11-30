@@ -502,7 +502,10 @@ test('/ban revalida el acceso aunque Discord permita abrir el comando y registra
     assert.deepEqual(records, []);
     assert.match(await slash(h.owner), /Baneado/);
     assert.deepEqual(bans, [{ reason: ids.owner + ': spam repetido' }]);
-    assert.match(records[0].embeds[0].toJSON().description, new RegExp(ids.owner + '.*' + ids.member + '.*spam repetido'));
+    const record=records[0].embeds[0].toJSON();
+    assert.equal(record.title,'Miembro baneado');
+    assert.match(record.description,new RegExp('<@'+ids.owner+'>[\\s\\S]*<@'+ids.member+'>[\\s\\S]*spam repetido'));
+    assert.deepEqual(records[0].allowedMentions,{parse:[],repliedUser:false});
 });
 
 test('el menú conserva bienvenidas antiguas y múltiples, los tickets y el ajuste de IA del servidor', async t => {
