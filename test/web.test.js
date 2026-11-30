@@ -10,7 +10,7 @@ const { Rewards } = require('../src/rewards');
 const { Birthdays } = require('../src/birthdays');
 const { communitySetup } = require('../src/community-setup');
 const A = '11111111111111111', B = '22222222222222222', U = '33333333333333333';
-async function harness(t, {legacyLocal=false, ownerDashboardId}={}) {
+async function harness(t, {legacyLocal=false, ownerDashboardId, ownerControl}={}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'timmy-web-'));
     const store = new Store(dir);
     store.guild(A).knowledgePages = { 'solo-a': 'INFORMACION_A' };
@@ -41,7 +41,7 @@ async function harness(t, {legacyLocal=false, ownerDashboardId}={}) {
     const ai={customDraft:async()=>({name:'obliterar',type:'timeout',minutes:10})};
     const musicCalls=[],music={legacyLocal,library:{managed:{info:()=>({revision:0,playlists:[],trash:[],usage:0,quota:1073741824}),upload:async(req,input,verify)=>{await verify();for await(const chunk of req){};musicCalls.push({upload:input.title});return 'w-test';}},list:()=>[]},sessions:new Map(),snapshot:g=>({active:true,voice:'ready',player:'idle',volume:65,current:'<script>secret</script>',queue:[],total:0,diag:{last:'RATE_LIMIT',cooldownSeconds:900,suppressed:2},library:[],spotify:true,youtubeApi:false}),webAction:async(ctx,action,value)=>musicCalls.push({guild:ctx.guild.id,action,value})};
     music.sessions.set(A,{text:{guild:{id:A},permissionsFor:()=>new PermissionsBitField([P.ViewChannel,P.SendMessages])}});
-    const web = createWeb({ client, store, definitions, fetchImpl, rewards, birthdays, ai, music, catalog, community, env: { WEB_BASE_URL: 'https://timmy.example', DISCORD_CLIENT_ID: A, DISCORD_CLIENT_SECRET: 'fake-secret', NODE_ENV: 'production', OWNER_DASHBOARD_USER_ID: ownerDashboardId } });
+    const web = createWeb({ client, store, ownerControl, definitions, fetchImpl, rewards, birthdays, ai, music, catalog, community, env: { WEB_BASE_URL: 'https://timmy.example', DISCORD_CLIENT_ID: A, DISCORD_CLIENT_SECRET: 'fake-secret', NODE_ENV: 'production', OWNER_DASHBOARD_USER_ID: ownerDashboardId } });
     const address = await web.listen(0);
     t.after(async () => { await web.close(); rewards.close(); fs.rmSync(dir, { recursive: true, force: true }); });
     const base = `http://127.0.0.1:${address.port}`;
@@ -503,4 +503,26 @@ test('private inventory requires the exact verified Discord identity, not admini
  h.controls.botOwner=B;
  const denied=await h.request('/owner',other.cookie);assert.equal(denied.status,403);
  assert.ok(!(await denied.text()).includes('other server'));
+});
+
+test('owner removal requires fresh identity, origin, CSRF, typed confirmation and single-use nonce',async t=>{
+ const calls=[],control={protectedId:()=>B,state:()=>({blocked:{},events:[]}),blocked:()=>false,leave:async(id,block,verify)=>{await verify();calls.push([id,block]);}};
+ const h=await harness(t,{ownerDashboardId:U,ownerControl:control});
+ const {cookie}=await h.login();
+ const page=await (await h.request('/owner',cookie)).text();
+ const csrf=page.match(/name="csrf" value="([^"]+)"/)[1];
+ const post=(fields,origin='https://timmy.example')=>h.request('/owner',cookie,{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(fields)});
+ assert.equal((await post({csrf,action:'prepare-block',guild:A},'https://evil.example')).status,403);
+ assert.equal((await post({csrf:'wrong',action:'prepare-block',guild:A})).status,403);
+ assert.equal((await post({csrf,action:'prepare-block',guild:B})).status,400);
+ const prep=await post({csrf,action:'prepare-block',guild:A});assert.equal(prep.status,200);
+ const nonce=(await prep.text()).match(/name="nonce" value="([^"]+)"/)[1];
+ assert.equal((await post({csrf,action:'confirm',nonce,confirmation:B})).status,403);
+ assert.deepEqual(calls,[]);
+ assert.equal((await post({csrf,action:'confirm',nonce,confirmation:A})).status,303);
+ assert.deepEqual(calls,[[A,true]]);
+ assert.equal((await post({csrf,action:'confirm',nonce,confirmation:A})).status,403);
+ h.controls.identity=B;
+ assert.equal((await post({csrf,action:'prepare-leave',guild:A})).status,403);
+ assert.deepEqual(calls,[[A,true]]);
 });
