@@ -259,11 +259,13 @@ function buildBot({ store, client, ai } = {}) {
                 const role=creation||draft;
                 const chosen=creation?.preset||(!creation?preset:null);
                 if(!chosen){
+                    adminContext.recent.delete(key);
                     adminContext.pending.set(key,{kind:'role',name:role.name});
                     await ctx.reply('Voy a preparar el rol «'+role.name+'». ¿Qué perfil quieres: Staff o Moderador? Responde a este mensaje con el perfil. No he creado nada todavía.');
                     return true;
                 }
                 adminContext.pending.delete(key);
+                adminContext.recent.delete(key);
                 await previewAdminPlan(ctx,adminIntent.validate({kind:'plan',actions:[{type:'create_role',name:role.name,permissions:adminConversation.profiles[chosen]}]}));return true;
             }
             let request=access;
@@ -1247,7 +1249,7 @@ function buildBot({ store, client, ai } = {}) {
             }
             if (!message.attachments?.size) {
                 const options={botId:client.user?.id,requireAddress:true};
-                if(message.guild&&await tryAdminConversation(await makeContext(message),message.content,options))return;
+                if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await tryAdminConversation(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminIntent.parsePreset(message.content,options)&&await tryAdminIntent(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminActions.request(message.content,client.user?.id,true)&&await tryAdminAction(await makeContext(message),message.content,options))return;
                 const build = parseStaffBundle(message.content,options)||parseStaffPreset(message.content,options)||parseAdminBuild(message.content,options);
