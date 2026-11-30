@@ -2,6 +2,7 @@
 const {ChannelType,OverwriteType}=require('discord.js');
 const {UserError}=require('./core');
 const {P}=require('./permissions');
+const {roleIds}=require('./staff-policy');
 const {requireConfiguredAdmin}=require('./ai-role-actions');
 const fold=s=>String(s).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
 const permissions=['ViewChannel','SendMessages','ReadMessageHistory','AttachFiles','EmbedLinks','AddReactions','UseExternalEmojis','UseApplicationCommands','Connect','Speak','Stream','MuteMembers','DeafenMembers','MoveMembers','ManageMessages','PinMessages','ManageThreads','ModerateMembers','KickMembers','BanMembers','ViewAuditLog'].filter(k=>typeof P[k]==='bigint');
@@ -67,7 +68,7 @@ function find(items,ref,kind){
     return matches[0];
 }
 function roleBelow(role,actor,me,guild,cfg,{anchor=false}={}){
-    if(!role||role.id===guild.id||role.managed||role.permissions.has(P.Administrator)||role.id===cfg.staffPolicy?.admin)throw new UserError('No puedo mover roles administradores, integraciones o @everyone.');
+    if(!role||role.id===guild.id||role.managed||role.permissions.has(P.Administrator)||roleIds(cfg.staffPolicy?.admin).includes(role.id))throw new UserError('No puedo mover roles administradores, integraciones o @everyone.');
     if(!role.editable||me.roles.highest.comparePositionTo(role)<=0||actor.id!==guild.ownerId&&actor.roles.highest.comparePositionTo(role)<=0)throw new UserError('El rol debe estar debajo de Timmy y de tu rol más alto.');
 }
 async function inspect(ctx,plan,cfg){
@@ -84,7 +85,7 @@ async function inspect(ctx,plan,cfg){
             if(refs.has(fold(a.role))||refs.has(fold(a.anchor)))throw new UserError('Para mover roles recién creados, solicítalo después de confirmar su creación.');
             const r=find(roles,a.role,'rol'),anchor=find(roles,a.anchor,'rol');
             roleBelow(r,actor,me,guild,cfg);roleBelow(anchor,actor,me,guild,cfg);
-            const protectedAdmin=roles.find(x=>x.id===cfg.staffPolicy?.admin);
+            const protectedAdmin=roles.filter(x=>roleIds(cfg.staffPolicy?.admin).includes(x.id)).sort((a,b)=>a.position-b.position)[0];
             if(protectedAdmin&&(r.comparePositionTo(protectedAdmin)>=0||anchor.comparePositionTo(protectedAdmin)>=0))throw new UserError('No puedo mover roles a la altura del Admin designado o por encima.');
             if(r.id===anchor.id||used.has(r.id))throw new UserError('Cada rol solo puede moverse una vez por solicitud y no encima de sí mismo.');
             used.add(r.id);
@@ -132,7 +133,7 @@ async function execute(ctx,plan,cfg){
                 const relation=r.comparePositionTo(anchor);
                 if((a.direction==='above'&&relation>0&&r.position===anchor.position+1)||(a.direction==='below'&&relation<0&&r.position===anchor.position-1)){done.push('Rol '+r.name+' ya está en la posición solicitada');continue;}
                 const pos=a.direction==='above'?anchor.position+(relation<0?0:1):anchor.position-(relation>0?0:1);
-                const protectedAdmin=roles.find(x=>x.id===cfg.staffPolicy?.admin);
+                const protectedAdmin=roles.filter(x=>roleIds(cfg.staffPolicy?.admin).includes(x.id)).sort((a,b)=>a.position-b.position)[0];
                 if(pos<1||pos>=me.roles.highest.position||actor.id!==guild.ownerId&&pos>=actor.roles.highest.position||protectedAdmin&&pos>=protectedAdmin.position)throw new UserError('Movimiento fuera de jerarquía.');
                 await r.setPosition(pos,{reason:'Timmy AI confirmado por '+ctx.user.id});done.push('Rol '+r.name+' movido');
             }else{
