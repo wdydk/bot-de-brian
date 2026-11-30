@@ -461,3 +461,19 @@ test('default remote mode hides uploads and rejects legacy upload requests even 
  const res=await h.request(route+'?musicUpload=audio',cookie,{method:'POST',headers:{Origin:'https://timmy.example',Accept:'application/json','Content-Type':'application/octet-stream','X-CSRF-Token':csrf,'X-Music-Meta':Buffer.from(JSON.stringify({title:'Own'})).toString('base64url')},body:Buffer.from('x')});
  assert.equal(res.status,403);assert.deepEqual(h.musicCalls,[]);
 });
+
+
+test('legal pages are bilingual, public and linked without exposing private server data',async t=>{
+ const h=await harness(t);
+ for(const [route,heading] of [['/terms','Terms of Service'],['/privacy','Privacy Policy']]){
+  const response=await h.request(route);assert.equal(response.status,200);
+  const body=await response.text();assert.ok(body.includes(heading));
+  assert.ok(body.includes('lang="en"'));assert.ok(body.includes('lang="es"'));
+  assert.ok(body.includes('href="/support"'));assert.ok(body.includes('href="/terms"'));assert.ok(body.includes('href="/privacy"'));
+  assert.doesNotMatch(body,/INFORMACION_A|INFORMACION_B|fake-secret/);
+ }
+ const privacy=await (await h.request('/privacy')).text();
+ for(const term of ['Supabase','OpenAI','Gemini','deletion','transcripts','backups'])assert.ok(privacy.includes(term));
+ const home=await (await h.request('/')).text();
+ assert.ok(home.includes('href="/terms"'));assert.ok(home.includes('href="/privacy"'));
+});
