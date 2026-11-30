@@ -56,16 +56,26 @@ function publicStats(client) {
     const guilds = [...client.guilds.cache.values()];
     return { servers: guilds.length, members: guilds.every(g => Number.isSafeInteger(g.memberCount) && g.memberCount >= 0) ? guilds.reduce((n,g)=>n+g.memberCount,0) : null, online: true };
 }
-// Read-only, private installation inventory. No member lists, messages or configuration.
-function ownerServersPage(client, session, configured) {
+// Private installation inventory and owner-only actions.
+function ownerServersPage(client, session, configured, control) {
     const guilds=[...client.guilds.cache.values()].sort((a,b)=>String(a.name).localeCompare(String(b.name),'es'));
-    const stats=publicStats(client);
+    const stats=publicStats(client), enabled=Boolean(control?.protectedId());
+    const csrf='<input type="hidden" name="csrf" value="'+escape(session.csrf)+'">';
+    const form=(id,action,label)=>'<form method="post" action="/owner">'+csrf+'<input type="hidden" name="guild" value="'+escape(id)+'"><button class="button" name="action" value="'+action+'">'+label+'</button></form>';
     const cards=guilds.map(g=>{
         const joined=Number.isSafeInteger(g.joinedTimestamp)&&g.joinedTimestamp>0&&g.joinedTimestamp<=8640000000000000
             ?new Date(g.joinedTimestamp).toISOString().slice(0,10):'No disponible';
-        return '<article class="tm-server-card">'+guildBadge(g)+'<h2>'+escape(g.name)+'</h2><p>ID: <code>'+escape(g.id)+'</code></p><p>'+countText(g.memberCount)+' miembros</p><p>Timmy se unió: '+escape(joined)+'</p></article>';
+        const actions=!enabled?'':g.id===control.protectedId()?'<p>Servidor protegido</p>':form(g.id,'prepare-leave','Abandonar servidor')+form(g.id,'prepare-block','Abandonar y bloquear');
+        return '<article class="tm-server-card">'+guildBadge(g)+'<h2>'+escape(g.name)+'</h2><p>ID: <code>'+escape(g.id)+'</code></p><p>'+countText(g.memberCount)+' miembros</p><p>Timmy se unió: '+escape(joined)+'</p>'+actions+'</article>';
     }).join('');
-    return layout('Owner Center','<section class="plain"><span class="eyebrow">TIMMY MAX / ACCESO PRIVADO</span><h1>Servidores de Timmy</h1><p>Solo la cuenta de Discord autorizada puede consultar este inventario de instalaciones. Los datos provienen de la instancia conectada; los miembros no son usuarios únicos.</p><div class="tm-actions"><span class="tag">'+countText(stats.servers)+' servidores</span><span class="tag">'+countText(stats.members)+' miembros en total</span><a class="button" href="/owner">Actualizar</a></div><div class="tm-server-grid">'+(cards||'<p>No hay servidores disponibles.</p>')+'</div></section>',session,configured);
+    const state=control?.state()||{blocked:{},events:[]};
+    const blocks=Object.keys(state.blocked).map(id=>'<p><code>'+escape(id)+'</code></p>'+(enabled?form(id,'prepare-unblock','Desbloquear'): '')).join('');
+    const events=state.events.map(e=>'<li>'+escape(new Date(e.at).toISOString())+' · '+escape(e.kind)+' · <code>'+escape(e.id)+'</code></li>').join('');
+    return layout('Owner Center','<section class="plain"><span class="eyebrow">TIMMY MAX / ACCESO PRIVADO</span><h1>Servidores de Timmy</h1><p>Solo la cuenta de Discord autorizada puede consultar este inventario de instalaciones. Los datos provienen de la instancia conectada; los miembros no son usuarios únicos.</p><div class="tm-actions"><span class="tag">'+countText(stats.servers)+' servidores</span><span class="tag">'+countText(stats.members)+' miembros en total</span><a class="button" href="/owner">Actualizar</a></div>'+(!enabled?'<p>Acciones desactivadas hasta configurar la protección del servidor oficial.</p>':'')+'<div class="tm-server-grid">'+(cards||'<p>No hay servidores disponibles.</p>')+'</div><h2>Servidores bloqueados</h2>'+(blocks||'<p>Ninguno.</p>')+'<h2>Actividad privada reciente</h2><ul>'+events+'</ul></section>',session,configured);
+}
+function ownerConfirmPage(session, configured, pending, name) {
+    const labels={leave:'Abandonar servidor',block:'Abandonar y bloquear',unblock:'Desbloquear servidor'};
+    return layout('Confirmación privada','<section class="plain"><h1>'+labels[pending.action]+'</h1><p>'+escape(name)+' · <code>'+escape(pending.guild)+'</code></p><p>Confirma escribiendo el ID exacto del servidor. La solicitud caduca en dos minutos y solo se puede usar una vez.</p><form method="post" action="/owner"><input type="hidden" name="csrf" value="'+escape(session.csrf)+'"><input type="hidden" name="nonce" value="'+escape(pending.nonce)+'"><label>ID del servidor<input name="confirmation" required autocomplete="off" inputmode="numeric"></label><button class="button" name="action" value="confirm">Confirmar acción</button></form><a class="button" href="/owner">Cancelar</a></section>',session,configured);
 }
 function inviteURL(env, guildId) {
     if (!id(env.DISCORD_CLIENT_ID)) return null;
@@ -124,7 +134,7 @@ function serverPage(guild, cfg, defs, session, store, client) {
     const cards = defs.map(d => commandCard(d, cfg.prefix)).join('');
     return layout(guild.name, `<div class="workspace"><aside><a class="back" href="/servers">← Mis servidores</a>${guildBadge(guild)}<h2>${escape(guild.name)}</h2><p class="micro">ID ${escape(guild.id)}</p><span class="tag green">ADMINISTRACIÓN</span><nav class="side-nav" aria-label="Secciones"><a href="/servers/${escape(guild.id)}/panel?seccion=xp">Experiencia y ajustes</a><a href="/servers/${escape(guild.id)}/tsb">TSB Competitive</a><a href="#catalogo">Comandos <span>${defs.length}</span></a><a href="#inicio">Primeros pasos <span>${ready.filter(Boolean).length}/4</span></a><a href="#info">Información IA <span>${pages.length}</span></a></nav><div class="aside-note">Los cambios se guardan en Discord con /setup. La guía incluye ejemplos que puedes copiar.</div></aside><div class="workspace-main">${overview(guild,cfg,store,client)}<div class="heading"><div><span class="eyebrow">TU SERVIDOR</span><h1>Comandos <span class="accent">/</span></h1><p>Encuentra el comando, copia y úsalo en ${escape(guild.name)}.</p></div><span class="prefix">Prefijo <b>${escape(cfg.prefix)}</b></span></div><nav class="module-summary" aria-label="Módulos de comunidad">${moduleSummary}<a href="/guia">Guía rápida →</a></nav><details class="onboarding" id="inicio"><summary>Configurar tu servidor <span>${ready.filter(Boolean).length} de 4 listos</span></summary><div class="step-grid">${steps.map(([title, cmd, text], i) => `<div class="step"><span class="step-number ${ready[i] ? 'done' : ''}">${ready[i] ? '✓' : `0${i + 1}`}</span><h3>${title}</h3><p>${text}</p><button class="text-button" type="button" data-copy="${escape(cmd.replace(/^>/, cfg.prefix))}">Copiar comando ↗</button></div>`).join('')}</div></details><section id="catalogo"><div class="section-label"><h2>Explorar comandos</h2><span id="result-count">${defs.length} comandos</span></div><label class="search"><span>⌕</span><input id="search" type="search" placeholder="Buscar un comando, una función…" autocomplete="off" aria-label="Buscar comandos"><kbd>/</kbd></label><div class="filters" role="group" aria-label="Filtrar categoría"><button class="active" data-filter="" aria-pressed="true">Todos</button>${[...new Set(defs.map(d => d.category))].map(c => `<button data-filter="${escape(c)}" aria-pressed="false">${escape(c)}</button>`).join('')}</div><div class="command-grid">${cards}</div><p class="empty" id="no-results" hidden>No hay comandos con esa búsqueda. Prueba otra palabra.</p></section><section class="knowledge" id="info"><div class="section-label"><h2>Información de este servidor</h2><span>IA ${cfg.ai ? 'activa' : 'desactivada'}</span></div><p>Estas fichas ayudan a responder a tus miembros. No guardes secretos: la IA puede usar su contenido al atender preguntas de este servidor.</p><div class="chips">${cfg.knowledge ? '<span class="pill">general</span>' : ''}${pages.map(n => `<span class="pill">${escape(n)}</span>`).join('') || (cfg.knowledge ? '' : '<span class="micro">Aún no hay fichas. Empieza con las reglas de tu comunidad.</span>')}</div><div class="code-line"><code>${escape(cfg.prefix)}knowledge add eventos Torneo el sábado a las 18:00</code><button class="copy" data-copy="${escape(cfg.prefix)}knowledge add eventos Torneo el sábado a las 18:00">Copiar</button></div><p class="micro">20 fichas como máximo · 16 000 caracteres en total · Los DMs del bot ofrecen ayuda general.</p></section></div></div>`, session);
 }
-function createWeb({ client, store, definitions, rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog, tickets, log, env = process.env, fetchImpl = fetch } = {}) {
+function createWeb({ client, store, definitions, rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog, tickets, log, ownerControl, env = process.env, fetchImpl = fetch } = {}) {
     const origin = publicOrigin(env);
     if (!origin) throw new Error('Define WEB_BASE_URL con el dominio HTTPS de Railway (sin rutas).');
     const configured = Boolean(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET);
@@ -169,6 +179,13 @@ function createWeb({ client, store, definitions, rewards, community, birthdays, 
         } catch { throw new WebError(403, 'No se pudo confirmar tu acceso actual a este servidor.'); }
         if (!isAdmin(member, guild)) throw new WebError(403, 'Ya no tienes permiso de administrador en este servidor.');
         return guild;
+    }
+    async function verifyOwner(session,sid) {
+        const allowed=env.OWNER_DASHBOARD_USER_ID;
+        if(!id(allowed)||!configured)throw new WebError(404,'Esta página no existe.');
+        if(!session?.user||session.expires<=Date.now()||session.user.id!==allowed)throw new WebError(403,'Acceso denegado.');
+        const current=await discord('v10/users/@me',session.token);
+        if(current.id!==allowed||sessions.get(sid)!==session||session.expires<=Date.now())throw new WebError(403,'Acceso denegado.');
     }
     async function handler(req, res) {
         res.setHeader('Cache-Control', 'no-store');
@@ -250,7 +267,7 @@ function createWeb({ client, store, definitions, rewards, community, birthdays, 
                 const sameOriginForm = (!source || source === 'null') && req.headers['sec-fetch-site'] === 'same-origin';
                 if (source !== origin && !sameOriginForm) throw new WebError(403, 'Abre el panel desde su enlace oficial y vuelve a guardar.');
                 if (!session?.user || session.expires <= Date.now()) throw new WebError(401, 'Tu sesión expiró. Inicia sesión de nuevo.');
-                if (!panelGuild && !['/logout','/musica/spotify','/musica/spotify/quitar','/roblox','/roblox/quitar'].includes(route)) throw new WebError(403,'Solicitud no válida.');
+                if (!panelGuild && !['/logout','/musica/spotify','/musica/spotify/quitar','/roblox','/roblox/quitar','/owner'].includes(route)) throw new WebError(403,'Solicitud no válida.');
                 if(panelGuild&&url.searchParams.has('musicUpload')){
                     if(!music?.legacyLocal)throw new WebError(403,'Las cargas de audio están desactivadas. Usa enlaces en Discord.');
                     if(!music?.library?.managed||!client.isReady())throw new WebError(503,'Biblioteca no disponible.');
@@ -288,6 +305,25 @@ function createWeb({ client, store, definitions, rewards, community, birthdays, 
                 for await (const chunk of req) { size+=chunk.length; if (size>100000) throw new WebError(413,'Solicitud demasiado grande.'); chunks.push(chunk); }
                 const form=new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
                 if (!equal(form.get('csrf'), session.csrf)) throw new WebError(403, 'Solicitud no válida.');
+                if(route==='/owner'){
+                    res.setHeader('X-Robots-Tag','noindex, nofollow, noarchive');
+                    await verifyOwner(session,sid);
+                    if(!ownerControl?.protectedId()||!client.isReady())throw new WebError(503,'Control privado no disponible.');
+                    const action=form.get('action');
+                    if(['prepare-leave','prepare-block','prepare-unblock'].includes(action)){
+                        const guild=form.get('guild'), g=client.guilds.cache.get(guild), type=action.slice(8);
+                        if(!id(guild)||(type==='unblock'?!ownerControl.blocked(guild):!g||guild===ownerControl.protectedId()||guild===env.GUILD_ID))throw new WebError(400,'Servidor no disponible o protegido.');
+                        session.ownerPending={guild,action:type,nonce:random(),expires:Date.now()+120000};
+                        return reply(res,200,ownerConfirmPage(session,configured,session.ownerPending,g?.name||'Servidor bloqueado'));
+                    }
+                    const pending=session.ownerPending;
+                    if(action!=='confirm'||!pending||pending.expires<=Date.now()||!equal(form.get('nonce'),pending.nonce)||form.get('confirmation')!==pending.guild)throw new WebError(403,'Confirmación inválida o caducada.');
+                    delete session.ownerPending;
+                    const verify=()=>verifyOwner(session,sid);
+                    if(pending.action==='unblock')await ownerControl.unblock(pending.guild,verify);
+                    else await ownerControl.leave(pending.guild,pending.action==='block',verify);
+                    return redirect(res,'/owner');
+                }
                 if (panelGuild) {
                     if (!client.isReady()) throw new WebError(503,'Timmy se está conectando.');
                     const guild=await authorisedGuild(session,panelGuild);
@@ -437,22 +473,16 @@ function createWeb({ client, store, definitions, rewards, community, birthdays, 
             if (route === '/guia') return reply(res, 200, layout('Guía rápida', guideContent(), session, configured));
             if (route === '/privacy' || route === '/terms') return reply(res, 200, layout(route === '/privacy' ? 'Política de privacidad' : 'Condiciones del servicio', legalPage(route), session, configured));
             if (route === '/owner') {
-                // A single explicitly configured Discord user ID, never a role or team membership.
-                // Invalid or absent configuration disables this route.
-                const allowed = env.OWNER_DASHBOARD_USER_ID;
-                if (!id(allowed) || !configured) throw new WebError(404, 'Esta página no existe.');
-                if (req.method !== 'GET') throw new WebError(405, 'Método no permitido.');
+                if(!id(env.OWNER_DASHBOARD_USER_ID)||!configured)throw new WebError(404,'Esta página no existe.');
                 if (!session?.user || session.expires <= Date.now()) {
                     if (sid) sessions.delete(sid);
                     return redirect(res, '/auth/login?owner=1');
                 }
-                if (session.user.id !== allowed) throw new WebError(403, 'Acceso denegado.');
-                // Revalidate the authenticated identity with Discord; revoked OAuth access fails closed.
-                const current = await discord('v10/users/@me', session.token);
-                if (current.id !== allowed || sessions.get(sid)!==session || session.expires<=Date.now()) throw new WebError(403, 'Acceso denegado.');
+                await verifyOwner(session,sid);
                 if (!client.isReady()) throw new WebError(503, 'Timmy aún no está conectado a Discord.');
+                delete session.ownerPending;
                 res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-                return reply(res, 200, ownerServersPage(client, session, configured));
+                return reply(res, 200, ownerServersPage(client, session, configured,ownerControl));
             }
             if (route === '/auth/login') {
                 if (!configured) throw new WebError(503, 'El propietario del bot debe completar OAuth2 en Railway.');
