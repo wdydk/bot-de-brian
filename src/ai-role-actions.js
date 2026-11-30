@@ -74,7 +74,7 @@ async function requireConfiguredAdmin(ctx, cfg) {
         const role=await ctx.guild.roles.fetch(id,{force:true});
         if(role&&!role.managed&&role.permissions.has(P.Administrator)){authorized=true;break;}
     }
-    if(!authorized)throw new UserError('Solo los miembros con un rol Admin configurado pueden pedirle a Timmy acciones administrativas.');
+    if(!authorized)throw new UserError('Solo los miembros con el rol Admin configurado pueden pedirle a Timmy acciones administrativas.');
     return member;
 }
 
