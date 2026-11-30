@@ -134,7 +134,7 @@ class Tickets {
             });
             ticket.messageId = first.id; this.store.save();
             await interaction.editReply({ content: `🎫 Ticket creado: <#${channel.id}>` });
-            await this.log(guild, 'Ticket abierto', `${interaction.user.id} → ${channel.id} (${category})`);
+            await this.log(guild, 'Ticket abierto', {actor:interaction.user,channel,detail:'Categoría: '+category});
         });
     }
     async handle(interaction) {
@@ -200,7 +200,7 @@ class Tickets {
                 await interaction.editReply({ content: 'Transcripción guardada. Cerrando el canal…' });
                 await interaction.channel.delete(`Ticket cerrado por ${member.id}`);
                 delete this.store.data.tickets[interaction.channelId]; this.store.save();
-                await this.log(interaction.guild, 'Ticket cerrado', `Canal ${interaction.channelId}; cerrado por ${member.id}. Transcripción en el volumen.`);
+                await this.log(interaction.guild, 'Ticket cerrado', {actor:member,target:ticket.ownerId,targetLabel:'Solicitante',channel:{id:interaction.channelId,name:interaction.channel.name,deleted:true},detail:'Transcripción guardada en el volumen.'});
             });
         }
         return true;

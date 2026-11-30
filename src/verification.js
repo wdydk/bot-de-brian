@@ -98,7 +98,7 @@ class Verification {
                     denyReason: settings.denyReason, status: 'pendiente' });
             } catch (error) { await channel.delete('No se pudo completar la apertura del ticket').catch(() => {}); throw error; }
             await i.editReply({ content: 'Tu solicitud está en <#' + channel.id + '>. Allí puedes hablar con el equipo.' });
-            await this.log(guild, 'Verificación solicitada', uid + ' · ticket ' + channel.id);
+            await this.log(guild, 'Verificación solicitada', {target:uid,channel});
         });
     }
     async handle(i) {
@@ -168,7 +168,7 @@ class Verification {
             this.record(i.guild, id, { ...entry, status });
             await i.channel.send({ content: '<@' + entry.userId + '> ' + notice, allowedMentions: { users: [entry.userId], parse: [] },
                 components: [row(button('close', 'Cerrar y guardar transcripción'))] });
-            await this.log(i.guild, 'Verificación ' + status, entry.userId + ' · revisó ' + actor.id);
+            await this.log(i.guild, 'Verificación ' + status, {actor,actorLabel:'Revisado por',target:entry.userId,channel:i.channel});
             await i.editReply({ content: 'Decisión guardada.' });
         });
         return true;

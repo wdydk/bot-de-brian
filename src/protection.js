@@ -67,7 +67,7 @@ class Protection {
                 } catch (error) {
                     if (error.code !== 10007) {
                         this.store.patchGuild(guild.id, { pendingWelcomeRoles: { ...cfg.pendingWelcomeRoles, [id]: Date.now() + 300000 } });
-                        if (retry === true) await this.log(guild, 'Revisa el autorrol', 'Timmy volverá a intentar entregar el autorrol pendiente a ' + id + '.');
+                        if (retry === true) await this.log(guild, 'Revisa el autorrol', {target:id,detail:'Timmy volverá a intentar entregar el autorrol pendiente.'});
                         continue;
                     }
                 }
@@ -98,7 +98,7 @@ class Protection {
                 await channel.permissionOverwrites.edit(key, { SendMessages: cfg.locks[channel.id] });
                 const next = { ...cfg.locks }; delete next[channel.id]; this.store.patchGuild(key, { locks: next });
             }
-            await this.log(ctx.guild, locked ? 'Bloqueo de canal' : 'Canal restaurado', ctx.user.id + ' · ' + channel.id);
+            await this.log(ctx.guild, locked ? 'Bloqueo de canal' : 'Canal restaurado', {actor:ctx.user,channel});
             return locked ? 'Canal bloqueado para @everyone. Los permisos explícitos de otros roles pueden permitir escribir.' : 'Permiso anterior restaurado.';
         });
     }
