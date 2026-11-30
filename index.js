@@ -1295,11 +1295,12 @@ function buildBot({ store, client, ai } = {}) {
                 await rewards.award(message).catch(error => console.warn('[NIVELES]', error.code || error.message));
             }
             if (verificationTicket && !directlyMentioned) return;
-            let savedReaction;
+            let savedReaction, matchedChatRule=false;
             if (!ticket && !directlyMentioned) {
                 const rule = matchingRule(cfg, message.content);
                 if (rule) {
                     savedReaction = rule.reaction;
+                    matchedChatRule=true;
                     const key = `${message.guild.id}:${message.channel.id}:${message.author.id}:${rule.trigger}`;
                     if (!replyCooldown.get(key)) {
                         replyCooldown.set(key, true);
@@ -1312,8 +1313,10 @@ function buildBot({ store, client, ai } = {}) {
                 if (matches.length) reactionCooldown.set(`${message.guild.id}:${message.author.id}`, true);
                 for (const rule of matches) await message.react(emojis.resolve(rule.emoji, true)).catch(() => {});
             }
-            if(cfg.ai&&!ticket&&!verificationTicket&&!message.channel.isThread?.()&&!message.attachments?.size){
-                if(await sensei.respond(message,emojis,{replyToTimmy}))return;
+            if(cfg.ai&&!ticket&&!verificationTicket&&!message.channel.isThread?.()&&!message.attachments?.size&&!matchedChatRule){
+                const addressedText=message.content.replace(mention,'').trim().replace(/^(?:(?:oye|hey|hola)\s+)?timmy(?:\s+max)?[\s,:!?¿¡]*/iu,'');
+                const explicitRule=(directlyMentioned||replyToTimmy)&& (matchingRule(cfg,addressedText,true)||parseRequest(addressedText));
+                if(!explicitRule&&await sensei.respond(message,emojis,{replyToTimmy}))return;
             }
             if (directlyMentioned || replyToTimmy || ticket?.guildId === message.guild.id && ticket.aiActive && (ticket.ownerId === message.author.id || ticket.category==='tsb-challenge'&&ticket.invitedAt&&ticket.targetId===message.author.id)) {
                 const text = message.content.replace(mention, '').trim();
