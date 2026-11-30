@@ -599,6 +599,7 @@ test('niveles se preparan al guardar, crean una vez los cinco roles y conservan 
     assert.deepEqual(ranks.map(r => r.name), MILESTONES.map(m => roleName(m.level)));
     assert.deepEqual(ranks.map(r => r.colors.primaryColor), [0xe34c4c,0xf5c940,0x3ba765,0x010101,0x9359da]);
     for (const rank of ranks) assert.equal(rank.permissions.bitfield, 0n);
+    h.cfg.staffPolicy={mode:'off',admin:ids.role};
     page = await h.start(h.mod, 'levels');
     page = await h.click(h.mod, await h.click(h.mod, page, 'Siguiente'), 'Siguiente');
     await h.click(h.mod, page, 'Guardar'); assert.equal(h.created.length, 5);
