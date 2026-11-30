@@ -1,0 +1,137 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { LavaApi, LavaVoice } = require('../src/lavalink-voice');
+const { Music } = require('../src/music');
+
+const spotifyId = '2nZ33CKRbgpJQJJQKHuGXb';
+const link = 'https://open.spotify.com/track/' + spotifyId;
+const title = 'Plastic Beach (feat. Mick Jones and Paul Simonon)';
+const info = { identifier: spotifyId, uri: link, sourceName: 'spotify', title, author: 'Gorillaz',
+    length: 227000, isStream: false, isrc: 'GBAAA1000001' };
+const recording = { encoded: 'encoded-recording', info, pluginInfo: { isPreview: false } };
+const ctx = {guild: {id: 'guild'}, user: {id: 'user'}};
+
+function withCatalog(load) {
+    const music = new Music({}, {});
+    music.lavaCatalog = true;
+    music.legacyLocal = false;
+    music.onlineLookups.gap = 0;
+    music.online.lookup = () => assert.fail('Unexpected Audius lookup');
+    music.access = async () => {};
+    music.lavaApi = () => new LavaApi({
+        env: {LAVALINK_HOST:'lavalink.internal', LAVALINK_PASSWORD:'test-only'},
+        request: async (url, options) => {
+            assert.equal(url.pathname, '/v4/loadtracks');
+            assert.equal(url.hostname, 'lavalink.internal');
+            assert.equal(options.redirect, 'error');
+            return Response.json(load(url.searchParams.get('identifier')));
+        }
+    });
+    return music;
+}
+
+test('play resolves the shared link and the name into the same Lavalink queue', async t => {
+    const requests = [];
+    const music = withCatalog(identifier => {
+        requests.push(identifier);
+        return identifier === link ? {loadType:'track', data:recording} : {loadType:'search', data:[recording]};
+    });
+    const session = {guildId:'guild', backend:'lavalink', volume:0.65, queue:[],
+        player:{state:{status:'idle'}, stop(){}}, text:{send:async () => ({id:'panel'})},
+        connection:{play:async track => assert.equal(track.lavaEncoded, recording.encoded)}};
+    music._connectLava = async () => session;
+    music._connect = () => assert.fail('Catalog playback needs the Lavalink player');
+    t.after(() => clearTimeout(session.idleTimer));
+    const shared = '<https://open.spotify.com/intl-es/track/' + spotifyId + '?si=share&utm_source=copy-link>';
+    assert.equal((await music.play(ctx, shared)).requestStatus, 'started');
+    assert.equal((await music.play(ctx, 'Plastic Beach Gorillaz')).requestStatus, 'queued');
+    assert.equal(session.current.track.url, link);
+    assert.equal(session.queue[0].url, link);
+    assert.deepEqual(requests, [link, 'spsearch:Plastic Beach Gorillaz']);
+});
+
+test('duplicate releases match by recording, distinct versions get a choice', async () => {
+    const secondId = '0123456789ABCDEFGHIJKL';
+    const secondUrl = 'https://open.spotify.com/track/' + secondId;
+    const other = { ...recording, info:{...info, identifier:secondId, uri:secondUrl} };
+    const music = withCatalog(() => ({loadType:'search', data:[recording, other]}));
+    assert.equal((await music.resolveVoice('Plastic Beach')).track.title, title);
+    other.info.isrc = 'GBBBB1000001';
+    await assert.rejects(music.resolveVoice('Gorillaz - Plastic Beach'), e =>
+        e.message.includes(link) && e.message.includes(secondUrl));
+    other.info.title = 'Plastic Beach (Live)';
+    assert.equal((await music.resolveVoice('Plastic Beach (Live) Gorillaz')).track.url, secondUrl);
+    await assert.rejects(music.resolveVoice('unrelated text'), /Elige la versión/);
+});
+
+test('bad links, previews, wrong IDs and lookup failures leave the player untouched', async () => {
+    let result;
+    const lookups = [];
+    const music = withCatalog(identifier => { lookups.push(identifier); return result; });
+    music._connectLava = music._connect = () => assert.fail('No track should enter voice');
+    for (const input of ['https://unlisted.example/song', 'spsearch:injected', link.replace('/track/','/album/')]) {
+        await assert.rejects(music.play(ctx,input));
+    }
+    assert.deepEqual(lookups, []);
+    for (const data of [
+        {...recording, pluginInfo:{isPreview:true}}, {...recording, info:{...info, length:0}},
+        {...recording, info:{...info, sourceName:'http'}}, {...recording, info:{...info, identifier:'wrong'}},
+        {...recording, info:{...info, identifier:'0123456789ABCDEFGHIJKL', uri:'https://open.spotify.com/track/0123456789ABCDEFGHIJKL'}}
+    ]) {
+        result = {loadType:'track', data};
+        await assert.rejects(music.play(ctx,link), /canción completa/);
+    }
+    result = {loadType:'empty', data:{}};
+    await assert.rejects(music.play(ctx,link), /canción completa/);
+    result = {loadType:'error', data:{message:'private upstream details'}};
+    await assert.rejects(music.play(ctx,link), /no pudo consultar el catálogo/);
+});
+
+test('direct Audius links and active or pinned sessions retain their own player', async () => {
+    const music = withCatalog(() => assert.fail('Unexpected catalog query'));
+    const audius = 'https://audius.co/Artist/track';
+    music.online.lookup = async input => ({url:input.audius.url});
+    assert.equal((await music.resolveVoice(audius)).track.url, audius);
+    const cfg = {};
+    music.store.guild = () => cfg;
+    music.access = async () => ({id:'voice'});
+    const existing = {voiceId:'voice', queue:[{title:'queued song'}], current:null};
+    music.sessions.set(ctx.guild.id, existing);
+    await assert.rejects(music._connectLava(ctx), />stop/);
+    assert.equal(music.sessions.get(ctx.guild.id), existing);
+    existing.backend = 'lavalink';
+    await assert.rejects(music._connect(ctx), />stop/);
+    assert.equal(await music.join(ctx), existing);
+    cfg.officialRuntime = {voice:{channel:'voice'}};
+    delete existing.backend;
+    existing.queue = [];
+    assert.equal(await music.join(ctx), existing);
+    await assert.rejects(music._connectLava(ctx), /radio oficial/);
+});
+
+test('a catalog start event requires playback progress on this recording or a natural end', async () => {
+    async function play(mode) {
+        let checks = 0;
+        const token = 'this-request';
+        const voice = new LavaVoice({guild:ctx.guild, api:{async call(path, method) {
+            assert.equal(path,'/v4/sessions/test/players/guild');
+            const event = type => voice.message({op:'event', guildId:'guild', type, track:{userData:{timmyToken:token}}});
+            if (method === 'PATCH') { event('TrackStartEvent'); return {}; }
+            checks++;
+            if (checks === 1) {
+                if (mode === 'error') event('TrackExceptionEvent');
+                if (mode === 'end') voice.message({op:'event', guildId:'guild', type:'TrackEndEvent',
+                    reason:'finished', track:{userData:{timmyToken:token}}});
+                return {track:{userData:{timmyToken:'previous-request'}}, state:{connected:true, position:300}};
+            }
+            return {track:{userData:{timmyToken:token}}, state:{connected:true, position:checks === 2 ? 0 : 600}};
+        }}});
+        voice.sessionId = 'test';
+        if (mode === 'error') await assert.rejects(voice.play({lavaCatalog:true,lavaEncoded:'test'},token,.65), /rechazó el audio/);
+        else await voice.play({lavaCatalog:true,lavaEncoded:'test'},token,.65);
+        return checks;
+    }
+    const [normal, error, ended] = await Promise.all([play('normal'),play('error'),play('end')]);
+    assert.deepEqual([normal,error,ended], [3,1,1]);
+});
