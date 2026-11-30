@@ -52,7 +52,7 @@ async function savePolicy({store,guild,member,next,expected}) {
         if (level==='admin') {
             if (!role.permissions.has(P.Administrator)) throw new UserError('El rol Admin necesita el permiso nativo Administrador para abrir todo el panel.');
         } else {
-            if (role.permissions.has(P.Administrator)) throw new UserError('Staff y Mod no pueden tener Administrador.');
+            if (role.permissions.has(P.Administrator)) throw new UserError('Staff y Mod no pueden tener Administrador. El rol '+role.name+' tiene ese permiso. Pídele a Timmy: modifica el rol <@&'+role.id+'> con permisos de '+(level==='staff'?'un staff':'un moderador')+', confirma el plan y vuelve a seleccionarlo.');
             if (!role.editable || me.roles.highest.comparePositionTo(role)<=0) throw new UserError('El rol de Timmy debe estar por encima de Staff y Mod.');
         }
         const auto=[cfg.autorole,cfg.supportRole,cfg.birthday?.roleId,cfg.boosts?.roleId,cfg.verification?.roleId,cfg.verification?.removeRoleId,cfg.verification?.applicantRole,...Object.values(cfg.roleButtons||{}),...Object.values(cfg.levelRoles||{}),...Object.values(cfg.personalRoles||{})];
