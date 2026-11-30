@@ -96,7 +96,7 @@ function buildBot({ store, client, ai } = {}) {
         if (!id) return;
         try {
             const channel = await guild.channels.fetch(id);
-            if (channel?.isTextBased()) await channel.send({ embeds: [embed(title, text).setTimestamp()] });
+            if (channel?.isTextBased()) await channel.send({ embeds: [require('./src/audit-logs').buildAuditLog(guild,title,text)], allowedMentions:{parse:[],repliedUser:false} });
         } catch (error) { console.error('[LOG]', error.code || error.name); }
     }
     const tickets = new Tickets(client, store, log);
@@ -781,7 +781,7 @@ function buildBot({ store, client, ai } = {}) {
         const count = integer(args[0], 1, 100);
         const deleted = await ctx.channel.bulkDelete(count, true);
         await ctx.reply(`Borrados ${deleted.size} mensajes. Los antiguos que Discord no permite borrar en lote se omiten.`);
-        await log(ctx.guild, 'Limpieza', `${ctx.user.id}: ${deleted.size} mensajes en ${ctx.channel.id}.`);
+        await log(ctx.guild, 'Limpieza', {actor:ctx.user,channel:ctx.channel,count:deleted.size});
     });
     add('timeout', 'Aplica un timeout con motivo', '>timeout @usuario 10m <motivo>', { permission: P.ModerateMembers, category: 'Moderación', params: [userParam(), textParam('duracion', 'Ej.: 10m, 2h, 1d'), textParam('motivo', 'Motivo de la sanción')] }, async (ctx, args) => {
         const target = await modTarget(ctx, args[0], P.ModerateMembers);
@@ -791,13 +791,13 @@ function buildBot({ store, client, ai } = {}) {
         await target.timeout(ms, cut(`${ctx.user.id}: ${reason}`, 500));
         security.safeRecord(ctx.guild.id,ctx.user.id,target.id,'timeout',reason);
         await ctx.reply(`Timeout aplicado a ${target.user.username} durante ${args[1]}.`);
-        await log(ctx.guild, 'Timeout', `${ctx.user.id} → ${target.id}: ${cut(reason, 500)} (${args[1]})`);
+        await log(ctx.guild, 'Timeout', {actor:ctx.user,target,reason,duration:args[1]});
     });
     add('untimeout', 'Retira un timeout', '>untimeout @usuario', { permission: P.ModerateMembers, category: 'Moderación', params: [userParam()] }, async (ctx, args) => {
         const target = await modTarget(ctx, args[0], P.ModerateMembers);
         if (!target.moderatable) throw new UserError('No puedo moderar ese miembro.');
         await target.timeout(null, `Solicitado por ${ctx.user.id}`); await ctx.reply('Timeout retirado.');
-        await log(ctx.guild, 'Timeout retirado', `${ctx.user.id} → ${target.id}`);
+        await log(ctx.guild, 'Timeout retirado', {actor:ctx.user,target});
     });
     function requireBansEnabled(guild) {
         if (!store.guild(guild.id).bansEnabled) throw new UserError('Los baneos están desactivados en este servidor. Puedes activarlos en /setup → Moderación.');
@@ -813,7 +813,7 @@ function buildBot({ store, client, ai } = {}) {
         }
         security.safeRecord(ctx.guild.id,ctx.user.id,target.id,name,reason);
         await ctx.reply(`${name === 'kick' ? 'Expulsado' : 'Baneado'}: ${target.user.username}.`);
-        await log(ctx.guild, name, `${ctx.user.id} → ${target.id}: ${cut(reason, 500)}`);
+        await log(ctx.guild, name, {actor:ctx.user,target,reason});
     });
     add('warn', 'Guarda una advertencia', '>warn @usuario <motivo>', { permission: P.ModerateMembers, category: 'Moderación', params: [userParam(), textParam('motivo', 'Motivo de la advertencia')] }, async (ctx, args) => {
         const target = await modTarget(ctx, args[0], P.ModerateMembers);
@@ -821,7 +821,7 @@ function buildBot({ store, client, ai } = {}) {
         const entry = store.warn(ctx.guild.id, target.id, ctx.user.id, reason);
         security.safeRecord(ctx.guild.id,ctx.user.id,target.id,'warn',reason,entry.id);
         await ctx.reply(`Advertencia ${entry.id} guardada para ${target.user.username}.`);
-        await log(ctx.guild, 'Advertencia', `${ctx.user.id} → ${target.id}: ${entry.reason}`);
+        await log(ctx.guild, 'Advertencia', {actor:ctx.user,target,reason:entry.reason,detail:'Advertencia '+entry.id});
     });
     add('warnings', 'Consulta advertencias', '>warnings @usuario', { permission: P.ModerateMembers, category: 'Moderación', private: true, params: [userParam()] }, async (ctx, args) => {
         const target = await getMember(ctx, args[0]);
@@ -834,7 +834,7 @@ function buildBot({ store, client, ai } = {}) {
         const cfg = store.guild(ctx.guild.id); const list = cfg.warnings[target.id] || [];
         if (!list.some(w => w.id === args[1])) throw new UserError('Advertencia no encontrada.');
         cfg.warnings[target.id] = list.filter(w => w.id !== args[1]); store.save();
-        await ctx.reply('Advertencia eliminada.'); await log(ctx.guild, 'Advertencia eliminada', `${ctx.user.id} → ${target.id}: ${args[1]}`);
+        await ctx.reply('Advertencia eliminada.'); await log(ctx.guild, 'Advertencia eliminada', {actor:ctx.user,target,detail:'Advertencia '+args[1]});
     });
     add('cases','Consulta tus casos o presenta una apelación','>cases [appeal ID motivo]',{private:true,category:'Comunidad',params:[textParam('opciones','Lista personal o appeal ID motivo',false)]},async(ctx,args)=>{
         if(args[0]==='appeal'){security.change(ctx.guild.id,args[1],ctx.user.id,'appeal',args.slice(2).join(' '));return privateReply(ctx,'Apelación registrada. No revierte sanciones automáticamente.');}
@@ -850,7 +850,7 @@ function buildBot({ store, client, ai } = {}) {
         const nick = args.slice(1).join(' ').trim();
         if (!nick || nick.length > 32) throw new UserError('El apodo debe tener de 1 a 32 caracteres. Usa reset para quitarlo.');
         await target.setNickname(nick === 'reset' ? null : nick, 'Solicitado por ' + ctx.user.id);
-        await log(ctx.guild, 'Cambio de apodo', ctx.user.id + ' → ' + target.id);
+        await log(ctx.guild, 'Cambio de apodo', {actor:ctx.user,target,detail:nick==='reset'?'Apodo restablecido':'Nuevo apodo: '+nick});
         await ctx.reply(nick === 'reset' ? 'Apodo restablecido.' : 'Apodo actualizado.');
     });
     add('role', 'Añade o quita un rol sin privilegios', '>role @usuario @rol add|remove | >role all @rol (solo Admin)', { permission: P.ManageRoles, category: 'Moderación', params: [userParam(), { type: 8, name: 'rol', description: 'Rol sin privilegios', required: true }, textParam('accion', 'add o remove')] }, async (ctx, args) => {
@@ -876,7 +876,7 @@ function buildBot({ store, client, ai } = {}) {
         if (target.id !== ctx.user.id) requireHierarchy(ctx.member, target, me);
         if (!['add', 'remove'].includes(args[2])) throw new UserError('Usa add o remove.');
         await target.roles[args[2]](role, `Solicitado por ${ctx.user.id}`);
-        await ctx.reply(ctx.strictRoleAssignment ? 'Asignado <@&' + role.id + '> a <@' + target.id + '> correctamente.' : 'Rol actualizado.'); await log(ctx.guild, 'Rol actualizado', `${ctx.user.id}: ${args[2]} ${role.id} → ${target.id}`);
+        await ctx.reply(ctx.strictRoleAssignment ? 'Asignado <@&' + role.id + '> a <@' + target.id + '> correctamente.' : 'Rol actualizado.'); await log(ctx.guild, 'Rol actualizado', {actor:ctx.user,target,role,action:args[2]==='add'?'Asignar rol':'Retirar rol'});
     });
     for (const name of ['lock', 'unlock']) add(name, name === 'lock' ? 'Bloquea el canal para @everyone' : 'Restaura el permiso anterior', `>${name}`, { permission: P.ManageChannels, category: 'Moderación' }, async ctx => {
         await ctx.reply(await protection.lock(ctx, ctx.channel, name === 'lock'));
@@ -888,7 +888,7 @@ function buildBot({ store, client, ai } = {}) {
     add('say', 'Publica un texto con el bot', '>say <texto>', { permission: P.ManageMessages, category: 'Moderación', private: true, params: [textParam('texto', 'Mensaje para este canal')] }, async (ctx, args) => {
         const body = args.join(' '); if (!body || body.length > 1900) throw new UserError('Usa de 1 a 1900 caracteres.');
         await ctx.channel.send({ content: body, allowedMentions: { parse: [] } });
-        await ctx.reply('Mensaje enviado.'); await log(ctx.guild, 'Mensaje del bot', `Solicitado por ${ctx.user.id} en ${ctx.channel.id}.`);
+        await ctx.reply('Mensaje enviado.'); await log(ctx.guild, 'Mensaje del bot', {actor:ctx.user,channel:ctx.channel});
     });
 
     add('ticketsetup', 'Configura categoría y rol de soporte', '>ticketsetup <id-categoría> @soporte', optConfig(P.ManageChannels), async (ctx, args) => {
@@ -1069,7 +1069,7 @@ function buildBot({ store, client, ai } = {}) {
         if (message.member.moderatable && message.guild.members.me?.permissions.has(P.ModerateMembers)) {
             try { await message.member.timeout(60000, 'Antispam: 6 mensajes en 5 segundos'); result = 'Timeout de 1 minuto aplicado.'; } catch {}
         }
-        await log(message.guild, 'Antispam', `${message.author.id} en ${message.channel.id}. ${result}`);
+        await log(message.guild, 'Antispam', {target:message.author,channel:message.channel,detail:result});
         return true;
     }
     async function handleBanRequest(message) {
@@ -1244,7 +1244,7 @@ function buildBot({ store, client, ai } = {}) {
                     if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('Usa un canal normal con IA habilitada.');
                     const result=await adminIntent.execute(ctx,job.plan,cfg);
                     const content=(result.done.length?'Acciones confirmadas:\n'+result.done.join('\n'):'No se confirmó ninguna acción.')+(result.error?'\nOperación detenida: '+result.error:'');
-                    await log(ctx.guild,'Plan administrativo IA',ctx.user.id+' · '+content).catch(()=>{});
+                    await log(ctx.guild,'Plan administrativo IA',{actor:ctx.user,channel:ctx.channel,detail:content}).catch(()=>{});
                     return ctx.reply({content,allowedMentions:{parse:[]}});
                 });
             }
@@ -1281,7 +1281,7 @@ function buildBot({ store, client, ai } = {}) {
                     '\nFallidos: '+result.failed+'\nPendientes sin intentar: '+result.remaining;
                 const payload={content:summary,components:[],allowedMentions:{parse:[]}};
                 await interaction.message.edit(payload).catch(()=>ctx.channel.send(payload).catch(()=>{}));
-                await log(ctx.guild,'Asignación masiva de roles',ctx.user.id+': '+result.roleId+' · asignados '+result.added+' · omitidos '+result.skipped+' · fallidos '+result.failed+' · pendientes '+result.remaining);
+                await log(ctx.guild,'Asignación masiva de roles',{actor:ctx.user,role:result.roleId,detail:'Asignados: '+result.added+' · Omitidos: '+result.skipped+' · Fallidos: '+result.failed+' · Pendientes: '+result.remaining});
                 return;
             }
             if (interaction.isButton() && interaction.customId.startsWith('tm:spotify:')) {
@@ -1394,7 +1394,7 @@ function buildBot({ store, client, ai } = {}) {
         try {
             await protection.joined(member).catch(error => console.warn('[AUTOROLE]', error.code || error.message));
             await sendGreeting(member, store, 'welcome');
-            await log(member.guild, 'Miembro nuevo', `${member.user.username} (${member.id})`);
+            await log(member.guild, 'Miembro nuevo', {target:member});
         } catch (error) { console.error('[WELCOME]', error.message); }
     });
     client.on('guildMemberRemove', async member => {
@@ -1402,7 +1402,7 @@ function buildBot({ store, client, ai } = {}) {
             await Promise.resolve(boosterRoles.cleanup(member.guild, member.id, true)).catch(error => console.warn('[ROL BOOST]', error.code || error.name));
             await rewards.departed(member.guild, member.id);
             await sendGreeting(member, store, 'goodbye');
-            await log(member.guild, 'Miembro salió', `${member.id}`);
+            await log(member.guild, 'Miembro salió', {target:member});
         } catch (error) { console.error('[GOODBYE]', error.message); }
     });
     client.on('messageDelete', message => {
