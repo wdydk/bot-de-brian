@@ -23,11 +23,18 @@ function createOwnerControl(client,store,env=process.env){
   if(!owner())return;
   try{const u=await client.users.fetch(owner());await u.send({content:'Timmy Max · '+kind+' · servidor ID '+id,allowedMentions:{parse:[]}});}catch(e){console.warn('[OWNER DM]',e.code||e.name);}
  }
+ async function resolveProtection(){
+  if(!owner())throw new UserError('Configura OWNER_DASHBOARD_USER_ID en Railway.');
+  const raw=env.OWNER_PROTECTED_GUILD_ID;
+  if(raw&&!protectedId())throw new UserError('OWNER_PROTECTED_GUILD_ID no es un ID de servidor válido.');
+  let invite;try{invite=await client.fetchInvite(INVITE,{force:true});}catch{throw new UserError('No se pudo verificar la invitación oficial de Timmy. Acciones desactivadas por seguridad.');}
+  const official=invite.guild?.id;
+  if(!validId(official)||(protectedId()&&official!==protectedId()))throw new UserError('La protección del servidor oficial no coincide. Acción cancelada.');
+  return official;
+ }
  async function protect(id){
-  if(!owner()||!protectedId())throw new UserError('Configura el ID del servidor oficial antes de habilitar estas acciones.');
   if(id===protectedId()||id===env.GUILD_ID)throw new UserError('Este servidor está protegido.');
-  let invite;try{invite=await client.fetchInvite(INVITE,{force:true});}catch{throw new UserError('No se pudo verificar el servidor oficial. Acción cancelada.');}
-  if(invite.guild?.id!==protectedId()||id===invite.guild?.id)throw new UserError('La protección del servidor oficial no coincide. Acción cancelada.');
+  if(id===await resolveProtection())throw new UserError('Este servidor está protegido.');
  }
  async function leave(id,block=false,verify=async()=>{}){
   if(!validId(id))throw new UserError('ID inválido.');
@@ -68,6 +75,6 @@ function createOwnerControl(client,store,env=process.env){
   if(!owner()||g.available===false)return;
   change(g.id,'retirado');await notify(g.id,'Retirado');
  }
- return {owner,protectedId,state,blocked,leave,unblock,enforce,joined,departed};
+ return {owner,protectedId,resolveProtection,state,blocked,leave,unblock,enforce,joined,departed};
 }
 module.exports={createOwnerControl};
