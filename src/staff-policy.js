@@ -25,9 +25,18 @@ function restriction(def, ctx) {
 const defaults = () => ({mode:'off', staff:null,mod:null,admin:null,channel:null,minutes:10,whitelist:[],revision:0});
 function policyOf(cfg) { return {...defaults(), ...cfg.staffPolicy}; }
 function isProtected(cfg,id) { return ['staff','mod','admin'].some(k=>policyOf(cfg)[k]===id); }
+function canConfigure(member,guild,cfg) {
+    if(!member||!guild)return false;
+    if(member.id===guild.ownerId)return true;
+    const id=policyOf(cfg||{}).admin;
+    return Boolean(id&&id!==guild.id&&member.roles?.cache?.has(id)&&member.permissions?.has(P.Administrator));
+}
 async function savePolicy({store,guild,member,next,expected}) {
-    if (member.id !== guild.ownerId) throw new UserError('Solo el dueño real puede cambiar la jerarquía, whitelist o sanciones.');
     const cfg=store.guild(guild.id), old=policyOf(cfg);
+    if(!canConfigure(member,guild,cfg))throw new UserError('Solo el dueño real o el rol Admin configurado puede cambiar la jerarquía.');
+    if(member.id!==guild.ownerId){
+        if(Object.keys(next).some(k=>!['staff','mod','channel','mode','minutes','whitelist'].includes(k)))throw new UserError('Solo el dueño real puede cambiar el rol Admin.');
+    }
     if (expected !== undefined && String(old.revision)!==String(expected)) throw new UserError('La configuración cambió. Recarga el panel.');
     const p={...old,...next};
     if (!['off','audit','enforce'].includes(p.mode)) throw new UserError('Modo inválido.');
@@ -56,6 +65,11 @@ async function savePolicy({store,guild,member,next,expected}) {
     }
     if(p.mode!=='off' && (ids.length!==3 || !p.channel || !me.permissions.has(P.ViewAuditLog))) throw new UserError('Completa los tres roles, canal de avisos y permiso Ver registro de auditoría.');
     if(p.mode==='enforce' && !me.permissions.has([P.ManageRoles,P.ModerateMembers])) throw new UserError('Para sancionar Timmy necesita Gestionar roles y Moderar miembros.');
+    // Recheck the delegated authority immediately before persistence.
+    if(member.id!==guild.ownerId){
+        const fresh=await guild.members.fetch({user:member.id,force:true});
+        if(!canConfigure(fresh,guild,store.guild(guild.id)))throw new UserError('Ya no tienes el rol Admin autorizado.');
+    }
     // Check revision again after asynchronous Discord permission checks.
     if(policyOf(store.guild(guild.id)).revision!==old.revision) throw new UserError('La configuración cambió. Recarga el panel.');
     p.revision=old.revision+1;
@@ -113,4 +127,4 @@ function installAudit(client,store) {
         }).catch(e=>console.warn('[STAFF AUDIT]',e.code||e.name));
     });
 }
-module.exports={rank,restriction,policyOf,isProtected,savePolicy,auditAction,installAudit};
+module.exports={rank,restriction,policyOf,isProtected,canConfigure,savePolicy,auditAction,installAudit};

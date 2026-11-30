@@ -398,7 +398,7 @@ async function pressSetup(h, member, control, values = [], guild = h.guild, fiel
         customId: control?.custom_id, values, options: {},
         isChatInputCommand: () => !control, isButton: () => control?.type === 2,
         isStringSelectMenu: () => control?.type === 3, isRoleSelectMenu: () => control?.type === 6,
-        isChannelSelectMenu: () => control?.type === 8, isModalSubmit: () => Boolean(fields),
+        isChannelSelectMenu: () => control?.type === 8, isUserSelectMenu: () => control?.type === 5, isModalSubmit: () => Boolean(fields),
         fields: { getTextInputValue: key => fields?.[key] || '' },
         showModal: async data => { result.modal = data.toJSON(); },
         deferUpdate: async () => { i.deferred = true; },
@@ -432,6 +432,9 @@ test('setup privado por prefijo o barra, selector de roles y pérdida de Adminis
     h.role.permissions.add(P.Administrator);
     assert.match((await pressSetup(h, h.owner, inspect, [ids.role])).payload.content, /concede \*\*Administrador/);
     h.mod.permissions.add(P.Administrator);
+    // Native Administrator alone no longer opens Timmy's setup.
+    assert.match(await h.send(h.mod, '>setup'), /Solo el dueño/);
+    h.store.guild(ids.guild).staffPolicy={mode:'off',admin:ids.role};
     const slash = await pressSetup(h, h.mod, null);
     assert.equal(slash.flags, 64);
     const adminView = (await pressSetup(h, h.mod, setupControl(slash.payload, 'Configurar moderación'))).payload;
@@ -596,6 +599,7 @@ test('niveles se preparan al guardar, crean una vez los cinco roles y conservan 
     assert.deepEqual(ranks.map(r => r.name), MILESTONES.map(m => roleName(m.level)));
     assert.deepEqual(ranks.map(r => r.colors.primaryColor), [0xe34c4c,0xf5c940,0x3ba765,0x010101,0x9359da]);
     for (const rank of ranks) assert.equal(rank.permissions.bitfield, 0n);
+    h.cfg.staffPolicy={mode:'off',admin:ids.role};
     page = await h.start(h.mod, 'levels');
     page = await h.click(h.mod, await h.click(h.mod, page, 'Siguiente'), 'Siguiente');
     await h.click(h.mod, page, 'Guardar'); assert.equal(h.created.length, 5);
@@ -621,6 +625,7 @@ test('niveles se preparan al guardar, crean una vez los cinco roles y conservan 
 });
 test('una colisión de rol, un panel robado, permisos revocados y un borrador desactualizado no activan niveles', async t => {
     const h = communityGuild(t), mod = h.mod;
+    h.cfg.staffPolicy={mode:'off',admin:ids.role};
     const prepare = async who => {
         const first = await h.start(who, 'levels');
         let page = await h.click(who, first, 'Activar Niveles');
@@ -1010,4 +1015,27 @@ test('desactivar la IA por DM también cubre translate y support', async t => {
     assert.equal(calls.length, 0);
     assert.match(await h.send(h.normal, '>translate es hello'), /Traducción de prueba/);
     assert.equal(calls.length, 1);
+});
+
+test('designated Admin manages staff whitelist directly in setup and cannot change Admin designation',async t=>{
+    const h=harness(t);
+    h.role.permissions=new PermissionsBitField([P.Administrator]);
+    h.mod.permissions.add(P.Administrator);
+    h.store.guild(ids.guild).staffPolicy={mode:'off',admin:ids.role};
+    const root=(await pressSetup(h,h.mod)).payload;
+    const hierarchy=(await pressSetup(h,h.mod,setupControl(root,'Elige una función'),['staffpolicy'])).payload;
+    assert.ok(!JSON.stringify(hierarchy.components).includes('Elegir rol Admin'));
+    const page=(await pressSetup(h,h.mod,setupControl(hierarchy,'Whitelist'))).payload;
+    const add=setupControl(page,'Añadir usuario a whitelist');
+    const added=(await pressSetup(h,h.mod,add,[ids.member])).payload;
+    assert.match(added.content,/añadido/);
+    assert.deepEqual(h.store.guild(ids.guild).staffPolicy.whitelist,[ids.member]);
+    const remove=setupControl(added,'Retirar usuario (1–25)');
+    const removed=(await pressSetup(h,h.mod,remove,[ids.member])).payload;
+    assert.match(removed.content,/retirado/);
+    assert.deepEqual(h.store.guild(ids.guild).staffPolicy.whitelist,[]);
+    h.mod.roles.cache.clear();
+    const revoked=(await pressSetup(h,h.mod,add,[ids.member])).payload;
+    assert.match(revoked.content,/Solo el dueño/);
+    assert.deepEqual(h.store.guild(ids.guild).staffPolicy.whitelist,[]);
 });
