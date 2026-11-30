@@ -31,10 +31,10 @@ function bits(values,allowed=new Set(permissions)){
     if(!Array.isArray(values)||values.length>25||values.some(v=>!allowed.has(v)||!permissions.includes(v)))throw new UserError('Uno de los permisos no está permitido en este asistente.');
     return [...new Set(values)];
 }
-function validate(raw){
+function validate(raw,{builder=false}={}){
     if(!raw||typeof raw!=='object')throw new UserError('No entendí la solicitud.');
     if(raw.kind==='question'||raw.kind==='clarify')return {kind:raw.kind,message:typeof raw.message==='string'?raw.message.slice(0,500):'¿Qué nombre y permisos quieres?'};
-    if(raw.kind!=='plan'||!Array.isArray(raw.actions)||!raw.actions.length||raw.actions.length>6)throw new UserError('Puedo preparar hasta seis acciones compatibles por solicitud.');
+    if(raw.kind!=='plan'||!Array.isArray(raw.actions)||!raw.actions.length||raw.actions.length>(builder?40:6))throw new UserError(builder?'Máximo 40 acciones por estructura.':'Puedo preparar hasta seis acciones compatibles por solicitud.');
     if(raw.actions.some(a=>a?.type==='edit_role_permissions')&&raw.actions.length!==1)throw new UserError('Edita los permisos de un rol por solicitud para confirmar los cambios exactos.');
     const actions=raw.actions.map(a=>{
         if(!a||typeof a!=='object')throw new UserError('Acción inválida.');
@@ -47,15 +47,16 @@ function validate(raw){
         }
         if(a.type==='create_role'){
             const n=name(a.name);
-            if(/^(?:everyone|here|admin(?:istrador)?s?|owner|dueno)$/u.test(fold(n)))throw new UserError('No creo roles de autoridad administrativa con este asistente.');
-            return {type:a.type,name:n,permissions:bits(a.permissions,new Set(permissions.filter(k=>k!=='BanMembers')))};
+            if(/^(?:everyone|here|owner|dueno)$/u.test(fold(n))||(!builder||a.permissions?.length)&&/^(?:admin(?:istrador)?s?)(?:-\d+)?$/u.test(fold(n)))throw new UserError('No creo roles de autoridad administrativa con este asistente.');
+            if(a.color!==undefined&&(!builder||!Number.isInteger(a.color)||a.color<0||a.color>0xffffff))throw new UserError('Color inválido.');
+            return {type:a.type,name:n,permissions:bits(a.permissions,new Set(permissions.filter(k=>k!=='BanMembers'))),...(a.color!==undefined?{color:a.color}:{})};
         }
         if(a.type==='move_role'){
             if(!['above','below'].includes(a.direction))throw new UserError('Indica por encima o por debajo de qué rol.');
             return {type:a.type,role:selector(a.role),anchor:selector(a.anchor),direction:a.direction};
         }
         if(a.type==='create_channel'){
-            if(!['text','voice','category'].includes(a.channelType)||!['private','public'].includes(a.visibility))throw new UserError('Indica el tipo de canal y si es público o privado.');
+            if(!['text','voice','category'].includes(a.channelType)||!['private','public',...(builder?['readonly']:[])].includes(a.visibility))throw new UserError('Indica el tipo de canal y si es público o privado.');
             if(!Array.isArray(a.access)||a.access.length>8)throw new UserError('Indica los roles con acceso.');
             const access=a.access.map(r=>{
                 if(!r||typeof r!=='object')throw new UserError('Acceso de rol inválido.');
@@ -63,7 +64,7 @@ function validate(raw){
                 if(!p.includes('ViewChannel'))throw new UserError('Cada rol con acceso necesita Ver canal.');
                 return {role:selector(r.role),permissions:p};
             });
-            if(a.visibility==='public'&&access.length)throw new UserError('Para permisos por rol, usa un canal privado.');
+            if(['public','readonly'].includes(a.visibility)&&access.length)throw new UserError('Para permisos por rol, usa un canal privado.');
             if(a.channelType==='category'&&a.category)throw new UserError('Una categoría no puede contener otra categoría.');
             const topic=a.topic==null?'':a.topic;
             if(typeof topic!=='string'||topic.length>1000||a.channelType!=='text'&&topic)throw new UserError('Descripción válida solo para canales de texto.');
@@ -71,7 +72,7 @@ function validate(raw){
         }
         throw new UserError('La acción solicitada no está disponible en este asistente.');
     });
-    return {kind:'plan',actions};
+    return {kind:'plan',actions,...(builder?{builder:true}:{})};
 }
 const normalizeChannel=(n,t)=>t==='text'?n.toLowerCase().replace(/\s+/gu,'-'):n;
 function find(items,ref,kind){
@@ -109,8 +110,8 @@ async function inspect(ctx,plan,cfg){
             if(a.direction==='above'&&limit.some(x=>x.position<=anchor.position+1))throw new UserError('El movimiento alcanzaría un rol protegido.');
             a.role=r.id;a.anchor=anchor.id;
         }else{
-            if(!me.permissions.has([P.ManageChannels,P.ViewChannel,...(a.visibility==='private'?[P.ManageRoles,P.SendMessages,P.ReadMessageHistory]:[]),...a.access.flatMap(r=>r.permissions.map(k=>P[k]))]))throw new UserError('A Timmy le faltan permisos para crear el canal solicitado.');
-            if(a.visibility==='private'&&guild.roles.everyone.permissions.has(P.Administrator))throw new UserError('@everyone tiene Administrador; no puedo garantizar privacidad.');
+            if(!me.permissions.has([P.ManageChannels,P.ViewChannel,...(a.visibility!=='public'?[P.ManageRoles,P.SendMessages,P.ReadMessageHistory]:[]),...a.access.flatMap(r=>r.permissions.map(k=>P[k]))]))throw new UserError('A Timmy le faltan permisos para crear el canal solicitado.');
+            if(a.visibility!=='public'&&guild.roles.everyone.permissions.has(P.Administrator))throw new UserError('@everyone tiene Administrador; no puedo garantizar privacidad.');
             const n=normalizeChannel(a.name,a.channelType);
             if(channels.some(c=>fold(c.name)===fold(n))||categories.has(fold(n)))throw new UserError('Ya existe un canal o categoría con ese nombre: '+n);
             categories.set(fold(n),a.channelType);
@@ -134,7 +135,7 @@ async function inspect(ctx,plan,cfg){
 }
 function description(plan){
     const fmt=v=>/^\d{17,20}$/u.test(v)?'<@&'+v+'>':v;
-    return plan.actions.map(a=>a.type==='channel_access'?'Conceder a '+fmt(a.role)+' en <#'+a.channel+'>: '+conversation.display(a.permissions)+' · sin modificar otros permisos':a.type==='edit_role_permissions'?editor.describeEdit(a):a.type==='create_role'?'Crear rol **'+a.name+'**: '+(conversation.display(a.permissions)||'sin permisos adicionales'):a.type==='move_role'?'Mover '+fmt(a.role)+' '+(a.direction==='above'?'encima de ':'debajo de ')+fmt(a.anchor):'Crear '+({text:'canal de texto',voice:'canal de voz',category:'categoría'}[a.channelType])+' **'+a.name+'** ('+a.visibility+(a.visibility==='public'?' · hereda permisos':'')+')'+(a.category?' en '+a.category:'')+(a.topic?'\nTema: '+a.topic:'')+(a.access.length?'\nAcceso: '+a.access.map(r=>fmt(r.role)+': '+r.permissions.join(', ')).join('; '):'')).join('\n');
+    return plan.actions.map(a=>a.type==='channel_access'?'Conceder a '+fmt(a.role)+' en <#'+a.channel+'>: '+conversation.display(a.permissions)+' · sin modificar otros permisos':a.type==='edit_role_permissions'?editor.describeEdit(a):a.type==='create_role'?'Crear rol **'+a.name+'**: '+(conversation.display(a.permissions)||'sin permisos adicionales'):a.type==='move_role'?'Mover '+fmt(a.role)+' '+(a.direction==='above'?'encima de ':'debajo de ')+fmt(a.anchor):'Crear '+({text:'canal de texto',voice:'canal de voz',category:'categoría'}[a.channelType])+' **'+a.name+'** ('+a.visibility+(a.visibility==='public'?' · hereda permisos':a.visibility==='readonly'?' · solo lectura para @everyone (administradores y bot pueden escribir)':'')+')'+(a.category?' en '+a.category:'')+(a.topic?'\nTema: '+a.topic:'')+(a.access.length?'\nAcceso: '+a.access.map(r=>fmt(r.role)+': '+r.permissions.join(', ')).join('; '):'')).join('\n');
 }
 async function execute(ctx,plan,cfg){
     const {actor,me}=await inspect(ctx,plan,cfg),{guild}=ctx,createdRoles=new Map(),createdCategories=new Map(),done=[],roleResults=[];
@@ -148,7 +149,7 @@ async function execute(ctx,plan,cfg){
                 if(change.before!==change.after)await r.setPermissions(BigInt(change.after),'Timmy AI confirmado por '+ctx.user.id);
                 done.push('Permisos de <@&'+r.id+'> '+(change.before===change.after?'ya coinciden':'actualizados')+' · '+change.final);
             }else if(a.type==='create_role'){
-                const r=await guild.roles.create({name:a.name,permissions:a.permissions.map(k=>P[k]),mentionable:false,hoist:false,reason:'Timmy AI confirmado por '+ctx.user.id});
+                const r=await guild.roles.create({name:a.name,permissions:a.permissions.map(k=>P[k]),...(a.color!==undefined?{colors:{primaryColor:a.color}}:{}),mentionable:false,hoist:false,reason:'Timmy AI confirmado por '+ctx.user.id});
                 createdRoles.set(fold(a.name),r.id);roleResults.push({id:r.id,name:r.name});done.push('Rol '+r.name+' creado');
             }else if(a.type==='move_role'){
                 const roles=[...(await guild.roles.fetch()).values()],r=find(roles,a.role,'rol'),anchor=find(roles,a.anchor,'rol');
@@ -165,6 +166,10 @@ async function execute(ctx,plan,cfg){
                 if(a.visibility==='private')options.permissionOverwrites=[
                     {id:guild.id,type:OverwriteType.Role,deny:[P.ViewChannel]},
                     ...a.access.map(x=>({id:createdRoles.get(fold(x.role))||x.role,type:OverwriteType.Role,allow:x.permissions.map(k=>P[k])})),
+                    {id:me.id,type:OverwriteType.Member,allow:[P.ViewChannel,P.SendMessages,P.ReadMessageHistory]}
+                ];
+                if(a.visibility==='readonly')options.permissionOverwrites=[
+                    {id:guild.id,type:OverwriteType.Role,allow:[P.ViewChannel,P.ReadMessageHistory],deny:[P.SendMessages,P.CreatePublicThreads,P.CreatePrivateThreads,P.SendMessagesInThreads]},
                     {id:me.id,type:OverwriteType.Member,allow:[P.ViewChannel,P.SendMessages,P.ReadMessageHistory]}
                 ];
                 const ch=await guild.channels.create(options);
