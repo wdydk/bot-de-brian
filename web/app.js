@@ -473,3 +473,13 @@ if('serviceWorker' in navigator && window.isSecureContext)navigator.serviceWorke
   if((e.ctrlKey||e.metaKey)&&!e.altKey&&e.key.toLowerCase()==='k'&&!document.querySelector('dialog[open]')){e.preventDefault();open();}
  });
 })();
+
+;(()=>{
+ const top=document.querySelector('header.top'),nav=top?.querySelector('nav');
+ if(!top||!nav)return;
+ const toggle=document.createElement('button');toggle.type='button';toggle.className='tm-nav-toggle';toggle.textContent='Menú';nav.id='tm-main-nav';toggle.setAttribute('aria-controls',nav.id);toggle.setAttribute('aria-expanded','false');
+ top.insertBefore(toggle,nav);top.classList.add('tm-nav-enhanced');
+ const set=open=>{top.dataset.navOpen=String(open);toggle.setAttribute('aria-expanded',String(open));toggle.textContent=open?'Cerrar menú':'Menú';};
+ toggle.addEventListener('click',()=>set(top.dataset.navOpen!=='true'));nav.addEventListener('click',e=>{if(e.target.closest('a'))set(false);});top.addEventListener('keydown',e=>{if(e.key==='Escape'&&top.dataset.navOpen==='true'){set(false);toggle.focus();}});
+ set(false);
+})();
