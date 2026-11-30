@@ -103,7 +103,7 @@ class Assistant {
             throw new UserError('No pude interpretar la acción musical. Puedes usar los comandos >play, >queue o los botones del reproductor.');
         } finally { this.active--; }
     }
-    async ask(key, user, text, knowledge = '', draft = false, capabilities = '', attachments = []) {
+    async ask(key, user, text, knowledge = '', draft = false, capabilities = '', attachments = [], verifyAnswer) {
         if (attachments.length && !text?.trim()) text = 'Describe brevemente lo que ves y transcribe el texto legible de la imagen.';
         if (!text?.trim() || text.length > 4000) throw new UserError('Escribe una pregunta de hasta 4000 caracteres o adjunta una foto.');
         const identityAnswer = draft || attachments.length ? null : creatorReply(user, text);
@@ -151,6 +151,7 @@ class Assistant {
                 /(?:\b(?:listo|hecho)[,!:]|\b(?:ya|he)\s+(?:cambiado|ajustado|bajado|subido|puesto|pausado|reanudado|reproducido|detenido|saltado)|\b(?:volumen|volume)\s+(?:ajustado|cambiado|al\s+\d+)|\b(?:m[uú]sica|reproducci[oó]n)\s+(?:pausada|reanudada|detenida))/i.test(answer)) {
                 answer='No ejecuté ningún cambio desde esta respuesta. ¿Qué acción musical quieres que realice?';
             }
+            if (!draft && answer && typeof verifyAnswer === 'function') answer = verifyAnswer(answer);
             if (!answer) throw new UserError('No pude generar una respuesta. Prueba reformulando la pregunta.');
             if (!draft && (this.epochs.get(key) || 0) === epoch) this.history.set(key, [
                 ...history, { role: 'user', parts: [{ text }] },
