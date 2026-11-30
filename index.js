@@ -43,7 +43,7 @@ const { Studio } = require('./src/studio');
 const { installDesignCommands, sendGreeting } = require('./src/design-commands');
 
 const { openStore } = require('./src/persistence');
-const { rank, policyOf, savePolicy, installAudit, canConfigure } = require('./src/staff-policy');
+const { rank, policyOf, savePolicy, installAudit, canConfigure, roleIds } = require('./src/staff-policy');
 const { validateCustom, saveCustom } = require('./src/custom-commands');
 const { randomInt, randomUUID } = require('node:crypto');
 
@@ -547,7 +547,8 @@ function buildBot({ store, client, ai } = {}) {
         const [field,value,extra]=args, p=policyOf(store.guild(ctx.guild.id));
         if(!field||field==='list'||field==='whitelist'&&(!value||value==='list')) return privateReply(ctx,'Staff: '+(p.staff||'—')+' · Mod: '+(p.mod||'—')+' · Admin: '+(p.admin||'—')+' · Avisos: '+(p.channel||'—')+' · Modo: '+p.mode+' · Whitelist: '+(p.whitelist.join(', ')||'vacía'));
         let next;
-        if(['staff','mod','admin','channel'].includes(field)) next={[field]:idOf(value)};
+        if(['staff','mod','admin'].includes(field)) next={[field]:value==='off'?[]:args.slice(1).map(idOf)};
+        else if(field==='channel')next={channel:idOf(value)};
         else if(field==='mode') next={mode:value};
         else if(field==='minutes') next={minutes:value};
         else if(field==='whitelist'&&['add','remove'].includes(value)) {
