@@ -30,12 +30,13 @@ function channelRequest(text){
  const roles=[...text.matchAll(/<@&(\d{17,20})>/gu)].map(m=>m[1]);
  const channels=[...text.matchAll(/<#(\d{17,20})>/gu)].map(m=>m[1]);
  if(roles.length>1||channels.length>1)return null;
+ if(!roles.length&&!/\b(?:el|ese|dicho|este) rol\s+(?:a|en|al)\b/u.test(t))return null;
  if(!channels.length&&!/\b(?:este|actual) canal\b/u.test(t))return null;
  let permissions=[];
  if(/\b(?:ver|acceder|entrar)\b/u.test(t))permissions.push('ViewChannel');
  if(/\b(?:leer|historial)\b/u.test(t))permissions.push('ReadMessageHistory');
  if(/\b(?:escribir|enviar|mandar|hablar)\b/u.test(t))permissions.push('SendMessages');
- if(/\b(?:administrador|banear|expulsar|gestionar|eliminar|moderar|voz|adjuntar|reacciones)\b/u.test(t))return null;
+ if(/\b(?:administrador|banear|expulsar|gestionar|eliminar|moderar|voz|adjuntar|reacciones|solo|solamente|unicamente|exclusivamente)\b/u.test(t))return null;
  return {role:roles[0]||null,channel:channels[0]||null,permissions};
 }
 function createContext(){
