@@ -1,6 +1,21 @@
 'use strict';
 const {EmbedBuilder,escapeMarkdown}=require('discord.js');
 const styles={
+    'Roles de miembro modificados':[0x9a7cf4,'AUDITORÍA','Roles de miembro modificados'],
+    'Miembro actualizado':[0x4b8bff,'AUDITORÍA','Miembro actualizado'],
+    'Rol creado':[0x36c995,'AUDITORÍA','Rol creado'],
+    'Rol modificado':[0x9a7cf4,'AUDITORÍA','Rol modificado'],
+    'Rol eliminado':[0xe45565,'AUDITORÍA','Rol eliminado'],
+    'Canal creado':[0x36c995,'AUDITORÍA','Canal creado'],
+    'Canal modificado':[0x4b8bff,'AUDITORÍA','Canal modificado'],
+    'Canal eliminado':[0xe45565,'AUDITORÍA','Canal eliminado'],
+    'Permisos de canal añadidos':[0x9a7cf4,'AUDITORÍA','Permisos de canal añadidos'],
+    'Permisos de canal modificados':[0xf0a43a,'AUDITORÍA','Permisos de canal modificados'],
+    'Permisos de canal retirados':[0xe45565,'AUDITORÍA','Permisos de canal retirados'],
+    'Emoji creado':[0x36c995,'EXPRESIONES','Emoji creado'],
+    'Sticker creado':[0x36c995,'EXPRESIONES','Sticker creado'],
+    'Miembro baneado':[0xe45565,'AUDITORÍA','Miembro baneado'],
+    'Miembro expulsado':[0xe45565,'AUDITORÍA','Miembro expulsado'],
     'Limpieza':[0x4b8bff,'MODERACIÓN','Mensajes eliminados'],
     'Timeout':[0xf0a43a,'MODERACIÓN','Timeout aplicado'],
     'Timeout retirado':[0x36c995,'MODERACIÓN','Timeout retirado'],
@@ -42,7 +57,7 @@ function entity(guild,kind,value){
         return obj?.deleted?(name?'#'+clean(name,90)+' · ':'')+'ID '+id:(name?'#'+clean(name,90)+' · ':'')+'<#'+id+'>';
     }
     const role=guild.roles?.cache?.get(id),name=obj?.name||role?.name;
-    return (name?clean(name,90)+' · ':'')+'<@&'+id+'>';
+    return obj?.deleted?(name?clean(name,90)+' · ':'')+'ID '+id:(name?clean(name,90)+' · ':'')+'<@&'+id+'>';
 }
 function buildAuditLog(guild,title,data,now=new Date()){
     const [color,category,label]=Object.hasOwn(styles,title)?styles[title]:[0x7c83ff,'ACTIVIDAD',String(title||'Registro')];
