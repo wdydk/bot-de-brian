@@ -4,7 +4,7 @@ const {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, ChannelType,
     EmbedBuilder, MessageFlags, RoleSelectMenuBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder
 } = require('discord.js');
-const { canConfigure } = require('./staff-policy');
+const { canConfigure,roleIds } = require('./staff-policy');
 const { UserError } = require('./core');
 const { P } = require('./permissions');
 const { policyOf, savePolicy } = require('./staff-policy');
@@ -19,6 +19,7 @@ const sections = [
     {value:'tsb',label:'TSB Competitive',description:'Fases, árbitros, clasificación y combates'},
     { value: 'autorole', label: 'Autorrol de bienvenida', description: 'Entrega un rol automáticamente al entrar' },
     {value:'staffpolicy',label:'Jerarquía de Staff',description:'Staff, Mod, Admin, avisos y protección'},
+    {value:'serverpro',label:'Server Pro',description:'Copias, auditoría, historial y diagnóstico'},
     { value: 'tickets', label: 'Tickets', description: 'Categoría, equipo de soporte y panel publicado' },
     { value: 'greetings', label: 'Bienvenidas y despedidas', description: 'Revisa los canales y edita el diseño' },
     { value: 'assistant', label: 'Asistente', description: 'Activa la IA y revisa las fichas del servidor' }
@@ -112,11 +113,25 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
         rows.push(row(new ChannelSelectMenuBuilder().setCustomId(idFor(ctx,'tsb-ticketpanel')).setPlaceholder('Canal del panel').addChannelTypes(ChannelType.GuildText)));
         rows.push(row(new StringSelectMenuBuilder().setCustomId(idFor(ctx,'tsb-minphase')).setPlaceholder('Phase mínima para retar').addOptions([0,1,2,3,4].map(n=>({label:'Phase '+n+' o superior',value:String(n),default:n===(s.challengePhase??2)})))));
         rows.push(row(button(ctx,'tsb-publishpanel','Publicar panel',ButtonStyle.Success),button(ctx,'tsb','Volver'),close));
+    } else if (page === 'serverpro') {
+        card.setTitle('TIMMY MAX · Server Pro').setDescription([
+            '**Diagnóstico** — `/server serverpro check`',
+            '**Actividad Staff** — `/server serverpro staff 7` o `staff 30`',
+            '**Historial de usuario** — `>serverpro history @usuario`',
+            '**Diseñador:** `>serverpro design competitive`, `community` o `support` (vista previa y confirmación).',
+            '**Copias guardadas:** '+(cfg.serverBackups||[]).length+'/3',
+            '**Crear copia (Owner)** — `>serverpro backup create`',
+            '**Ver copias (Owner)** — `>serverpro backup list`',
+            '**Vista previa (Owner)** — `>serverpro backup preview ID`',
+            '**Seguridad Anti-Nuke:** '+(cfg.securityExpansion?.nuke?'Activa':'Desactivada'),
+            'Configura Anti-Nuke en el panel web. Los canales recuperados quedan privados para revisión; nunca se eliminan los actuales.'
+        ].join('\n'));
+        rows.push(row(button(ctx,'staffpolicy','Jerarquía'),button(ctx,'logs','Registros'),button(ctx,'home','Inicio'),close));
     } else if (page === 'staffpolicy') {
         const p=policyOf(cfg);
-        card.setTitle('Jerarquía de Staff').setDescription('Staff: '+roleName(p.staff)+' · Mod: '+roleName(p.mod)+' · Admin: '+roleName(p.admin)+'\nAvisos: '+channelName(p.channel)+'\nModo: '+p.mode+' · Timeout: '+p.minutes+' min\nEl dueño y el Admin designado pueden configurar Staff, Mod, avisos, sanciones y whitelist. Solo el dueño cambia el rol Admin.');
+        card.setTitle('Jerarquía de Staff').setDescription('Staff: '+(roleIds(p.staff).map(roleName).join(', ')||'—')+' · Mod: '+(roleIds(p.mod).map(roleName).join(', ')||'—')+' · Admin: '+(roleIds(p.admin).map(roleName).join(', ')||'—')+'\nAvisos: '+channelName(p.channel)+'\nModo: '+p.mode+' · Timeout: '+p.minutes+' min\nEl dueño y el Admin designado pueden configurar Staff, Mod, avisos, sanciones y whitelist. Solo el dueño cambia el rol Admin.');
         if(canConfigure(ctx.member,ctx.guild,cfg)) {
-            for(const [key,label] of [['staff','Staff'],['mod','Mod'],['admin','Admin']].filter(([key])=>key!=='admin'||ctx.user.id===ctx.guild.ownerId)) rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx,'staff-'+key)).setPlaceholder('Elegir rol '+label)));
+            for(const [key,label] of [['staff','Staff'],['mod','Mod'],['admin','Admin']].filter(([key])=>key!=='admin'||ctx.user.id===ctx.guild.ownerId)) rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx,'staff-'+key)).setPlaceholder('Elegir rol '+label).setMinValues(0).setMaxValues(10).setDefaultRoles(...roleIds(p[key]))));
             rows.push(row(new ChannelSelectMenuBuilder().setCustomId(idFor(ctx,'staff-channel')).setPlaceholder('Elegir canal de avisos').addChannelTypes(ChannelType.GuildText)));
             rows.push(row(button(ctx,'staff-audit','Solo avisos'),button(ctx,'staff-enforce','Sancionar'),button(ctx,'staff-off','Apagar'),button(ctx,'staffwhitelist','Whitelist'),button(ctx,'home','Inicio')));
         }else rows.push(row(button(ctx,'home','Inicio'),close));
@@ -191,7 +206,7 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
         if(/^staff-(staff|mod|admin|channel|audit|enforce|off)$/.test(action)) {
             const key=action.slice(6), p=policyOf(store.guild(guildId));
             if(!(['staff','mod','admin'].includes(key)&&i.isRoleSelectMenu() || key==='channel'&&i.isChannelSelectMenu() || ['audit','enforce','off'].includes(key)&&i.isButton())) throw new UserError('Control inválido.');
-            await savePolicy({store,guild:i.guild,member,next:['audit','enforce','off'].includes(key)?{mode:key}:{[key]:i.values[0]},expected:p.revision});
+            await savePolicy({store,guild:i.guild,member,next:['audit','enforce','off'].includes(key)?{mode:key}:{[key]:['staff','mod','admin'].includes(key)?i.values:i.values[0]},expected:p.revision});
             page='staffpolicy';notice='Jerarquía guardada.';
         }
         if(action==='staff-wl-add'||/^staff-wl-remove-(0|25)$/.test(action)){

@@ -2,10 +2,11 @@
 const { AuditLogEvent, ChannelType } = require('discord.js');
 const { UserError, ExpiringCache, Serial, idOf, integer } = require('./core');
 const { P } = require('./permissions');
+const roleIds=value=>Array.isArray(value)?value.filter(Boolean):value?[value]:[];
 const rank = (member, guild, policy) => {
     if (!member || !guild || policy?.mode === 'off' || !policy?.mode) return null;
     if (member.id === guild.ownerId) return 'owner';
-    for (const level of ['admin','mod','staff']) if (policy[level] && member.roles?.cache?.has(policy[level])) return level;
+    for (const level of ['admin','mod','staff']) if (roleIds(policy[level]).some(id=>member.roles?.cache?.has(id))) return level;
     return null;
 };
 const grants = {
@@ -24,12 +25,11 @@ function restriction(def, ctx) {
 }
 const defaults = () => ({mode:'off', staff:null,mod:null,admin:null,channel:null,minutes:10,whitelist:[],revision:0});
 function policyOf(cfg) { return {...defaults(), ...cfg.staffPolicy}; }
-function isProtected(cfg,id) { return ['staff','mod','admin'].some(k=>policyOf(cfg)[k]===id); }
+function isProtected(cfg,id) { return ['staff','mod','admin'].some(k=>roleIds(policyOf(cfg)[k]).includes(id)); }
 function canConfigure(member,guild,cfg) {
     if(!member||!guild)return false;
     if(member.id===guild.ownerId)return true;
-    const id=policyOf(cfg||{}).admin;
-    return Boolean(id&&id!==guild.id&&member.roles?.cache?.has(id)&&member.permissions?.has(P.Administrator));
+    return Boolean(member.permissions?.has(P.Administrator)&&roleIds(policyOf(cfg||{}).admin).some(id=>id!==guild.id&&member.roles?.cache?.has(id)));
 }
 async function savePolicy({store,guild,member,next,expected}) {
     const cfg=store.guild(guild.id), old=policyOf(cfg);
@@ -41,12 +41,13 @@ async function savePolicy({store,guild,member,next,expected}) {
     const p={...old,...next};
     if (!['off','audit','enforce'].includes(p.mode)) throw new UserError('Modo inválido.');
     p.minutes=integer(p.minutes,1,1440);
-    const ids=['staff','mod','admin'].map(k=>p[k]).filter(Boolean);
-    if (new Set(ids).size!==ids.length) throw new UserError('Selecciona tres roles diferentes.');
+    for(const level of ['staff','mod','admin']){const list=roleIds(p[level]);if(list.length>10||list.some(id=>typeof id!=='string'||!/^\d{17,20}$/.test(id)))throw new UserError('Máximo 10 roles válidos por nivel.');p[level]=list.length>1?list:list[0]||null;}
+    const ids=['staff','mod','admin'].flatMap(k=>roleIds(p[k]));
+    if (new Set(ids).size!==ids.length) throw new UserError('Selecciona roles diferentes para cada nivel.');
     const me=await guild.members.fetchMe({force:true});
     for(const level of ['staff','mod','admin']) {
-        if (!p[level]) continue;
-        const role=await guild.roles.fetch(idOf(p[level]));
+        for(const id of roleIds(p[level])){
+        const role=await guild.roles.fetch(idOf(id));
         if (!role || role.id===guild.id || role.managed) throw new UserError('Selecciona roles normales de este servidor.');
         if (level==='admin') {
             if (!role.permissions.has(P.Administrator)) throw new UserError('El rol Admin necesita el permiso nativo Administrador para abrir todo el panel.');
@@ -56,6 +57,7 @@ async function savePolicy({store,guild,member,next,expected}) {
         }
         const auto=[cfg.autorole,cfg.supportRole,cfg.birthday?.roleId,cfg.boosts?.roleId,cfg.verification?.roleId,cfg.verification?.removeRoleId,cfg.verification?.applicantRole,...Object.values(cfg.roleButtons||{}),...Object.values(cfg.levelRoles||{}),...Object.values(cfg.personalRoles||{})];
         if(auto.includes(role.id)) throw new UserError('No uses roles de soporte, autorrol, recompensas o botones como rangos de esta jerarquía.');
+        }
     }
     p.whitelist=[...new Set(p.whitelist||[])];
     if(p.whitelist.length>50 || p.whitelist.some(x=>!/^\d{17,20}$/.test(x))) throw new UserError('Whitelist: máximo 50 IDs de usuarios válidos.');
@@ -63,7 +65,7 @@ async function savePolicy({store,guild,member,next,expected}) {
         const ch=await guild.channels.fetch(idOf(p.channel));
         if(ch?.type!==ChannelType.GuildText || !ch.permissionsFor(me)?.has([P.ViewChannel,P.SendMessages])) throw new UserError('Timmy necesita acceso al canal de avisos.');
     }
-    if(p.mode!=='off' && (ids.length!==3 || !p.channel || !me.permissions.has(P.ViewAuditLog))) throw new UserError('Completa los tres roles, canal de avisos y permiso Ver registro de auditoría.');
+    if(p.mode!=='off' && (['staff','mod','admin'].some(k=>!roleIds(p[k]).length) || !p.channel || !me.permissions.has(P.ViewAuditLog))) throw new UserError('Completa los tres roles, canal de avisos y permiso Ver registro de auditoría.');
     if(p.mode==='enforce' && !me.permissions.has([P.ManageRoles,P.ModerateMembers])) throw new UserError('Para sancionar Timmy necesita Gestionar roles y Moderar miembros.');
     // Recheck the delegated authority immediately before persistence.
     if(member.id!==guild.ownerId){
@@ -114,7 +116,7 @@ function installAudit(client,store) {
             if(actor.permissions.has(P.Administrator) || !actor.manageable || !actor.moderatable || !me.permissions.has([P.ManageRoles,P.ModerateMembers])) {
                 await ch.send({content:'No apliqué sanción automática: permisos o jerarquía insuficientes. Revisión del dueño necesaria.',allowedMentions:{parse:[]}}); return;
             }
-            const removable=[p.staff,p.mod].filter(id=>id && actor.roles.cache.has(id));
+            const removable=[...roleIds(p.staff),...roleIds(p.mod)].filter(id=>actor.roles.cache.has(id));
             if(!removable.length || removable.some(id=>!guild.roles.cache.get(id)?.editable)) return;
             try {
                 // Timeout first: if it fails, do not remove roles.
@@ -127,4 +129,4 @@ function installAudit(client,store) {
         }).catch(e=>console.warn('[STAFF AUDIT]',e.code||e.name));
     });
 }
-module.exports={rank,restriction,policyOf,isProtected,canConfigure,savePolicy,auditAction,installAudit};
+module.exports={roleIds,rank,restriction,policyOf,isProtected,canConfigure,savePolicy,auditAction,installAudit};

@@ -14,7 +14,7 @@ function fixture() {
         const cache = new Map(ids.map(id=>[id,true]));
         return {id,guild,user:{bot:isBot},permissions:new PermissionsBitField([P.ManageRoles]),roles:{
             highest:{position,comparePositionTo:other=>position-other.position},cache,
-            add:async r=>cache.set(r.id,true)
+            add:async r=>cache.set(r.id,true),remove:async r=>cache.delete(r.id)
         }};
     };
     const actor=makeMember('actor',5,[adminId]), bot=makeMember('bot',10,[],true);
@@ -62,4 +62,19 @@ test('bulk role cancellation and changes after preview never assign roles', asyn
     role.permissions=new PermissionsBitField([P.SendMessages]);
     await assert.rejects(mgr.finish(ctx,next.token,false,async()=>{}),/rol cambió/);
     assert.equal(other.roles.cache.has(roleId),false);
+});
+
+test('bulk remove changes only members who actually hold the eligible role',async()=>{
+ const {mgr,ctx,other,already,actor,owner}=fixture();
+ actor.roles.cache.set(roleId,true);
+ owner.roles.cache.set(roleId,true);
+ const preview=await mgr.prepare(ctx,roleId,'remove');
+ assert.equal(preview.count,2);
+ assert.equal(already.roles.cache.has(roleId),true);
+ const result=await mgr.finish(ctx,preview.token,false,async()=>{});
+ assert.equal(result.removed,2);assert.equal(result.added,0);
+ assert.equal(already.roles.cache.has(roleId),false);
+ assert.equal(actor.roles.cache.has(roleId),false);
+ assert.equal(other.roles.cache.has(roleId),false);
+ assert.equal(owner.roles.cache.has(roleId),true);
 });

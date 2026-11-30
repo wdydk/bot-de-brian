@@ -1,0 +1,72 @@
+'use strict';
+const {UserError}=require('./core');
+const {spawn}=require('node:child_process');
+const path=require('node:path');
+const {AttachmentBuilder}=require('discord.js');
+let active=0;
+const {P}=require('./permissions');
+const {requireConfiguredAdmin}=require('./ai-role-actions');
+const {downloadAttachment}=require('./attachments');
+const png=Buffer.from('89504e470d0a1a0a','hex');
+const safeName=(type,n)=>type==='emoji'?typeof n==='string'&&/^[A-Za-z0-9_]{2,32}$/u.test(n):typeof n==='string'&&n.trim().length>=2&&n.length<=30&&!/[\r\n<>]/u.test(n);
+async function cdn(path,max){
+ const response=await fetch('https://cdn.discordapp.com/'+path,{redirect:'error',signal:AbortSignal.timeout(15000)});
+ if(!response.ok||!response.body){await response.body?.cancel();throw new UserError('No pude descargar ese emoji o sticker.');}
+ const chunks=[];let bytes=0;
+ for await(const chunk of response.body){bytes+=chunk.length;if(bytes>max)throw new UserError('La imagen excede el límite de Discord.');chunks.push(chunk);}
+ return Buffer.concat(chunks,bytes);
+}
+async function source(ctx,type,emoji){
+ const max=10*1024*1024;
+ const msg=ctx.source?.reference?.messageId?await ctx.source.fetchReference?.().catch(()=>null):null;
+ const original=msg?.guild?.id===ctx.guild.id&&msg.channelId===ctx.channel.id?msg:null;
+ const file=ctx.isSlash?ctx.source.options.getAttachment('imagen'):ctx.source.attachments?.first?.();
+ const attachment=file||original?.attachments?.first?.();
+ const matches=[...(String(emoji||original?.content||'').matchAll(/<(a?):[A-Za-z0-9_]{2,32}:(\d{17,20})>/gu))];
+ const sticker=ctx.source?.stickers?.first?.()||original?.stickers?.first?.();
+ if(emoji&&matches.length!==1)throw new UserError('Pega un solo emoji personalizado de Discord.');
+ if(emoji&&matches.length===1)return cdn('emojis/'+matches[0][2]+(matches[0][1]?'.gif':'.png'),max);
+ if(attachment)return downloadAttachment(attachment,max,'La imagen supera el límite de 10 MiB.');
+ if(matches.length===1)return cdn('emojis/'+matches[0][2]+(matches[0][1]?'.gif':'.png'),max);
+ if(sticker&&/^\d{17,20}$/u.test(sticker.id)&&[1,2,4].includes(sticker.format))return cdn('stickers/'+sticker.id+(sticker.format===4?'.gif':'.png'),max);
+ throw new UserError('Adjunta una imagen, pega un solo emoji personalizado o responde al mensaje que contiene el emoji o sticker PNG/APNG.');
+}
+function validate(type,bytes){
+ const isPNG=bytes.length>=24&&bytes.subarray(0,8).equals(png);
+ const gif=bytes.subarray(0,6).toString('ascii');
+ const jpg=bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
+ if(type==='emoji'){
+  if(!isPNG&&!jpg&&!['GIF87a','GIF89a'].includes(gif))throw new UserError('Emoji: utiliza PNG, JPG o GIF de hasta 256 KiB.');
+  if(bytes.length>256*1024)throw new UserError('Emoji: máximo 256 KiB.');
+  return;
+ }
+ if(!isPNG||bytes.readUInt32BE(16)!==320||bytes.readUInt32BE(20)!==320||bytes.length>512*1024)throw new UserError('Sticker: necesitas PNG/APNG de 320 × 320 y hasta 512 KiB. La conversión no produjo un sticker válido.');
+}
+function convert(bytes,type){
+ return new Promise((resolve,reject)=>{
+  const proc=spawn(process.env.PYTHON_PATH||'python3',[path.join(__dirname,'../scripts/expression-convert.py'),type],{stdio:['pipe','pipe','ignore'],timeout:12000,killSignal:'SIGKILL'});
+  let length=0;const chunks=[];const cap=type==='emoji'?256*1024:512*1024;
+  proc.stdin.on('error',()=>{});
+  proc.stdout.on('data',chunk=>{length+=chunk.length;if(length>cap)proc.kill('SIGKILL');else chunks.push(chunk);});
+  proc.once('error',()=>reject(new UserError('El convertidor de imágenes no está disponible. Revisa Python/Pillow en Railway.')));
+  proc.once('close',code=>{if(code!==0||!length||length>cap)return reject(new UserError('No pude convertir la imagen. Usa PNG, JPG, GIF o WebP; animaciones cortas y archivos de hasta 10 MiB.'));resolve(Buffer.concat(chunks,length));});
+  proc.stdin.end(bytes);
+ });
+}
+async function create(ctx,cfg,type,name,emoji,log){
+ if(!safeName(type,name))throw new UserError(type==='emoji'?'Nombre de emoji: 2–32 letras, números o guiones bajos.':'Nombre de sticker: 2–30 caracteres.');
+ await requireConfiguredAdmin(ctx,typeof cfg==='function'?cfg():cfg);
+ const me=await ctx.guild.members.fetchMe({force:true});
+ const permission=P.CreateGuildExpressions??P.ManageGuildExpressions;
+ if(!permission||!me.permissions.has(permission))throw new UserError('Timmy necesita Crear expresiones del servidor.');
+ if(active>=2)throw new UserError('Hay dos conversiones en curso. Intenta nuevamente.');
+ active++;
+ let bytes;
+ try{bytes=await convert(await source(ctx,type,emoji),type);validate(type,bytes);}finally{active--;}
+ await requireConfiguredAdmin(ctx,typeof cfg==='function'?cfg():cfg);
+ const reason='Timmy: expresión solicitada por '+ctx.user.id;
+ const result=type==='emoji'?await ctx.guild.emojis.create({attachment:bytes,name,reason}):await ctx.guild.stickers.create({file:new AttachmentBuilder(bytes,{name:'sticker.png'}),name,tags:'smile',description:'Importado con Timmy Max',reason});
+ await log(ctx.guild,type==='emoji'?'Emoji creado':'Sticker creado',{actor:ctx.user,channel:ctx.channel,detail:result.name+' · '+result.id});
+ return ctx.reply({content:type==='emoji'?'✅ Emoji creado: '+result.toString():'✅ Sticker creado: '+result.name+'. Encuéntralo en los stickers del servidor.',allowedMentions:{parse:[]}});
+}
+module.exports={create,validate,safeName};

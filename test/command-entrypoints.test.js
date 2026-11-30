@@ -15,7 +15,7 @@ const { toneBuffer } = require('../src/music');
 const G='110000000000000001', OWNER='210000000000000001', OTHER='210000000000000002', BOT='210000000000000003';
 const CHANNEL='310000000000000001', CATEGORY='310000000000000002', VOICE='310000000000000003', ROLE='410000000000000001';
 const SPOTIFY='https://open.spotify.com/intl-es/track/5DdWTn9Snp801vg4bm0EXP?si=prueba';
-const SUPPORT='410000000000000002', ANNOUNCEMENTS='310000000000000004';
+const SUPPORT='410000000000000002', ADMIN='410000000000000003', ANNOUNCEMENTS='310000000000000004';
 const avatar='https://cdn.discordapp.com/embed/avatars/0.png';
 const noop=async()=>{};
 
@@ -39,10 +39,14 @@ function fixture(t) {
     const store=new Store(directory);
     prepareAudio(directory);
     const replies=[], messages=new Collection();
+    const imageUrl='https://cdn.discordapp.com/attachments/'+CHANNEL+'/510000000000000001/test.png';
+    const imageBytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=','base64');
+    const attachment={id:'510000000000000001',url:imageUrl,size:imageBytes.length};
     let now=Date.now(), sequence=0;
     t.mock.method(Date,'now',()=>now);
     t.mock.method(globalThis,'fetch',async input=>{
         const url=String(input);
+        if(url===imageUrl)return new Response(imageBytes);
         if(url==='https://users.roblox.com/v1/users/42')return Response.json({id:42,name:'Test',displayName:'Test'});
         if(url==='https://friends.roblox.com/v1/users/42/friends/count')return Response.json({count:3});
         throw Error('Unexpected HTTP request in command test');
@@ -74,7 +78,10 @@ function fixture(t) {
     guild.members={me:bot,fetchMe:async()=>bot,fetch:async value=>members.get(value?.user||value),ban:noop};
     guild.presences={cache:new Collection([[OWNER,{activities:[{name:'Spotify',type:ActivityType.Listening,details:'Tono',state:'Prueba'}]}]])};
     const role={id:ROLE,guild,name:'Voluntario',position:5,editable:true,permissions:new PermissionsBitField()};
-    guild.roles={cache:new Collection([[ROLE,role],[SUPPORT,{...role,id:SUPPORT,name:'Soporte'}]]),fetch:async id=>guild.roles.cache.get(id)};
+    guild.roles={cache:new Collection([[ROLE,role],[SUPPORT,{...role,id:SUPPORT,name:'Soporte'}],[ADMIN,{...role,id:ADMIN,name:'Admin designado',position:80,permissions:new PermissionsBitField(['Administrator'])}]]),fetch:async id=>id?guild.roles.cache.get(id):guild.roles.cache};
+    owner.roles.cache.set(ADMIN,guild.roles.cache.get(ADMIN));
+    guild.emojis={create:async data=>({id:'510000000000000002',name:data.name,toString:()=>'<:prueba:510000000000000002>'})};
+    guild.stickers={create:async data=>({id:'510000000000000003',name:data.name})};
     const text={id:CHANNEL,guildId:G,guild,type:ChannelType.GuildText,name:'pruebas',send,sendTyping:noop,isThread:()=>false,
         isTextBased:()=>true,permissionsFor:m=>m.permissions,bulkDelete:async n=>({size:n}),setRateLimitPerUser:noop,
         permissionOverwrites:{cache:new Collection(),async edit(id,{SendMessages}){
@@ -95,6 +102,7 @@ function fixture(t) {
     app.music.legacyLocal=true; // Historical audio compatibility is tested explicitly.
     const cfg=store.guild(G);
     cfg.prefix='!';
+    cfg.staffPolicy.admin=ADMIN;
     cfg.levels.enabled=true;
     cfg.temporaryVoice={[VOICE]:{owner:OWNER,category:CATEGORY}};
     cfg.warnings[OTHER]=[{id:'previa',reason:'Ejemplo',moderator:OWNER}];
@@ -119,16 +127,16 @@ function fixture(t) {
             const options={
                 get(key){const i=definition.params.findIndex(p=>p.name===key);if(i<0||values[i]===undefined)return null;
                     return {value:definition.params[i].type===4?Number(values[i]):values[i]};},
-                getSubcommandGroup:()=>'fakepermissions',getSubcommand:()=>name==='tsb'?'score':'list',getRole:()=>null,getString:key=>name==='tsb'?({resultado:values[2],nota:values[3]}[key]??null):null,getUser:key=>({id:key==='jugador_a'?values[0]:values[1]}),getAttachment:()=>null
+                getSubcommandGroup:()=>'fakepermissions',getSubcommand:()=>name==='tsb'?'score':grouped.has(name)?name:'list',getRole:()=>null,getString:key=>name==='tsb'?({resultado:values[2],nota:values[3]}[key]??null):null,getUser:key=>({id:key==='jugador_a'?values[0]:values[1]}),getAttachment:()=>['stealemoji','stealsticker'].includes(name)?attachment:null
             };
-            const interaction={guild,guildId:G,channel:text,channelId:CHANNEL,user:actor.user,member:actor,commandName:name,
+            const interaction={guild,guildId:G,channel:text,channelId:CHANNEL,user:actor.user,member:actor,commandName:grouped.has(name)?'server':name,
                 isButton:()=>false,isChatInputCommand:()=>true,options,editReply:send,followUp:send,reply:send,
                 async deferReply(options){this.deferred=true;this.ephemeral=Boolean(options.flags);}};
             await client.listeners('interactionCreate')[0](interaction);
             assert.equal(interaction.deferred,true,name);
         }else{
             const content=surface==='bare' ? raw : '>'+name+' '+(raw??values.join(' '));
-            await client.listeners('messageCreate')[0]({guild,channel:text,member:actor,author:actor.user,content,attachments:new Collection()});
+            await client.listeners('messageCreate')[0]({guild,channel:text,member:actor,author:actor.user,content,attachments:new Collection(['stealemoji','stealsticker'].includes(name)?[[attachment.id,attachment]]:[])});
         }
         return replies;
     }
@@ -167,7 +175,9 @@ test('a single shared link reaches the play handler once in the music channel', 
     assert.deepEqual(played,[audius,SPOTIFY]);
 });
 
+const grouped=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro']);
 const inputs={
+    stealemoji:['prueba'],stealsticker:['prueba'],serverpro:['check'],
     help:['play'],official:['plan'],levelmessage:['view'],boostmessage:['view'],ask:['¿Qué es una playlist?'],
     cumple:['31/12'],giveaway:[CHANNEL,'5 horas','premio','1'],staffconfig:['list'],
     customcmd:['text saludo Hola'],dado:['6'],'8ball':['¿Jugamos?'],vc:['limit 3'],socialconfig:['on'],
@@ -193,7 +203,8 @@ for(const surface of ['prefix','slash']){
         const values={...inputs};
         const names=[...app.commands.keys()].filter(n=>!musicOrder.includes(n)).concat(musicOrder);
         assert.equal(new Set(names).size,app.commands.size);
-        assert.deepEqual(app.slashDefinitions().map(d=>d.name),[...app.commands.keys()].filter(n=>n!=='audiotest').concat('tsb'));
+        assert.deepEqual(app.slashDefinitions().map(d=>d.name),[...app.commands.keys()].filter(n=>n!=='audiotest'&&!grouped.has(n)).concat('tsb','server'));
+        assert.deepEqual(new Set(app.slashDefinitions().find(d=>d.name==='server').options.map(o=>o.name)),grouped);
         for(const name of names.filter(n=>surface!=='slash'||n!=='audiotest')){
             if(name==='close'||name==='transcript')store.data.tickets[CHANNEL]={guildId:G,ownerId:OWNER};
             if(name==='join')delete store.data.tickets[CHANNEL];

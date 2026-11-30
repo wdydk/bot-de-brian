@@ -26,17 +26,18 @@ class SecurityExpansion{
  }
  async audit(entry,guild,botId){
   const cfg=this.store.guild(guild.id),p=settings(cfg),now=this.clock();
-  const kinds=new Map([[AuditLogEvent.ChannelDelete,'eliminación de canal'],[AuditLogEvent.RoleDelete,'eliminación de rol'],[AuditLogEvent.MemberBanAdd,'baneo'],[AuditLogEvent.MemberKick,'expulsión'],[AuditLogEvent.WebhookCreate,'creación de webhook'],[AuditLogEvent.WebhookUpdate,'edición de webhook'],[AuditLogEvent.WebhookDelete,'eliminación de webhook'],[AuditLogEvent.RoleUpdate,'cambio de permisos de rol'],[AuditLogEvent.ChannelOverwriteCreate,'creación de permisos de canal'],[AuditLogEvent.ChannelOverwriteUpdate,'cambio de permisos de canal'],[AuditLogEvent.ChannelOverwriteDelete,'eliminación de permisos de canal']]);
+  const kinds=new Map([[AuditLogEvent.ChannelCreate,'creación de canal'],[AuditLogEvent.RoleCreate,'creación de rol'],[AuditLogEvent.BotAdd,'incorporación de bot'],[AuditLogEvent.ChannelDelete,'eliminación de canal'],[AuditLogEvent.RoleDelete,'eliminación de rol'],[AuditLogEvent.MemberBanAdd,'baneo'],[AuditLogEvent.MemberKick,'expulsión'],[AuditLogEvent.WebhookCreate,'creación de webhook'],[AuditLogEvent.WebhookUpdate,'edición de webhook'],[AuditLogEvent.WebhookDelete,'eliminación de webhook'],[AuditLogEvent.RoleUpdate,'cambio de permisos de rol'],[AuditLogEvent.ChannelOverwriteCreate,'creación de permisos de canal'],[AuditLogEvent.ChannelOverwriteUpdate,'cambio de permisos de canal'],[AuditLogEvent.ChannelOverwriteDelete,'eliminación de permisos de canal']]);
   const kind=kinds.get(entry.action);
   if(!kind||!entry.id||!entry.executorId||!Number.isFinite(entry.createdTimestamp)||Math.abs(now-entry.createdTimestamp)>120000||this.seen.get(guild.id+':'+entry.id))return;
   this.seen.set(guild.id+':'+entry.id,true);
   if(entry.executorId===botId||entry.executorId===guild.ownerId||cfg.staffPolicy?.whitelist?.includes(entry.executorId)||!p.nuke)return;
   if(entry.action===AuditLogEvent.RoleUpdate&&!entry.changes?.some(x=>x.key==='permissions'))return;
   const key=guild.id+':'+entry.executorId,rows=(this.windows.get(key)||[]).filter(x=>now-x.at<60000);rows.push({at:now,kind});this.windows.set(key,rows.slice(-20));
-  if(rows.length<p.threshold||this.alerts.get(key))return;
+  const elevated=entry.action===AuditLogEvent.RoleUpdate&&entry.changes?.some(x=>{if(x.key!=='permissions')return false;try{const old=BigInt(x.old??0),next=BigInt(x.new??0);const mask=[P.Administrator,P.ManageRoles,P.ManageChannels,P.ManageWebhooks,P.BanMembers,P.ManageGuild].reduce((a,b)=>a|b,0n);return Boolean((next&~old)&mask);}catch{return false;}});
+  if((rows.length<p.threshold&&!elevated)||this.alerts.get(key))return;
   this.alerts.set(key,true);
-  this.safeRecord(guild.id,entry.executorId,entry.targetId||'', 'audit-alert','Umbral de acciones administrativas observado: '+rows.length+' en 60 segundos. Revisión humana requerida.',entry.id);
-  await this.log(guild,'Anti-Nuke · revisión necesaria','Actor registrado: '+entry.executorId+' · '+rows.length+' acciones en 60 s. No se aplicó sanción automática.');
+  this.safeRecord(guild.id,entry.executorId,entry.targetId||'', 'audit-alert',(elevated?'Concesión de permisos sensibles detectada. ':'Umbral de acciones administrativas observado: '+rows.length+' en 60 segundos. ')+'Revisión humana requerida.',entry.id);
+  await this.log(guild,'Anti-Nuke · revisión necesaria',{actor:entry.executorId,detail:(elevated?'Concesión de permisos sensibles. ':rows.length+' acciones en 60 s. ')+'No se aplicó sanción automática.',auditId:entry.id+':alert'});
  }
  async configure(guild,member,form){
   if(member.id!==guild.ownerId)throw new UserError('Solo el dueño configura seguridad.');

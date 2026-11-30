@@ -8,7 +8,7 @@ async function validateRole(guild,cfg,role,me){
     safeRole(role,me);
     guardCommunityRole(role,{...cfg,delegatedRoles:cfg.delegatedRoles||{}});guardEarnedRole(role,cfg);
     if(role.permissions.bitfield!==0n)throw new UserError('El rol '+role.name+' debe tener cero permisos.');
-    const reserved=[cfg.supportRole,cfg.autorole,cfg.tsb?.refereeRole,...Object.values(cfg.staffPolicy||{})];
+    const reserved=[cfg.supportRole,cfg.autorole,cfg.tsb?.refereeRole,...Object.values(cfg.staffPolicy||{}).flat()];
     if(reserved.includes(role.id))throw new UserError('Un rol competitivo no puede ser un rol de administración o soporte.');
     if(guild.channels.cache.some(ch=>ch.permissionOverwrites?.cache.get(role.id)?.allow.bitfield>0n))throw new UserError('El rol '+role.name+' concede acceso a canales. Retira esos permisos primero.');
 }
