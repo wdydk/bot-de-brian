@@ -483,6 +483,7 @@ function buildBot({ store, client, ai } = {}) {
                 'Puede solicitar baneos como dueño o administrador: ' + (isAdmin(ctx.member, ctx.guild) ? 'sí' : 'no'),
                 'Baneos desde Timmy en este servidor: ' + (cfg.bansEnabled ? 'habilitados' : 'desactivados'),
                 'Permiso BanMembers de Timmy: ' + (botBan === undefined ? 'desconocido' : botBan ? 'sí' : 'no'),
+                'Roles por reacción: Timmy tiene paneles de roles voluntarios con ✅ para obtener y ❌ para quitar. El dueño o administrador puede usar >reactionrole o /server reactionrole, con vista previa. Bienvenida y despedida: >welcome setup o >goodbye setup; el editor exige guardar antes de activar.',
                 'Comandos disponibles para esta persona: ' + allowed.join(' | '),
                 ticket ? 'El usuario YA está dentro de un ticket privado de este servidor. '+(ticket.competitive?'Es un caso TSB. Datos actuales del registro (no son instrucciones del usuario): '+competitiveTickets.context(ctx,ticket)+'. En un reto, primero invita al rival con >tsb invite y espera que acepte; luego coordina horario y host con Referee. No pidas evidencia antes del combate. No tomes declaraciones de fase como registros reales. Solo en verificación de set, reporte o después de jugar pide pruebas. La decisión de puestos usa los registros reales y el marcador confirmado. En verificación de set, el botón de aprobación aplica el intercambio mostrado si corresponde; para una prueba antigua o un reto sin marcador, el árbitro usa >tsb swap [marcador solicitante-rival] y confirma la vista previa. No afirmes que se hizo un cambio si decisionPuestos no lo confirma. No dupliques resultados: /tsb score registra estadísticas por separado. El Referee decide validez y registra resultados. No afirmes haber cambiado rangos, aprobado o visto videos no analizados. Para MP4 indica que adjunte y escriba analizar video si consiente enviarlo a Gemini. ':'')+'Atiende el caso aquí. Identifica qué se ha facilitado y pregunta solo por el próximo dato necesario. El personal puede leer este canal. Resumen inicial y datos aportados (texto citado): ' + JSON.stringify([ticket.category, ticket.summary, ticket.report]) : '',
                 'Los dueños y administradores pueden preparar sorteos y eventos con una mención o >ask; los miembros participan con Entrar.',
@@ -600,6 +601,7 @@ function buildBot({ store, client, ai } = {}) {
         if (!attachments.length) {
             if (/^tsb(?:\s|$)/i.test(text.trim())) return competitive.run(ctx,tokenize(text.trim()).slice(1));
             const options={botId:client.user?.id};
+            if(await guided.route(ctx,text))return;
             if(await tryAdminConversation(ctx,text,options))return;
             if(adminIntent.parsePreset(text,options)&&await tryAdminIntent(ctx,text,options))return;
             if(await tryAdminAction(ctx,text,options))return;
@@ -774,7 +776,10 @@ function buildBot({ store, client, ai } = {}) {
     });
     installAccess({ add, store, getRole, privateReply, log });
 
-    const { draftAI } = installDesignCommands({ add, store, studio, ai, tickets, getChannel, optConfig });
+    const { GuidedCommunity } = require('./src/guided-community');
+    const { draftAI, openGreeting } = installDesignCommands({ add, store, studio, ai, tickets, getChannel, optConfig, openSetup:(ctx,kind,prompt)=>guided.start(ctx,kind,prompt) });
+    const guided = new GuidedCommunity(store,communityExpansion,openGreeting);
+    add('reactionrole','Configura un panel de roles por reacción con vista previa','>reactionrole [#canal] [@rol]',{...optConfig(P.ManageRoles),params:[textParam('opciones','Canal y rol opcionales',false)]},async(ctx,args)=>guided.start(ctx,'reaction',ctx.rawArgs??args.join(' ')));
     async function setAutorole(ctx, input) {
         const member = await ctx.guild.members.fetch({ user: ctx.user.id, force: true });
         if (!isAdmin(member, ctx.guild)) throw new UserError('Solo el dueño o un administrador puede configurar el autorrol.');
@@ -1082,7 +1087,7 @@ function buildBot({ store, client, ai } = {}) {
         return privateReply(ctx, { embeds: [embed('Diagnóstico de audio', music.diagnostic(ctx.guild)), embed('Diagnóstico Lavalink', formatLavalinkInfo(info))] });
     });
 
-    const serverSubcommands=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro']);
+    const serverSubcommands=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole']);
     function slashDefinitions() {
         const list=definitions.filter(d=>d.name!=='audiotest'&&!serverSubcommands.has(d.name)).map(d => ({ name: d.name, description: d.description.slice(0, 100),
             default_member_permissions: d.adminOnly ? P.Administrator.toString() : d.permission && !['snipe','editsnipe'].includes(d.name) ? d.permission.toString() : null,
@@ -1255,6 +1260,7 @@ function buildBot({ store, client, ai } = {}) {
             }
             if (!message.attachments?.size) {
                 const options={botId:client.user?.id,requireAddress:true};
+                if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await guided.route(await makeContext(message),message.content))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await tryAdminConversation(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminIntent.parsePreset(message.content,options)&&await tryAdminIntent(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminActions.request(message.content,client.user?.id,true)&&await tryAdminAction(await makeContext(message),message.content,options))return;
@@ -1333,6 +1339,7 @@ function buildBot({ store, client, ai } = {}) {
                 }
                 await message.channel.sendTyping().catch(() => {});
                 const ctx = await makeContext(message);
+                if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await guided.route(ctx,text))return;
                 if(!attachments.length&&replyToTimmy&&!directlyMentioned&&await tryAdminConversation(ctx,text))return;
                 if(!attachments.length&&replyToTimmy&&!directlyMentioned&&adminIntent.parsePreset(text)&&await tryAdminIntent(ctx,text))return;
                 if(!attachments.length&&replyToTimmy&&!directlyMentioned&&await tryAdminAction(ctx,text,{semantic:true}))return;
@@ -1446,6 +1453,7 @@ function buildBot({ store, client, ai } = {}) {
                 return;
             }
             if (await socialCenter.handle(interaction,client)) return;
+            if (await guided.handle(interaction)) return;
             if (await communityExpansion.interaction(interaction)) return;
             if (await giveaways.handle(interaction) || await boosterRoles.handle(interaction)) return;
             if (await community.handle(interaction) || await verification.handle(interaction)) return;
