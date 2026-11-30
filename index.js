@@ -543,7 +543,7 @@ function buildBot({ store, client, ai } = {}) {
     add('ask', 'Pregunta a Timmy sobre texto o fotos', '>ask [pregunta] [foto adjunta]', {
         guild: false, aliases: ['ia'], category: 'IA', params: [
             textParam('pregunta', 'Tu consulta (no compartas claves)', false),
-            { type: 11, name: 'imagen', description: 'Foto que quieres consultar con Gemini (JPG, PNG o WebP)', required: false }
+            { type: 11, name: 'imagen', description: 'Foto que quieres consultar con la IA (JPG, PNG o WebP)', required: false }
         ]
     }, async (ctx, args) => {
         const attachments = ctx.isSlash ? [ctx.source.options.getAttachment('imagen')].filter(Boolean) : messageFiles(ctx.source);
@@ -698,8 +698,8 @@ function buildBot({ store, client, ai } = {}) {
     });
     add('privacy', 'Qué recuerda Timmy y durante cuánto tiempo', '>privacy', { guild: false, category: 'IA', private: true }, async ctx =>
         ctx.reply({ embeds: [embed('Tu privacidad en Timmy', [
-            '**💬 Conversación con IA**\nGemini recibe tu pregunta y hasta 6 turnos tuyos con Timmy en este chat. En un servidor también recibe sus fichas de información.',
-            '**📷 Fotos**\nAl escribir por DM, mencionarme o usar ask, las fotos de tu consulta se envían a Gemini en ese turno. En tickets, usa una mención o ask para compartir fotos con la IA.',
+            '**💬 Conversación con IA**\nEl proveedor de IA configurado (OpenAI o Gemini) recibe tu pregunta y hasta 6 turnos tuyos con Timmy en este chat. En un servidor también recibe sus fichas de información.',
+            '**📷 Fotos**\nAl escribir por DM, mencionarme o usar ask, las fotos de tu consulta se envían al proveedor de IA configurado en ese turno. En tickets, usa una mención o ask para compartir fotos con la IA.',
             '**🧠 Memoria del chat**\nEl historial de IA guarda solo texto, incluida mi respuesta sobre la foto. Caduca tras 2 horas sin uso o al reiniciar. Puedes borrarlo con `>forget`.',
             '**📝 Reglas y notas**\nUn administrador puede guardar frases y respuestas para este servidor. Timmy compara los mensajes de chat con esas reglas localmente. Las reglas duran hasta que se quitan.',
             '**🎫 Tickets y moderación**\nLas transcripciones de tickets son privadas. El administrador decide cuánto conservarlas. Si se activa snipe, el staff autorizado puede consultar texto durante 5 minutos.'
