@@ -52,7 +52,7 @@ async function restoreMissing(guild,saved,actor){
  for(const r of d.missingRoles){
   const bits=new PermissionsBitField(BigInt(r.permissions));
   if(bits.any(dangerous)||!me.permissions.has(bits)||entries(roles).some(x=>x.name===r.name)){result.skipped.push('Rol '+r.name+' (privilegiado, duplicado o sin permisos)');continue;}
-  try{const next=await guild.roles.create({name:r.name,permissions:bits,color:r.color,hoist:r.hoist,mentionable:r.mentionable,reason:'Restauración estructural por '+actor});roleMap.set(r.id,next.id);result.created.push('Rol '+r.name);}catch{result.skipped.push('Rol '+r.name+' (Discord rechazó la creación)');}
+  try{const next=await guild.roles.create({name:r.name,permissions:[],color:r.color,hoist:r.hoist,mentionable:r.mentionable,reason:'Restauración estructural por '+actor});roleMap.set(r.id,next.id);result.created.push('Rol '+r.name+' (sin permisos; revisar)');}catch{result.skipped.push('Rol '+r.name+' (Discord rechazó la creación)');}
  }
  for(const c of [...d.missingChannels].sort((a,b)=>(a.type===ChannelType.GuildCategory?0:1)-(b.type===ChannelType.GuildCategory?0:1)||a.position-b.position)){
   if(![ChannelType.GuildText,ChannelType.GuildVoice,ChannelType.GuildCategory].includes(c.type)||c.parentId&&!channelMap.has(c.parentId)||entries(channels).some(x=>x.name===c.name&&x.type===c.type)){result.skipped.push('Canal '+c.name+' (tipo, categoría o duplicado)');continue;}
@@ -67,7 +67,7 @@ async function restoreMissing(guild,saved,actor){
   }
   // Preserve only explicit access rules. New private category membership may have changed.
   if(!valid){result.skipped.push('Canal '+c.name+' (permisos requieren revisión)');continue;}
-  try{const next=await guild.channels.create({name:c.name,type:c.type,parent:c.parentId?channelMap.get(c.parentId):undefined,permissionOverwrites:overwrites,...(c.type===ChannelType.GuildText?{topic:c.topic,nsfw:c.nsfw,rateLimitPerUser:c.rateLimitPerUser}:{}),reason:'Restauración estructural por '+actor});channelMap.set(c.id,next.id);result.created.push('Canal '+c.name);}catch{result.skipped.push('Canal '+c.name+' (Discord rechazó la creación)');}
+  try{const next=await guild.channels.create({name:c.name,type:c.type,parent:c.parentId?channelMap.get(c.parentId):undefined,permissionOverwrites:[{id:guild.id,type:0,deny:[P.ViewChannel]},{id:me.id,type:1,allow:[P.ViewChannel]}],...(c.type===ChannelType.GuildText?{topic:c.topic,nsfw:c.nsfw,rateLimitPerUser:c.rateLimitPerUser}:{}),reason:'Restauración estructural por '+actor});channelMap.set(c.id,next.id);result.created.push('Canal '+c.name+' (privado; revisar acceso)');}catch{result.skipped.push('Canal '+c.name+' (Discord rechazó la creación)');}
  }
  return result;
 }
@@ -108,7 +108,7 @@ function installServerPro({add,store,log,privateReply}){
    if(action==='export')return privateReply(ctx,{files:[new AttachmentBuilder(Buffer.from(JSON.stringify(saved,null,2)),{name:'timmy-backup-'+saved.id+'.json'})]});
    if(action==='preview'){
     const d=diff(saved,await guild.roles.fetch(),await guild.channels.fetch());
-    return card('Vista previa de restauración','Roles faltantes: '+d.missingRoles.length+'\nCanales faltantes: '+d.missingChannels.length+'\nRoles modificados: '+d.changedRoles.length+'\nCanales renombrados o movidos: '+d.changedChannels.length+'\nSolo se recrean elementos faltantes compatibles. No se sobrescriben elementos actuales.\nPara confirmar: >serverpro backup restore '+saved.id+' CONFIRMAR');
+    return card('Vista previa de restauración','Roles faltantes: '+d.missingRoles.length+'\nCanales faltantes: '+d.missingChannels.length+'\nRoles modificados: '+d.changedRoles.length+'\nCanales renombrados o movidos: '+d.changedChannels.length+'\nSolo se recrean elementos faltantes compatibles. Los roles se recrean sin permisos y los canales se recrean privados para que el dueño revise sus permisos antes de abrirlos. No se sobrescriben elementos actuales.\nPara confirmar: >serverpro backup restore '+saved.id+' CONFIRMAR');
    }
    if(action==='restore'&&confirm==='CONFIRMAR'){
     const fresh=await guild.members.fetch({user:ctx.user.id,force:true});assertOwner(fresh,guild);
