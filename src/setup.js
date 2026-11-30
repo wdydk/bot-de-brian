@@ -2,7 +2,7 @@
 
 const {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, ChannelType,
-    EmbedBuilder, MessageFlags, RoleSelectMenuBuilder, StringSelectMenuBuilder
+    EmbedBuilder, MessageFlags, RoleSelectMenuBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder
 } = require('discord.js');
 const { canConfigure } = require('./staff-policy');
 const { UserError } = require('./core');
@@ -114,12 +114,18 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
         rows.push(row(button(ctx,'tsb-publishpanel','Publicar panel',ButtonStyle.Success),button(ctx,'tsb','Volver'),close));
     } else if (page === 'staffpolicy') {
         const p=policyOf(cfg);
-        card.setTitle('Jerarquía de Staff').setDescription('Staff: '+roleName(p.staff)+' · Mod: '+roleName(p.mod)+' · Admin: '+roleName(p.admin)+'\nAvisos: '+channelName(p.channel)+'\nModo: '+p.mode+' · Timeout: '+p.minutes+' min\nEl dueño y el Admin designado pueden configurar Staff, Mod, avisos y sanciones. Solo el dueño cambia el rol Admin y la whitelist.');
+        card.setTitle('Jerarquía de Staff').setDescription('Staff: '+roleName(p.staff)+' · Mod: '+roleName(p.mod)+' · Admin: '+roleName(p.admin)+'\nAvisos: '+channelName(p.channel)+'\nModo: '+p.mode+' · Timeout: '+p.minutes+' min\nEl dueño y el Admin designado pueden configurar Staff, Mod, avisos, sanciones y whitelist. Solo el dueño cambia el rol Admin.');
         if(canConfigure(ctx.member,ctx.guild,cfg)) {
             for(const [key,label] of [['staff','Staff'],['mod','Mod'],['admin','Admin']].filter(([key])=>key!=='admin'||ctx.user.id===ctx.guild.ownerId)) rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx,'staff-'+key)).setPlaceholder('Elegir rol '+label)));
             rows.push(row(new ChannelSelectMenuBuilder().setCustomId(idFor(ctx,'staff-channel')).setPlaceholder('Elegir canal de avisos').addChannelTypes(ChannelType.GuildText)));
-            rows.push(row(button(ctx,'staff-audit','Solo avisos'),button(ctx,'staff-enforce','Sancionar'),button(ctx,'staff-off','Apagar'),button(ctx,'home','Inicio')));
+            rows.push(row(button(ctx,'staff-audit','Solo avisos'),button(ctx,'staff-enforce','Sancionar'),button(ctx,'staff-off','Apagar'),button(ctx,'staffwhitelist','Whitelist'),button(ctx,'home','Inicio')));
         }else rows.push(row(button(ctx,'home','Inicio'),close));
+    } else if (page === 'staffwhitelist') {
+        const p=policyOf(cfg);
+        card.setTitle('Jerarquía · Whitelist').setDescription('Usuarios exentos de la vigilancia y sanciones automáticas de la jerarquía Staff/Mod. No concede roles ni permisos nativos de Discord.\n\n**Usuarios: '+p.whitelist.length+'/50**\n'+(p.whitelist.map(id=>'<@'+id+'>').join('\n')||'Lista vacía.'));
+        rows.push(row(new UserSelectMenuBuilder().setCustomId(idFor(ctx,'staff-wl-add')).setPlaceholder('Añadir usuario a whitelist').setMinValues(1).setMaxValues(1)));
+        for(let n=0;n<p.whitelist.length;n+=25)rows.push(row(new StringSelectMenuBuilder().setCustomId(idFor(ctx,'staff-wl-remove-'+n)).setPlaceholder('Retirar usuario'+(n?' (26–50)':' (1–25)')).addOptions(p.whitelist.slice(n,n+25).map(id=>({label:ctx.guild.members.cache?.get(id)?.user?.username?.slice(0,70)||id,value:id,description:id})))));
+        rows.push(row(button(ctx,'staffpolicy','Volver'),close));
     } else if (page === 'logs') {
         card.setTitle('Registros y antispam').setFooter({ text: 'Moderación · Paso 2 de 2' })
             .setDescription('Canal de registros: ' + channelName(cfg.logChannel) + '\n\n' + autoModInfo(cfg));
@@ -187,6 +193,15 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
             if(!(['staff','mod','admin'].includes(key)&&i.isRoleSelectMenu() || key==='channel'&&i.isChannelSelectMenu() || ['audit','enforce','off'].includes(key)&&i.isButton())) throw new UserError('Control inválido.');
             await savePolicy({store,guild:i.guild,member,next:['audit','enforce','off'].includes(key)?{mode:key}:{[key]:i.values[0]},expected:p.revision});
             page='staffpolicy';notice='Jerarquía guardada.';
+        }
+        if(action==='staff-wl-add'||/^staff-wl-remove-(0|25)$/.test(action)){
+            const add=action==='staff-wl-add';
+            if(!(add?i.isUserSelectMenu?.():i.isStringSelectMenu())||i.values?.length!==1||!/^\d{17,20}$/.test(i.values[0]))throw new UserError('Selecciona un usuario válido.');
+            const id=i.values[0],p=policyOf(store.guild(guildId));
+            if(add&&!await i.guild.members.fetch({user:id,force:true}).catch(()=>null))throw new UserError('El usuario no pertenece al servidor.');
+            if(!add&&!p.whitelist.includes(id))throw new UserError('El usuario ya no está en la whitelist.');
+            await savePolicy({store,guild:i.guild,member,next:{whitelist:add?[...p.whitelist,id]:p.whitelist.filter(x=>x!==id)},expected:p.revision});
+            page='staffwhitelist';notice=(add?'Usuario añadido a whitelist.':'Usuario retirado de whitelist.');
         }
         if (action === 'inspect-role' && i.isRoleSelectMenu()) {
             const role = await getRole(ctx, i.values[0], true);
