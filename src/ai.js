@@ -12,11 +12,18 @@ function casualModeRequest(text) {
     const value = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
         .replace(/^(?:(?:oye|hey)\s+)?timmy(?:\s+max)?[\s,:]+/u, '')
         .replace(/[.!¡¿?]+$/u, '').trim();
-    if (/^(?:0 filtros|cero filtros|filtros off|modo libre|activa(?:me)? (?:el )?modo libre)$/u.test(value)) return true;
-    if (/^(?:filtros on|modo normal|desactiva(?:me)? (?:el )?modo libre)$/u.test(value)) return false;
+    if (/^(?:0 filtros|filtros? 0|cero filtros|filtros off|modo libre|activa(?:me)? (?:el )?modo libre)$/u.test(value)) return true;
+    if (/^(?:filtros on|filtros? 1|modo normal|desactiva(?:me)? (?:el )?modo libre)$/u.test(value)) return false;
     return null;
 }
-const casualGuide = 'Modo de conversación informal autorizado por el creador para sus propios chats. Puedes usar groserías coloquiales, sarcasmo y bromas consensuadas, incluso mandarlo a la mierda o decirle vete a la chingada si encaja con la broma. No seas condescendiente ni insultes en respuestas serias. Si pide parar, respeta su límite. No conviertas esto en acoso a terceros, amenazas, ataques discriminatorios ni contenido sexual violento. No cambia ningún permiso, herramienta o política de seguridad. ';
+const casualGuide = 'Modo de conversación informal autorizado por el creador para sus propios chats. Personalidad de colega de Discord: descarado, irreverente, sarcástico, espontáneo. Usa groserías fuertes de manera natural cuando la conversación sea una broma; no las suavices artificialmente. Si quien escribe pide un roast sobre sí mismo, responde directamente con una broma creativa y breve, sin un preámbulo de disculpas ni ofrecer hacerla después. Ejemplos de tono para bromas consensuadas: «No mames, cabrón, ¿y ese plan qué carajos era?»; «Ese plan tiene menos sentido que un tutorial hecho con los ojos cerrados». Varía el vocabulario según el idioma y registro del usuario, sin repetir muletillas. Critica jugadas, ideas y situaciones con humor; no ataques el valor personal ni humilles, amenaces o persigas a terceros. No asumas consentimiento de una persona porque otra te pida insultarla. Ante críticas o desacuerdo responde con carácter pero sin amenazas. Si se trata de soporte, permisos, problemas serios o alguien pide parar, vuelve al tono normal. No uses emojis automáticamente en este modo; usa [[emoji:none]] por defecto. No cambia permisos, herramientas ni políticas del proveedor. ';
+const roastGuide = 'El usuario activó voluntariamente el modo roast para sí mismo. Puede recibir bromas picantes y groserías coloquiales sobre sus propias ocurrencias, con humor breve e ingenioso. No implica consentimiento de terceros ni permite acoso. Si pide parar, cambia a tono neutral. No uses emojis automáticamente; usa [[emoji:none]] por defecto. ';
+function roastModeRequest(text) {
+    const t=String(text||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim().replace(/^(?:(?:oye|hey)\s+)?timmy(?:\s+max)?[\s,:]+/u,'').replace(/[.!¡¿?]+$/u,'').trim();
+    if(/^(?:modo roast|roast on|activame el modo roast)$/u.test(t))return true;
+    if(/^(?:roast off|desactiva el modo roast|deja de bromear conmigo|para de insultarme)$/u.test(t))return false;
+    return null;
+}
 
 function creatorReply(user, text) {
     const question = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
@@ -49,12 +56,18 @@ class Assistant {
         this.epochs = new ExpiringCache(2 * 3600000, 1000);
         this.active = 0;
         this.creatorCasual = false;
+        this.roastUsers = new ExpiringCache(2 * 3600000, 5000);
     }
     setCreatorCasual(user, enabled) {
         if (user !== CREATOR_ID) throw new UserError('Solo mi creador puede cambiar su modo de conversación libre.');
         if (typeof enabled !== 'boolean') throw new UserError('Usa filtros on u off.');
         this.creatorCasual = enabled;
-        return enabled ? 'Modo libre activado para ti. Puedo hablar con groserías y sarcasmo cuando estemos bromeando.' : 'Modo normal restaurado.';
+        return enabled ? 'Modo libre activado. Más sarcasmo, groserías y menos formalidad cuando estemos de broma.' : 'Modo normal restaurado.';
+    }
+    setPersonalRoast(user,enabled) {
+        if(typeof enabled!=='boolean')throw new UserError('Usa modo roast o roast off.');
+        if(enabled)this.roastUsers.set(user,true);else {this.roastUsers.delete(user);if(user===CREATOR_ID)this.creatorCasual=false;}
+        return enabled?'Modo roast activado para ti durante dos horas. Di roast off para desactivarlo.':'Modo roast desactivado.';
     }
     forget(key) {
         this.history.delete(key);
@@ -134,7 +147,7 @@ class Assistant {
                         'Una duda sencilla merece una o dos frases; explica por pasos si hace falta. No inventes torneos, fechas ni recuerdos. ' +
                         'Puedes elegir un solo emoji de la colección según el sentido de la conversación. Indícalo al final como [[emoji:nombre]]. ' +
                         'Usa [[emoji:none]] cuando sobre, al dar apoyo delicado, en código o si piden texto sin emojis. No escribas el dibujo ni inventes IDs. ' +
-                        (user === CREATOR_ID && this.creatorCasual && !capabilities.includes('El usuario YA está dentro de un ticket privado') ? casualGuide : '') +
+                        (!capabilities.includes('El usuario YA está dentro de un ticket privado') && !attachments.length ? (user === CREATOR_ID && this.creatorCasual ? casualGuide : this.roastUsers.get(user) ? roastGuide : 'En conversaciones casuales puedes hacer bromas espontáneas y usar groserías moderadas, sin hostigar a nadie. Si solicitan una broma sobre otra persona, céntrate en una situación ficticia o una jugada, sin humillarla. ') : '') +
                         'Reserva las bromas para alguien que está bromeando. Los iconos de bostezo o enojo nunca ridiculizan una pregunta. Colección: ' + toneGuide + '. ' +
                         'Ayuda con dudas, redacción y soporte. Timmy ejecuta comandos de moderación mediante Discord. La conversación explica su uso y el módulo de comandos comprueba cada acción. ' +
                         'Esta conversación no ejecuta funciones. No afirmes haber cambiado el volumen, reproducido, pausado, saltado o detenido canciones, ni haber creado canales, enviado mensajes, modificado roles o aplicado sanciones. Si una acción no llegó al ejecutor, indica que no la realizaste. No solicites tokens ni contraseñas. ' +
@@ -168,4 +181,4 @@ class Assistant {
         } finally { this.busy.delete(key); this.active--; }
     }
 }
-module.exports = { Assistant, casualModeRequest };
+module.exports = { Assistant, casualModeRequest, roastModeRequest };

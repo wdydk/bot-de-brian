@@ -13,6 +13,7 @@ const ZIP_LIMIT = 4 * 1024 * 1024;
 const toneGuide = Object.entries(catalog).map(([name, entry]) => name + ' = ' + entry.use).join(', ');
 const markerPattern = /\[\[emoji:\s*([a-z0-9_-]+)\s*\]\]/gi;
 const fold = text => String(text).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const noEmoji = /\b(?:sin (?:el |los )?emojis?|sin emoticonos|no (?:uses? |pongas? )?(?:el |los )?emojis?|without emojis?|no emojis?)\b/;
 const sober = /\b(?:sin emojis?|sin emoticonos|no (?:uses? )?emojis?|depresion|suicid\w*|acoso|amenaz\w*|falleci\w*|murio|maltrato|bullying|abuso|denuncia\w*|harass\w*|grief|suicid\w*|emergencia)\b/;
 function fallbackTone(text) {
     if (/\b(?:geografia|capital de|continente)\b/.test(text)) return 'nerdgeo';
@@ -71,10 +72,12 @@ class EmojiPack {
         const tags = [...answer.matchAll(markerPattern)];
         const clean = stripMarker(answer);
         const input = fold(question);
+        if (noEmoji.test(input)) return clean.replace(/<a?:\w{2,32}:\d{17,20}>/g, '').replace(/\p{RGI_Emoji}/gv, '').replace(/[ \t]{2,}/g, ' ').trim();
         if (!clean || quiet || sober.test(input) || sober.test(fold(clean))) return clean;
         let name = tags.length ? tags.at(-1)[1].toLowerCase() : fallbackTone(input);
         const playful = /\b(?:jaja\w*|jeje\w*|xd|lol|meme|broma|troleo|jueg\w*|duelo|pvp|aburr\w*)\b/.test(input);
         if (['bostezo', 'mad', 'fight', 'hmsus'].includes(name) && !playful) name = fallbackTone(input);
+        if (/\p{RGI_Emoji}/v.test(clean) || /<a?:\w{2,32}:\d{17,20}>/.test(clean)) return clean;
         if (!Object.hasOwn(catalog, name) || (clean.match(/```/g)?.length || 0) % 2) return clean;
         return clean + (clean.endsWith('```') ? '\n' : ' ') + this.resolve(name);
     }
