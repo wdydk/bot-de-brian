@@ -26,26 +26,27 @@ class BulkRoles {
         }
         return {actor, bot, role};
     }
-    eligible(target, {actor, bot, role}) {
-        if (!target || target.user.bot || target.roles.cache.has(role.id)) return false;
+    eligible(target, {actor, bot, role}, operation='add') {
+        if (!target || target.user.bot || (operation==='add'?target.roles.cache.has(role.id):!target.roles.cache.has(role.id))) return false;
         if (target.id === actor.id) return true;
         try { requireHierarchy(actor, target, bot); return true; }
         catch (error) { if (error instanceof UserError) return false; throw error; }
     }
-    async prepare(ctx, input) {
+    async prepare(ctx, input, operation='add') {
+        if(!['add','remove'].includes(operation))throw new UserError('Usa add o remove.');
         const match = /^(?:<@&(\d{17,20})>|(\d{17,20}))$/u.exec(input || '');
         if (!match) throw new UserError('Uso: >role all @rol. Menciona exactamente un rol.');
         if (!ctx.guild) throw new UserError('Usa este comando en un servidor.');
         if (this.active.has(ctx.guild.id)) throw new UserError('Ya hay una asignación masiva en curso en este servidor.');
         const checked = await this.validate(ctx, match[1] || match[2]);
         const members = await ctx.guild.members.fetch();
-        const ids = [...members.values()].filter(member => this.eligible(member, checked)).map(member => member.id);
+        const ids = [...members.values()].filter(member => this.eligible(member, checked, operation)).map(member => member.id);
         const skipped = members.size - ids.length;
         if (!ids.length) return {count:0, skipped, roleId:checked.role.id};
         const token = randomUUID();
         this.pending.set(token, {guildId:ctx.guild.id, userId:ctx.user.id, channelId:ctx.channel.id,
-            roleId:checked.role.id, bits:checked.role.permissions.bitfield.toString(), ids, skipped});
-        return {token, count:ids.length, skipped, roleId:checked.role.id};
+            operation,roleId:checked.role.id, bits:checked.role.permissions.bitfield.toString(), ids, skipped});
+        return {token, count:ids.length, skipped, roleId:checked.role.id,operation};
     }
     async finish(ctx, token, cancel, onStart) {
         const job = this.pending.get(token);
@@ -56,7 +57,7 @@ class BulkRoles {
         if (this.active.has(ctx.guild.id)) throw new UserError('Ya hay una asignación masiva en curso en este servidor.');
         this.pending.delete(token);
         this.active.add(ctx.guild.id);
-        const result = {roleId:job.roleId, added:0, failed:0, skipped:job.skipped, remaining:job.ids.length, stopped:false};
+        const result = {roleId:job.roleId, added:0, removed:0, operation:job.operation||'add', failed:0, skipped:job.skipped, remaining:job.ids.length, stopped:false};
         try {
             let checked = await this.validate(ctx, job.roleId);
             if (checked.role.permissions.bitfield.toString() !== job.bits) throw new UserError('El rol cambió desde la vista previa. Ejecuta el comando otra vez.');
@@ -70,10 +71,10 @@ class BulkRoles {
                 }
                 try {
                     const target = await ctx.guild.members.fetch({user:job.ids[i],force:true});
-                    if (!this.eligible(target,checked)) result.skipped++;
+                    if (!this.eligible(target,checked,result.operation)) result.skipped++;
                     else {
-                        await target.roles.add(checked.role, 'Timmy: asignación masiva solicitada por ' + ctx.user.id);
-                        result.added++;
+                        await target.roles[result.operation](checked.role, 'Timmy: cambio masivo solicitado por ' + ctx.user.id);
+                        if(result.operation==='remove')result.removed++;else result.added++;
                     }
                 } catch (error) {
                     if (error.code === 10007) result.skipped++;
