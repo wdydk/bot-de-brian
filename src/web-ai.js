@@ -2,17 +2,22 @@
 const fs=require('node:fs');
 const path=require('node:path');
 const {ExpiringCache}=require('./core');
-const {publicDefinitions}=require('./official-community');
+const {publicCatalog, validateAnswer}=require('./command-catalog');
+const {helpEntries, answerQuestion}=require('./command-help');
 
 class WebAIError extends Error {
     constructor(status,message){super(message);this.status=status;}
 }
-function createWebAI({ai,definitions=[],tabs={},directory,env=process.env,now=()=>new Date()}={}){
+function createWebAI({ai,definitions=[],slashDefinitions=[],publicIndex=publicCatalog(definitions,slashDefinitions),tabs={},directory,env=process.env,now=()=>new Date()}={}){
     const enabled=env.WEB_AI_ENABLED==='true'&&ai?.available&&ai.provider==='openai'&&Boolean(directory);
     const rate=new ExpiringCache(15000,5000);
     let active=0;
-    const catalogue=publicDefinitions(definitions).map(d=>String(d.usage)+' — '+String(d.description)).join('\n').slice(0,14000);
-    const adminGuide=definitions.filter(d=>['ticketsetup','ticketpanel','setup','staffconfig','panel'].includes(d.name)).map(d=>String(d.usage)+' — '+String(d.description)).join('\n');
+    const entries = helpEntries(publicIndex);
+    const catalogue = publicIndex.lines.join('\n');
+    const admin = definitions.filter(d => ['ticketsetup','ticketpanel','setup','staffconfig','panel'].includes(d.name));
+    const documented = publicCatalog(definitions, slashDefinitions, admin);
+    const adminGuide = admin.map(d => d.usage+' — '+d.description).join('\n')+'\n'+
+        [...documented.slash.values()].filter(route => admin.some(d => d.name === route.key)).map(route => route.usage).join('\n');
     const sections=Object.entries(tabs).map(([key,title])=>key+': '+title).join('\n');
     const file=directory&&path.join(directory,'web-ai-quota.json');
     function reserve(){
@@ -35,6 +40,8 @@ function createWebAI({ai,definitions=[],tabs={},directory,env=process.env,now=()
         if(!enabled)throw new WebAIError(503,'El asistente web todavía no está habilitado.');
         if(typeof question!=='string'||!question.trim()||question.length>800)throw new WebAIError(400,'Escribe una pregunta de hasta 800 caracteres.');
         if(!Array.isArray(history)||history.length>4||history.some(t=>!t||!['user','assistant'].includes(t.role)||typeof t.text!=='string'||t.text.length>1200))throw new WebAIError(400,'Historial inválido.');
+        const local = answerQuestion(entries, question);
+        if (local) return local;
         if(rate.get(bucket)||active>=2)throw new WebAIError(429,'Espera unos segundos antes de volver a preguntar.');
         reserve();rate.set(bucket,true);active++;
         try{
@@ -44,7 +51,7 @@ function createWebAI({ai,definitions=[],tabs={},directory,env=process.env,now=()
             }});
             const answer=String(result.text||'').trim().slice(0,2400);
             if(!answer)throw Error('Empty response');
-            return answer;
+            return validateAnswer(answer, documented, {webPaths:['/guia','/commands','/support','/servers']});
         }catch{throw new WebAIError(503,'No pude responder ahora. Consulta la guía o vuelve a intentarlo.');}
         finally{active--;}
     }

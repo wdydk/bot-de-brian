@@ -1,0 +1,105 @@
+'use strict';
+
+// Shared by the server-rendered directory, live filtering and Discord help.
+const TimmyCommandSearch = (() => {
+    const fold = value => String(value || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    const words = value => fold(value).match(/[a-z0-9]+/g) || [];
+    const stop = new Set(words('a al alguien bot como cual cuales comando comandos cmd de del donde el en es esta este funciona hago hay la las lo los me mi mis para por puedo que quiero se sirve su timmy max un una uso usar usa utilizo ver y yo please how do does can i the to a command my with what'));
+    function question(text) {
+        const q = fold(text).trim().replace(/^[¿¡\s]+/, '');
+        return /^(?:(?:oye|hola|hey)[, ]+)?(?:timmy(?: max)?[,\s¿!]+)?(?:como\b|que (?:comando|cmd|hace)\b|cual(?:es)? (?:es |son )?(?:el |los )?(?:comando|cmd)\b|para que\b|(?:ayuda|ejemplo|sintaxis) (?:con|de|para)\b|how (?:do|can|to)\b|what command\b)/.test(q);
+    }
+    function rank(entries, raw, category = '', prefix = '>') {
+        const scope = category ? entries.filter(e => e.category === category) : entries;
+        const q = fold(raw).trim();
+        if (!q) return {items:scope, best:null, explicit:false};
+        const marks = [...new Set([prefix, '>', '/', ','].filter(Boolean))].sort((a,b) => b.length-a.length);
+        const parts = q.split(/[\s\x60¿¡("'«]+/u);
+        const refIndex = parts.findIndex(part => marks.some(mark => part.startsWith(mark) && /^[a-z0-9]/.test(part.slice(mark.length))));
+        function matches(entry, phrase, slashOnly) {
+            const paths = slashOnly ? entry.slash.map(s => s.name) : [entry.name, ...entry.aliases];
+            return paths.some(path => phrase === path || phrase.startsWith(path+' '));
+        }
+        if (refIndex >= 0) {
+            const part = parts[refIndex], marker = marks.find(m => part.startsWith(m));
+            const phrase = words([part.slice(marker.length), ...parts.slice(refIndex+1)].join(' ')).join(' ');
+            if (phrase === 'tsb' && marker !== '/') {
+                const help = scope.find(e => e.name === 'tsb help');
+                if (help) return {items:[help], best:help, explicit:true};
+            }
+            const strict = scope.filter(e => matches(e, phrase, marker === '/'));
+            // A known prefix spelling typed after "/" can still lead to the correct documented form.
+            const found = strict.length ? strict : marker === '/' ? scope.filter(e => matches(e, phrase, false)) : [];
+            return {items:found, best:found.length === 1 ? found[0] : null, explicit:true};
+        }
+        const tokens = [...new Set(words(q).filter(word => !stop.has(word)))];
+        if (!tokens.length) return {items:[], best:null, explicit:false};
+        const phrase = tokens.join(' ');
+        const asksForSwap = tokens.some(w => ['intercambiar','cambiar','cambio','intercambio','mover'].includes(w))
+            && tokens.some(w => ['top','puesto','puestos','posicion','posiciones'].includes(w));
+        const scored = [];
+        for (const entry of scope) {
+            if (asksForSwap && entry.name !== 'tsb swap') continue;
+            const names = [entry.name, ...entry.aliases, ...entry.slash.map(s => s.name)];
+            if (names.includes(phrase)) {
+                scored.push({entry, score:1000});
+                continue;
+            }
+            const named = new Set(words(names.join(' ')));
+            const hints = new Set(words(entry.hints));
+            const body = new Set(words([entry.description, entry.category, entry.usage].join(' ')));
+            let score = 0, hits = 0;
+            for (const word of tokens) {
+                let weight = named.has(word) ? 12 : hints.has(word) ? 8 : body.has(word) ? 4 : 0;
+                // Allow typing the beginning of a word. Never autocomplete an executable reference.
+                if (!weight && tokens.length === 1 && word.length >= 3 && [...named,...hints,...body].some(w => w.startsWith(word))) weight = 1;
+                if (weight) { score += weight; hits++; }
+            }
+            if (!hits || hits < Math.ceil(tokens.length * .65)) continue;
+            scored.push({entry, score:score * hits / tokens.length});
+        }
+        scored.sort((a,b) => b.score-a.score);
+        const [first,second] = scored;
+        const best = first && first.score >= 4 && (!second || first.score >= second.score + 3) ? first.entry : null;
+        return {items:scored.map(item => item.entry), best, explicit:false};
+    }
+    return {rank, question};
+})();
+if (typeof module === 'object' && module.exports) module.exports = TimmyCommandSearch;
+
+if (typeof document !== 'undefined') {
+    const directory = document.querySelector('.tm-directory');
+    if (directory) {
+        const form = directory.querySelector('form');
+        const field = form.elements.q, category = form.elements.categoria;
+        const list = directory.querySelector('.tm-dir-results');
+        const cards = new Map([...list.children].map(card => [JSON.parse(card.dataset.entry),card]));
+        const entries = [...cards.keys()];
+        const answer = directory.querySelector('.tm-dir-answer');
+        const count = directory.querySelector('[data-directory-count]');
+        const empty = directory.querySelector('.tm-dir-empty');
+        function filter(updateUrl) {
+            const q = field.value.trim();
+            const result = TimmyCommandSearch.rank(entries, q, category.value);
+            const visible = new Set(result.items);
+            for (const [entry,card] of cards) card.hidden = !visible.has(entry);
+            for (const entry of result.items) list.append(cards.get(entry));
+            count.textContent = result.items.length+(result.items.length === 1 ? ' resultado' : ' resultados');
+            empty.hidden = result.items.length > 0;
+            answer.hidden = !result.best;
+            answer.querySelector('p').textContent = result.best?.description || '';
+            answer.querySelector('code').textContent = result.best?.usage || '';
+            if (updateUrl) {
+                const url = new URL(location.href);
+                for (const [key,value] of [['q',q],['categoria',category.value]]) {
+                    if (value) url.searchParams.set(key,value);
+                    else url.searchParams.delete(key);
+                }
+                history.replaceState(null,'',url);
+            }
+        }
+        field.addEventListener('input',() => filter(true));
+        category.addEventListener('change',() => filter(true));
+        form.addEventListener('submit',event => {event.preventDefault(); filter(true);});
+    }
+}

@@ -4,10 +4,11 @@ const input = document.getElementById('search');
 const cards = [...document.querySelectorAll('.command')];
 let selected = '';
 function filter() {
-    const term = normalise(input?.value || '');
+    const terms = normalise(input?.value || '').trim().split(/\s+/).filter(Boolean);
     let count = 0;
     for (const card of cards) {
-        const show = (!selected || card.dataset.category === selected) && normalise(card.dataset.search).includes(term);
+        const searchable = normalise(card.dataset.search || '');
+        const show = (!selected || card.dataset.category === selected) && terms.every(term => searchable.includes(term));
         card.hidden = !show; if (show) count++;
     }
     const label = document.getElementById('result-count');
@@ -337,20 +338,7 @@ if('serviceWorker' in navigator && window.isSecureContext)navigator.serviceWorke
         const observer=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting){if(root.dataset.motion!=='off')entry.target.classList.add('tm-animate-once');observer.unobserve(entry.target);}}},{threshold:.12});
         for(const item of document.querySelectorAll('.module-index a,.tm-server-card,.tm-faq details'))observer.observe(item);
     }
-    // Public catalogue search, without disturbing the existing private dashboard filters.
-    const catalogue=document.querySelector('.plain .commands')?.closest('.plain');
-    if(catalogue&&!document.getElementById('search')){
-        const list=[...catalogue.querySelectorAll('.commands .command')];
-        if(list.length){
-            const label=document.createElement('label');label.className='search tm-public-search';
-            const field=document.createElement('input');field.type='search';field.placeholder='Buscar comandos…';field.setAttribute('aria-label','Buscar comandos públicos');field.autocomplete='off';
-            label.append(field);
-            const count=document.createElement('p');count.className='tm-public-count';count.setAttribute('role','status');
-            const firstGroup=catalogue.querySelector('h2')||catalogue.querySelector('.commands');firstGroup.before(label,count);
-            const refresh=()=>{let visible=0;const q=normalise(field.value.trim());for(const card of list){card.hidden=!normalise(card.dataset.search||'').includes(q);if(!card.hidden)visible++;}for(const group of catalogue.querySelectorAll('.commands')){group.hidden=![...group.querySelectorAll('.command')].some(c=>!c.hidden);const heading=group.previousElementSibling;if(heading?.tagName==='H2')heading.hidden=group.hidden;}count.textContent=visible+' comandos encontrados';};
-            field.addEventListener('input',refresh);refresh();
-        }
-    }
+
 })();
 
 

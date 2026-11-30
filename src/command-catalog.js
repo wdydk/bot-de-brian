@@ -8,61 +8,95 @@ const serverActions={
 const tsbActions={
  help:'>tsb help',top:'>tsb top',vs:'>tsb vs @jugador1 @jugador2',leave:'>tsb leave',join:'>tsb join',invite:'>tsb invite [@rival]',swap:'>tsb swap [marcador solicitante-rival]',add:'>tsb add 1 @usuario',remove:'>tsb remove @usuario',score:'>tsb score @jugador1 @jugador2 10-7 [nota]',phase:'>tsb phase 1 low weak @usuario',syncroles:'>tsb syncroles @usuario',publish:'>tsb publish',reset:'>tsb reset @usuario CONFIRMAR',clearboard:'>tsb clearboard CONFIRMAR',deletematch:'>tsb deletematch ID CONFIRMAR'
 };
-function catalog({definitions,slashDefinitions,ctx,cfg,ticket,canShow,canConfigure,isAdmin}){
- const owner=!!ctx.guild&&ctx.user.id===ctx.guild.ownerId;
- const access={...ctx,delegatedRoles:cfg?.delegatedRoles,supportRole:cfg?.supportRole,staffPolicy:cfg?.staffPolicy,snipeRole:cfg?.snipeRole};
- const prefix=new Map(),slash=new Map(),lines=[];
- const add=(name,usage,description,aliases=[])=>{
-  const entry={name,usage,description};
-  prefix.set(name,entry);for(const alias of aliases)prefix.set(alias,entry);
-  lines.push(usage+' — '+description+(aliases.length?' (alias de prefijo: '+aliases.map(a=>'>'+a).join(', ')+')':''));
- };
- for(const d of definitions){
-  if(!canShow(d,access,ticket))continue;
-  if(ctx.guild&&ctx.channel?.isThread?.()&&!['help','ping','ask','forget','privacy','sorteos'].includes(d.name))continue;
-  if(d.name==='serverpro'&&!canConfigure(ctx.member,ctx.guild,cfg))continue;
-  if(d.name==='serverpro'){
-   add(d.name,Object.entries(serverActions).filter(([k])=>k!=='backup'||owner).map(([,v])=>v).join(' ; ')+(owner?' ; >serverpro backup export ID ; >serverpro backup preview ID ; >serverpro backup restore ID CONFIRMAR':''),d.description,d.aliases);
-  }else add(d.name,d.usage,d.description,d.aliases);
- }
- if(ctx.user.id===CREATOR_ID)add('filtros','>filtros on|off','Preferencia de conversación del creador');
- const allowedTsb=new Set();
- if(ctx.guild&&!ctx.channel?.isThread?.()){
-  const referee=cfg?.tsb?.refereeRole&&cfg.tsb.refereeRole!==ctx.guild.id&&ctx.member?.roles?.cache?.has(cfg.tsb.refereeRole);
-  ['help','top','vs','leave','join'].forEach(x=>allowedTsb.add(x));
-  if(ticket?.competitive){allowedTsb.add('invite');if(referee)allowedTsb.add('swap');}
-  if(referee)['add','remove','score','phase','syncroles'].forEach(x=>allowedTsb.add(x));
-  if(isAdmin(ctx.member,ctx.guild))allowedTsb.add('publish');
-  if(owner)['reset','clearboard','deletematch'].forEach(x=>allowedTsb.add(x));
-  add('profile','>profile [@usuario]','Perfil TSB y vinculación Roblox');
-  add('tsb',[...allowedTsb].map(x=>tsbActions[x]).join(' ; '),'TSB Competitive. Requiere módulo habilitado para la mayoría de acciones.');
-  if(referee)add('phase','>phase 1 low weak @usuario','Asignar fase, nivel y fuerza (árbitros)');
- }
- if(cfg){
-  for(const name of Object.keys(cfg.custom||{}))if(!prefix.has(name)&&/^[a-z0-9-]{1,24}$/.test(name))add(name,'>'+name,'Respuesta personalizada de este servidor');
-  if(prefix.has('timeout'))for(const [name,action] of Object.entries(cfg.customActions||{}))if(!prefix.has(name)&&action?.type==='timeout'&&/^[a-z0-9-]{1,24}$/.test(name))add(name,'>'+name+' @usuario motivo','Timeout personalizado; se comprueban permisos al ejecutar');
- }
- for(const def of slashDefinitions){
-  const subs=def.options?.filter(o=>o.type===1)||[];
-  if(subs.length){
-   for(const sub of subs){
-    if(def.name==='tsb'?!allowedTsb.has(sub.name):!prefix.has(sub.name))continue;
-    const path=def.name+' '+sub.name;
-    slash.set(path,{name:path,usage:'/'+path,description:sub.description});
-    lines.push('/'+path+slashOptions(sub.options));
-   }
-  }else if(prefix.has(def.name)){
-   slash.set(def.name,{name:def.name,usage:'/'+def.name,description:def.description});
-   lines.push('/'+def.name+slashOptions(def.options));
-  }
- }
- return {prefix,slash,lines,allowedTsb,owner};
+const publicTsb = ['help', 'top', 'vs', 'leave', 'join'];
+
+function competitiveEntries(actions) {
+    return [
+        {name:'profile', usage:'>profile [@usuario]', description:'Crea o consulta un perfil competitivo de Roblox.', category:'TSB'},
+        {name:'tsb', usage:[...actions].map(action => tsbActions[action]).join(' ; '), description:'The Strongest Battlegrounds competitivo.', category:'TSB'}
+    ];
+}
+
+// Build the same prefix and slash indexes from the entries visible in this context.
+function indexCommands(entries, slashDefinitions, allowedTsb = new Set(), owner = false) {
+    const prefix = new Map(), slash = new Map(), lines = [];
+    for (const entry of entries) {
+        const aliases = entry.aliases || [];
+        prefix.set(entry.name, entry);
+        for (const alias of aliases) prefix.set(alias, entry);
+        lines.push(entry.usage+' — '+entry.description+(aliases.length ? ' (alias de prefijo: '+aliases.map(a=>'>'+a).join(', ')+')' : ''));
+    }
+    function addSlash(path, key, definition) {
+        const options = definition.options || [];
+        slash.set(path, {name:path, key, usage:'/'+path, description:definition.description, options});
+        lines.push('/'+path+slashOptions(options));
+    }
+    for (const def of slashDefinitions) {
+        const subs = (def.options || []).filter(option => option.type === 1);
+        if (!subs.length && prefix.has(def.name)) addSlash(def.name, def.name, def);
+        for (const sub of subs) {
+            const path = def.name+' '+sub.name;
+            if (def.name === 'tsb') {
+                if (allowedTsb.has(sub.name)) addSlash(path, path, sub);
+            } else if (prefix.has(sub.name)) addSlash(path, sub.name, sub);
+        }
+    }
+    return {prefix, slash, lines, allowedTsb, owner};
+}
+
+function publicCatalog(definitions, slashDefinitions, extraDocs = []) {
+    const {publicDefinitions} = require('./official-community');
+    const allowedTsb = new Set(publicTsb);
+    return indexCommands([...publicDefinitions(definitions), ...competitiveEntries(allowedTsb), ...extraDocs], slashDefinitions, allowedTsb);
+}
+
+function catalog({definitions,slashDefinitions,ctx,cfg,ticket,canShow,canConfigure,isAdmin}) {
+    const owner = !!ctx.guild && ctx.user.id === ctx.guild.ownerId;
+    const access = {...ctx, delegatedRoles:cfg?.delegatedRoles, supportRole:cfg?.supportRole, staffPolicy:cfg?.staffPolicy, snipeRole:cfg?.snipeRole};
+    const thread = ctx.guild && ctx.channel?.isThread?.();
+    const entries = definitions.filter(d => canShow(d,access,ticket)
+        && (!thread || ['help','ping','ask','forget','privacy','sorteos'].includes(d.name))
+        && (d.name !== 'serverpro' || canConfigure(ctx.member,ctx.guild,cfg))).map(d => {
+        if (d.name !== 'serverpro') return d;
+        const usage = Object.entries(serverActions).filter(([key]) => key !== 'backup' || owner).map(([,value]) => value).join(' ; ');
+        return {...d, usage:usage+(owner ? ' ; >serverpro backup export ID ; >serverpro backup preview ID ; >serverpro backup restore ID CONFIRMAR' : '')};
+    });
+    const add = (name, usage, description) => entries.push({name, usage, description});
+    if (ctx.user.id === CREATOR_ID) add('filtros','>filtros on|off','Preferencia de conversación del creador');
+    const allowedTsb = new Set();
+    if (ctx.guild && !thread) {
+        const referee = cfg?.tsb?.refereeRole && cfg.tsb.refereeRole !== ctx.guild.id && ctx.member?.roles?.cache?.has(cfg.tsb.refereeRole);
+        for (const name of publicTsb) allowedTsb.add(name);
+        if (ticket?.competitive) {
+            allowedTsb.add('invite');
+            if (referee) allowedTsb.add('swap');
+        }
+        if (referee) for (const name of ['add','remove','score','phase','syncroles']) allowedTsb.add(name);
+        if (isAdmin(ctx.member,ctx.guild)) allowedTsb.add('publish');
+        if (owner) for (const name of ['reset','clearboard','deletematch']) allowedTsb.add(name);
+        entries.push(...competitiveEntries(allowedTsb));
+        if (referee) add('phase','>phase 1 low weak @usuario','Asignar fase, nivel y fuerza (árbitros)');
+    }
+    // Dispatcher names (including inaccessible commands and aliases) take precedence over custom replies.
+    const reserved = new Set([...definitions.flatMap(d => [d.name, ...(d.aliases || [])]), 'profile','phase','tsb','filtros']);
+    const validCustom = name => /^[a-z0-9-]{1,24}$/.test(name) && !reserved.has(name);
+    if (cfg) {
+        for (const [name,action] of Object.entries(cfg.customActions || {})) {
+            if (!validCustom(name) || action?.type !== 'timeout') continue;
+            reserved.add(name);
+            if (entries.some(d => d.name === 'timeout')) add(name,'>'+name+' @usuario motivo','Timeout personalizado del servidor');
+        }
+        for (const name of Object.keys(cfg.custom || {})) {
+            if (validCustom(name)) add(name,'>'+name,'Respuesta personalizada de este servidor');
+        }
+    }
+    return indexCommands(entries, slashDefinitions, allowedTsb, owner);
 }
 function slashOptions(options=[]){return options.map(o=>' '+o.name+':'+(o.required?'<'+o.description+'>':'['+o.description+']')).join('');}
 function guide(c){return GUIDE+'\nCATÁLOGO VERIFICADO (sintaxis de prefijo y slash; las etiquetas de argumentos son descriptivas):\n'+c.lines.join('\n');}
 // Check emitted command references, including Markdown and plain text. URLs and
 // Discord mentions do not match the left boundary. Never execute generated text.
-function validateAnswer(answer,c){
+function validateAnswer(answer,c,{webPaths=[]}={}){
  if(typeof answer!=='string'||!answer)return answer;
  const invalid=[];
  const re=/(^|[\s`("'«])([>/])([a-z0-9][a-z0-9-]*)(?:[ \t]+([a-z][a-z0-9-]*))?/gimu;
@@ -71,7 +105,7 @@ function validateAnswer(answer,c){
   const tail=answer.slice(match.index+match[0].length);
   const next=tail.match(/^[ \t]+([a-z][a-z0-9-]*)/i)?.[1]?.toLowerCase();
   if(marker==='/'){
-   if(c.slash.has(root))continue;
+   if(webPaths.includes('/'+root) || c.slash.has(root))continue;
    if(sub&&c.slash.has(root+' '+sub))continue;
    invalid.push({root,marker,sub});continue;
   }
@@ -87,4 +121,4 @@ function validateAnswer(answer,c){
  }
  return 'No puedo confirmar la sintaxis o el acceso de todos los comandos de esa respuesta. Usa `>help` para consultar los comandos disponibles para ti. Si me dices qué función buscas, puedo ayudarte con el comando documentado.';
 }
-module.exports={catalog,guide,validateAnswer};
+module.exports={catalog,publicCatalog,indexCommands,guide,validateAnswer,tsbActions};

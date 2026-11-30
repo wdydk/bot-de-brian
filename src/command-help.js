@@ -1,0 +1,76 @@
+'use strict';
+const {rank, question} = require('../web/command-search');
+const {tsbActions} = require('./command-catalog');
+
+const hints = {
+    play:'poner pongo pon reproduce reproducir escuchar musica cancion canciones tema play music song',
+    volume:'subir bajo bajar subo volumen sonido volume loudness',
+    queue:'cola lista proximas siguientes canciones canciones pendientes',
+    skip:'saltar salto siguiente pista cancion skip',
+    pause:'pausar pauso musica pausa cancion', resume:'reanudar reanudo continuar musica',
+    nowplaying:'suena sonando actualmente escuchando cancion',
+    ticket:'abrir abro ticket soporte ayuda privada', sorteos:'sorteos activos abiertos participar',
+    ticketpanel:'publicar publico panel tickets', giveaway:'crear sorteo sortear premio',
+    greroll:'elegir otro ganador sorteo repetir', gend:'terminar finalizar cerrar sorteo',
+    robloxlink:'vincular vinculo enlazar cuenta roblox verificar',
+    translate:'traducir traduzco traduccion idioma', profile:'perfil competitivo tsb roblox',
+    'tsb top':'veo consultar tabla ranking clasificacion puestos posiciones top tsb',
+    'tsb swap':'cambio cambiar intercambio intercambiar mover puesto puestos posicion posiciones top ganar gano 10 0 marcador',
+    'tsb score':'registrar anotar resultado marcador estadisticas partida'
+};
+const tsbDescriptions = {
+    help:'Consulta la guía de TSB Competitive.', top:'Muestra los puestos del top de TSB del servidor.',
+    vs:'Compara dos jugadores del competitivo.', leave:'Retira tu perfil del competitivo.',
+    join:'Explica cómo crear tu perfil para competir.', invite:'Invita al rival a un ticket de reto.',
+    swap:'Un árbitro ajeno al combate revisa los puestos en el ticket de prueba o reto. Introduce el marcador en orden solicitante-rival y revisa la vista previa antes de confirmar.',
+    add:'Asigna un puesto del top a un jugador.', remove:'Retira a un jugador del top.',
+    score:'Registra el marcador para las estadísticas del duelo.', phase:'Asigna fase, nivel y fuerza a un jugador.',
+    syncroles:'Sincroniza los roles competitivos del jugador.', publish:'Publica o actualiza la tabla del servidor.',
+    reset:'Elimina el perfil competitivo indicado.', clearboard:'Vacía los puestos del top.',
+    deletematch:'Elimina una partida del historial.'
+};
+
+function helpEntries(catalog) {
+    const byCommand = new Map();
+    for (const route of catalog.slash.values()) {
+        const list = byCommand.get(route.key) || [];
+        list.push({name:route.name, options:route.options.map(p => ({name:p.name, required:!!p.required}))});
+        byCommand.set(route.key, list);
+    }
+    const entries = [];
+    function add(d) {
+        entries.push({name:d.name, usage:d.usage, description:d.description, category:d.category || 'Servidor',
+            aliases:d.aliases || [], slash:byCommand.get(d.name) || [], hints:hints[d.name] || ''});
+    }
+    for (const d of new Set(catalog.prefix.values())) {
+        if (d.name !== 'tsb') { add(d); continue; }
+        for (const action of catalog.allowedTsb) {
+            add({name:'tsb '+action, usage:tsbActions[action], description:tsbDescriptions[action], category:'TSB'});
+        }
+    }
+    return entries;
+}
+
+function formatAnswer(entry, prefix = '>') {
+    const usage = entry.usage.replace(/(^|[\s|])>(?=[a-z0-9])/g, (_,before) => before+prefix);
+    const lines = [entry.description, 'En Discord: '+usage];
+    for (const route of entry.slash) {
+        const args = route.options.map(o => o.required ? o.name : '['+o.name+']').join(', ');
+        lines.push('En el menú /: /'+route.name+(args ? ' · Opciones: '+args : ''));
+    }
+    if (entry.aliases.length) lines.push('Alias: '+entry.aliases.map(a => prefix+a).join(', '));
+    if (entry.category === 'TSB' && !['tsb help','tsb leave'].includes(entry.name)) lines.push('Se usa en un servidor con TSB Competitive activo.');
+    return lines.join('\n');
+}
+
+function answerQuestion(entries, text, {prefix='>', support=false} = {}) {
+    if (!support && !question(text)) return null;
+    const result = rank(entries, text, '', prefix);
+    if (result.best) return formatAnswer(result.best, prefix);
+    if (result.explicit) return 'No encuentro ese comando entre los disponibles aquí. Consulta '+prefix+'help para ver tus opciones.';
+    if (result.items.length && (support || /\b(?:cmd|comandos?)\b/i.test(text))) {
+        return 'Encontré varias opciones. ¿Cuál necesitas?\n'+result.items.slice(0,3).map(e => prefix+e.name+' — '+e.description).join('\n');
+    }
+    return null;
+}
+module.exports = {helpEntries, formatAnswer, answerQuestion, question, rank};

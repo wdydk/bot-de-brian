@@ -19,6 +19,9 @@ const { homeContent, guideContent } = require('./guide');
 const { createAvatarResolver, placeholder } = require('./bot-avatar');
 const {isBotOwner}=require('./music-library');
 const {createWebAI,WebAIError}=require('./web-ai');
+const {publicCatalog,indexCommands}=require('./command-catalog');
+const {helpEntries}=require('./command-help');
+const {commandDirectory}=require('./command-directory');
 const {suggestion,createGuidedActions}=require('./web-ai-actions');
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const random = () => randomBytes(32).toString('base64url');
@@ -120,21 +123,22 @@ function serversPage(guilds, session, client, canInvite) {
     }).join('');
     return layout('Mis servidores','<section class="servers tm-servers"><span class="eyebrow">TU ESPACIO / TIMMY MAX</span><h1>Hola, '+escape(session.user.username)+'.</h1><p class="lead">Elige un servidor donde administras Timmy. Los permisos se verifican antes de abrir el panel.</p><div class="server-grid">'+(cards||'<p class="notice">No encontramos servidores con acceso.</p>')+(canInvite?'<a class="tm-add-card" href="/invite"><span>+</span><strong>Agregar Timmy a otro servidor</strong><small>Autoriza la instalación en Discord →</small></a>':'')+'</div></section>',session);
 }
-function commandCard(d, prefix) {
-    const usage = d.usage.replace(/^>/, prefix);
+function commandCard(d, prefix, route) {
+    const usage = d.usage.replace(/(^|[\s|])>(?=[a-z0-9])/g, (_,before) => before+prefix);
     const rule = d.adminOnly ? 'Administrador / dueño' : d.permission ? permissionName(d.permission) + (d.category === 'Moderación' ? ' · nativo o delegado' : '') : ['close', 'transcript'].includes(d.name) ? 'Autor del ticket / soporte' : 'Miembros';
-    return `<article class="command" data-category="${escape(d.category)}" data-search="${escape(`${d.name} ${d.description} ${d.aliases.join(' ')} ${usage}`)}"><div class="command-name"><span class="category">${escape(d.category)}</span><h3>${escape(prefix+d.name)}</h3></div><div class="command-body"><p>${escape(d.description)}</p><span class="access">${escape(rule)}</span></div><button class="copy command-copy" type="button" data-copy="${escape(usage)}" aria-label="Copiar comando ${escape(d.name)}">Copiar</button><details class="command-details"><summary>Uso y alias</summary><div class="code-line"><code>${escape(usage)}</code></div>${d.aliases.length ? `<p class="aliases">También: ${escape(d.aliases.map(a=>prefix+a).join(', '))}</p>` : ''}</details></article>`;
+    return `<article class="command" data-category="${escape(d.category)}" data-search="${escape(`${d.name} ${d.category} ${d.description} ${d.aliases.map(a=>prefix+a).join(' ')} ${usage} ${route?.usage || ''}`)}"><div class="command-name"><span class="category">${escape(d.category)}</span><h3>${escape(prefix+d.name)}</h3></div><div class="command-body"><p>${escape(d.description)}</p><span class="access">${escape(rule)}</span></div><button class="copy command-copy" type="button" data-copy="${escape(usage)}" aria-label="Copiar comando ${escape(d.name)}">Copiar</button><details class="command-details"><summary>Uso y alias</summary><div class="code-line"><code>${escape(usage)}</code></div>${route ? '<p>En el menú de Discord: <code>'+escape(route.usage)+'</code></p>' : ''}${d.aliases.length ? `<p class="aliases">También: ${escape(d.aliases.map(a=>prefix+a).join(', '))}</p>` : ''}</details></article>`;
 }
-function serverPage(guild, cfg, defs, session, store, client) {
+function serverPage(guild, cfg, defs, session, store, client, routes = new Map()) {
     const pages = Object.keys(cfg.knowledgePages || {});
     const ready = [Boolean(cfg.ticketCategory && cfg.supportRole), Boolean(cfg.ticketPanelMessage), Boolean(cfg.knowledge || pages.length), Boolean(cfg.welcome)];
     const steps = [['Prepara soporte', '>ticketsetup ID_CATEGORIA @Soporte', 'Usa el ID de la categoría que agrupará los tickets.'], ['Publica el panel', '>ticketpanel', 'Escríbelo en el canal donde tus miembros pedirán ayuda.'], ['Añade información', '>knowledge add reglas Escribe aquí tus reglas', 'Puedes añadir más fichas: rangos, eventos, horarios…'], ['Recibe a tus miembros', '>welcome #bienvenidas ¡Hola {user}, bienvenido a {server}!', 'El mensaje y el canal pertenecen a este servidor.']];
     const moduleSummary = [['niveles', 'Niveles', cfg.levels?.enabled], ['boosts', 'Boosts', cfg.boosts?.enabled], ['verificacion', 'Verificación', cfg.verification?.enabled]]
         .map(([anchor, label, active]) => '<a href="/guia#' + anchor + '">' + label + ' <strong>' + (active ? 'Activo' : 'Apagado') + '</strong></a>').join('');
-    const cards = defs.map(d => commandCard(d, cfg.prefix)).join('');
+    const byCommand = new Map([...routes.values()].map(r => [r.key,r]));
+    const cards = defs.map(d => commandCard(d,cfg.prefix,byCommand.get(d.name))).join('');
     return layout(guild.name, `<div class="workspace"><aside><a class="back" href="/servers">← Mis servidores</a>${guildBadge(guild)}<h2>${escape(guild.name)}</h2><p class="micro">ID ${escape(guild.id)}</p><span class="tag green">ADMINISTRACIÓN</span><nav class="side-nav" aria-label="Secciones"><a href="/servers/${escape(guild.id)}/panel?seccion=xp">Experiencia y ajustes</a><a href="/servers/${escape(guild.id)}/tsb">TSB Competitive</a><a href="#catalogo">Comandos <span>${defs.length}</span></a><a href="#inicio">Primeros pasos <span>${ready.filter(Boolean).length}/4</span></a><a href="#info">Información IA <span>${pages.length}</span></a></nav><div class="aside-note">Los cambios se guardan en Discord con /setup. La guía incluye ejemplos que puedes copiar.</div></aside><div class="workspace-main">${overview(guild,cfg,store,client)}<div class="heading"><div><span class="eyebrow">TU SERVIDOR</span><h1>Comandos <span class="accent">/</span></h1><p>Encuentra el comando, copia y úsalo en ${escape(guild.name)}.</p></div><span class="prefix">Prefijo <b>${escape(cfg.prefix)}</b></span></div><nav class="module-summary" aria-label="Módulos de comunidad">${moduleSummary}<a href="/guia">Guía rápida →</a></nav><details class="onboarding" id="inicio"><summary>Configurar tu servidor <span>${ready.filter(Boolean).length} de 4 listos</span></summary><div class="step-grid">${steps.map(([title, cmd, text], i) => `<div class="step"><span class="step-number ${ready[i] ? 'done' : ''}">${ready[i] ? '✓' : `0${i + 1}`}</span><h3>${title}</h3><p>${text}</p><button class="text-button" type="button" data-copy="${escape(cmd.replace(/^>/, cfg.prefix))}">Copiar comando ↗</button></div>`).join('')}</div></details><section id="catalogo"><div class="section-label"><h2>Explorar comandos</h2><span id="result-count">${defs.length} comandos</span></div><label class="search"><span>⌕</span><input id="search" type="search" placeholder="Buscar un comando, una función…" autocomplete="off" aria-label="Buscar comandos"><kbd>/</kbd></label><div class="filters" role="group" aria-label="Filtrar categoría"><button class="active" data-filter="" aria-pressed="true">Todos</button>${[...new Set(defs.map(d => d.category))].map(c => `<button data-filter="${escape(c)}" aria-pressed="false">${escape(c)}</button>`).join('')}</div><div class="command-grid">${cards}</div><p class="empty" id="no-results" hidden>No hay comandos con esa búsqueda. Prueba otra palabra.</p></section><section class="knowledge" id="info"><div class="section-label"><h2>Información de este servidor</h2><span>IA ${cfg.ai ? 'activa' : 'desactivada'}</span></div><p>Estas fichas ayudan a responder a tus miembros. No guardes secretos: la IA puede usar su contenido al atender preguntas de este servidor.</p><div class="chips">${cfg.knowledge ? '<span class="pill">general</span>' : ''}${pages.map(n => `<span class="pill">${escape(n)}</span>`).join('') || (cfg.knowledge ? '' : '<span class="micro">Aún no hay fichas. Empieza con las reglas de tu comunidad.</span>')}</div><div class="code-line"><code>${escape(cfg.prefix)}knowledge add eventos Torneo el sábado a las 18:00</code><button class="copy" data-copy="${escape(cfg.prefix)}knowledge add eventos Torneo el sábado a las 18:00">Copiar</button></div><p class="micro">20 fichas como máximo · 16 000 caracteres en total · Los DMs del bot ofrecen ayuda general.</p></section></div></div>`, session);
 }
-function createWeb({ client, store, definitions, rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog, tickets, log, ownerControl, env = process.env, fetchImpl = fetch } = {}) {
+function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog, tickets, log, ownerControl, env = process.env, fetchImpl = fetch } = {}) {
     const origin = publicOrigin(env);
     if (!origin) throw new Error('Define WEB_BASE_URL con el dominio HTTPS de Railway (sin rutas).');
     const configured = Boolean(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET);
@@ -148,9 +152,12 @@ function createWeb({ client, store, definitions, rewards, community, birthdays, 
         }
     }, 30000); cleanup.unref();
     const resolveAvatar = createAvatarResolver(client);
-    const webAI=createWebAI({ai,definitions,tabs,directory:store?.directory,env});
+    const publicIndex = publicCatalog(definitions,slashDefinitions);
+    const publicEntries = helpEntries(publicIndex);
+    const privateRoutes = indexCommands(definitions,slashDefinitions).slash;
+    const webAI=createWebAI({ai,definitions,slashDefinitions,publicIndex,tabs,directory:store?.directory,env});
     const guided=createGuidedActions({store,tickets,log});
-    const assets = new Map(['style.css', 'theme.css', 'community.css', 'dashboard.css', 'refresh.css', 'app.js', 'ai-chat.css', 'ai-chat.js', 'manifest.webmanifest', 'timmy-icon.svg', 'sw.js'].map(file => ['/' + file, fs.readFileSync(path.join(__dirname, '../web', file))]));
+    const assets = new Map(['style.css', 'theme.css', 'community.css', 'dashboard.css', 'refresh.css', 'app.js', 'command-search.js', 'ai-chat.css', 'ai-chat.js', 'manifest.webmanifest', 'timmy-icon.svg', 'sw.js'].map(file => ['/' + file, fs.readFileSync(path.join(__dirname, '../web', file))]));
     const cookie = (value, age = 3600) => `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`;
     const sessionId = req => (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
     const reply = (res, status, html) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(html); };
@@ -462,8 +469,7 @@ function createWeb({ client, store, definitions, rewards, community, birthdays, 
             }
             if(route==='/support')return reply(res,200,layout('Soporte oficial','<section class="plain tm-support-page"><span class="eyebrow">TIMMY MAX / COMUNIDAD OFICIAL</span><h1>¿Necesitas ayuda?</h1><p>Encuentra guías, actualizaciones, sugerencias y soporte en el Discord oficial de Timmy Max.</p><div class="tm-actions"><a class="button primary" href="'+official.INVITE+'" rel="noopener noreferrer">Unirse al servidor oficial ↗</a><a class="button" href="/commands">Directorio de comandos</a><a class="button" href="/guia">Guía de configuración</a></div><div class="tm-support-grid"><a href="/guia#inicio"><strong>Primeros pasos</strong><span>Instala y configura Timmy.</span></a><a href="/guia#errores"><strong>Solución de problemas</strong><span>Consulta errores frecuentes.</span></a><a href="/status"><strong>Estado del servicio</strong><span>Comprueba la conexión del bot.</span></a></div><p class="tm-status-note">No compartas tokens, contraseñas ni información privada.</p></section>',session,configured));
             if(route==='/commands'){
-                const defs=official.publicDefinitions(definitions||[]),groups=official.categories(defs);
-                return reply(res,200,layout('Comandos públicos','<section class="plain"><span class="eyebrow">TIMMY MAX / DOCUMENTACIÓN</span><h1>Directorio de comandos</h1><p>Comandos de uso general del código instalado. La disponibilidad depende del servidor y de tus permisos. Los comandos administrativos se consultan desde el panel privado.</p><div class="tm-actions"><a class="button" href="/support">Soporte oficial</a><a class="button" href="/servers">Panel privado</a></div>'+groups.map(group=>'<h2>'+escape(group)+'</h2><div class="commands">'+defs.filter(d=>d.category===group).map(d=>commandCard(d,'>')).join('')+'</div>').join('')+'</section>',session,configured));
+                return reply(res,200,layout('Comandos públicos',commandDirectory(publicEntries,url.searchParams,escape),session,configured));
             }
             if (route === '/invite') {
                 const target = inviteURL(env);
@@ -534,7 +540,7 @@ function createWeb({ client, store, definitions, rewards, community, birthdays, 
                     res.setHeader('Referrer-Policy', 'same-origin');
                     return reply(res,200,layout(tabs[section],settingsView({guild,cfg:store.guild(guild.id),section,session,url,rewards,music,musicOwner,security,communityExpansion}),session));
                 }
-                return reply(res, 200, serverPage(guild, store.guild(guild.id), definitions, session, store, client));
+                return reply(res, 200, serverPage(guild, store.guild(guild.id), definitions, session, store, client, privateRoutes));
             }
             const guilds = await userGuilds(session);
             reply(res, 200, serversPage(guilds, session, client, Boolean(inviteURL(env))));

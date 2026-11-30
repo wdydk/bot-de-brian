@@ -18,7 +18,7 @@ test('public assistant bounds input, excludes private commands, and reserves quo
    assert.equal(JSON.parse(fs.readFileSync(path.join(directory,'web-ai-quota.json'),'utf8')).monthly,1);
    return {text:'Usa /ask'};
   }};
-  const options={ai,directory,env:{WEB_AI_ENABLED:'true'},definitions:[{name:'ask',usage:'/ask',description:'Pregunta',category:'AI'},{name:'secret',usage:'secret',description:'private',private:true}],now:()=>new Date('2026-11-29T00:00:00Z')};
+  const options={ai,directory,env:{WEB_AI_ENABLED:'true'},slashDefinitions:[{name:'ask',options:[]}],definitions:[{name:'ask',usage:'/ask',description:'Pregunta',category:'AI'},{name:'secret',usage:'secret',description:'private',private:true}],now:()=>new Date('2026-11-29T00:00:00Z')};
   const web=createWebAI(options);
   await assert.rejects(web.ask('a','x'.repeat(801)),e=>e.status===400);
   assert.equal(await web.ask('a','hola'),'Usa /ask');
