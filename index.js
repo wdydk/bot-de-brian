@@ -13,6 +13,7 @@ const { parseAdminBuild, executeAdminBuild } = require('./src/admin-build');
 const {parseStaffBundle,parseStaffPreset,inspect:inspectStaffBundle,executeStaffBundle}=require('./src/admin-staff-bundle');
 const adminIntent=require('./src/admin-intent');
 const serverBuilder=require('./src/server-builder');
+const channelPrivacy=require('./src/bulk-channel-privacy');
 const adminConversation=require('./src/admin-conversation');
 const adminActions=require('./src/admin-actions');
 const expressions=require('./src/expression-import');
@@ -80,6 +81,7 @@ function buildBot({ store, client, ai } = {}) {
     const channelCreations = new Serial();
     const staffBuilds=new ExpiringCache(120000,1000);
     const adminPlans=new ExpiringCache(120000,1000);
+    const bulkPrivacy=new channelPrivacy.BulkPrivacy();
     const adminContext=adminConversation.createContext();
     const adminModerationPlans=new ExpiringCache(120000,1000);
     const bulkRoles = new BulkRoles(store);
@@ -288,6 +290,26 @@ function buildBot({ store, client, ai } = {}) {
             adminContext.pending.delete(key);
             await previewAdminPlan(ctx,adminIntent.validate({kind:'plan',actions:[{type:'channel_access',role,channel,permissions:request.permissions}]}));return true;
         }
+        return false;
+    }
+    function privacyTickets(guildId){return Object.entries(store.data.tickets||{}).filter(([,t])=>t.guildId===guildId).map(([id])=>id);}
+    async function finishPrivacy(ctx,token,cancel){
+        const cfg=store.guild(ctx.guild.id);
+        if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('Usa un canal normal con la IA habilitada.');
+        const result=await channelCreations.run(ctx.guild.id,()=>bulkPrivacy.finish(ctx,store.guild(ctx.guild.id),token,cancel,privacyTickets(ctx.guild.id)));
+        if(result.cancelled)return ctx.reply('Cancelado. No cambié ningún canal.');
+        const content='Privacidad actualizada en '+result.done.length+' canales.'+(result.error?' Operación detenida en <#'+result.failed+'>: '+result.error:'')+' Los canales privados y protegidos permanecen sin cambios.';
+        await log(ctx.guild,'Privacidad masiva IA',{actor:ctx.user,channel:ctx.channel,detail:content}).catch(()=>{});
+        return ctx.reply({content,allowedMentions:{parse:[]}});
+    }
+    async function tryBulkPrivacy(ctx,text,options={}){
+        if(!ctx.guild)return false;
+        const cfg=store.guild(ctx.guild.id);
+        if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
+        const request=channelPrivacy.request(text,options);
+        if(request){if(request.problem)throw new UserError(request.problem);await channelCreations.run(ctx.guild.id,()=>bulkPrivacy.start(ctx,store.guild(ctx.guild.id),request.roleId,privacyTickets(ctx.guild.id)));return true;}
+        const reply=bulkPrivacy.replyToken(ctx,text);
+        if(reply){await finishPrivacy(ctx,reply.token,reply.cancel);return true;}
         return false;
     }
     async function tryServerBuilder(ctx,text,options={}){
@@ -618,6 +640,7 @@ function buildBot({ store, client, ai } = {}) {
         if (!attachments.length) {
             if (/^tsb(?:\s|$)/i.test(text.trim())) return competitive.run(ctx,tokenize(text.trim()).slice(1));
             const options={botId:client.user?.id};
+            if(await tryBulkPrivacy(ctx,text,options))return;
             if(await tryServerBuilder(ctx,text,options))return;
             if(await guided.route(ctx,text))return;
             if(await tryAdminConversation(ctx,text,options))return;
@@ -1282,6 +1305,7 @@ function buildBot({ store, client, ai } = {}) {
             }
             if (!message.attachments?.size) {
                 const options={botId:client.user?.id,requireAddress:true};
+                if(message.guild&&channelPrivacy.request(message.content,options)&&await tryBulkPrivacy(await makeContext(message),message.content,options))return;
                 if(message.guild&&serverBuilder.request(message.content,options)&&await tryServerBuilder(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await guided.route(await makeContext(message),message.content))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await tryAdminConversation(await makeContext(message),message.content,options))return;
@@ -1362,6 +1386,7 @@ function buildBot({ store, client, ai } = {}) {
                 }
                 await message.channel.sendTyping().catch(() => {});
                 const ctx = await makeContext(message);
+                if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryBulkPrivacy(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryServerBuilder(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await guided.route(ctx,text))return;
                 if(!attachments.length&&replyToTimmy&&!directlyMentioned&&await tryAdminConversation(ctx,text))return;
@@ -1377,6 +1402,13 @@ function buildBot({ store, client, ai } = {}) {
         if(stopping||(interaction.guildId&&ownerControl.blocked(interaction.guildId)))return;
         try {
             if(await profileSetup.handle(interaction))return;
+            if(interaction.isButton()&&interaction.customId.startsWith('tm:privacybulk:')){
+                await interaction.deferReply({flags:MessageFlags.Ephemeral});
+                const m=/^tm:privacybulk:([a-f0-9-]{36}):(confirm|cancel)$/u.exec(interaction.customId);
+                if(!m||!interaction.guild)throw new UserError('Solicitud inválida.');
+                await finishPrivacy(await makeContext(interaction,true),m[1],m[2]==='cancel');
+                await interaction.message.edit({components:[]}).catch(()=>{});return;
+            }
             if(interaction.isButton()&&interaction.customId.startsWith('tm:adminmod:')){
                 await interaction.deferReply({flags:MessageFlags.Ephemeral});
                 const m=/^tm:adminmod:([a-f0-9-]{36}):(confirm|cancel)$/u.exec(interaction.customId),job=m&&adminModerationPlans.get(m[1]);
