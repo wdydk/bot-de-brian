@@ -2,12 +2,12 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {Collection,PermissionsBitField,ChannelType}=require('discord.js');
 const {P}=require('../src/permissions');
-const {candidate,validate,inspect,execute,propose}=require('../src/admin-intent');
+const {candidate,validate,inspect,execute,propose,description,parsePreset}=require('../src/admin-intent');
 const {canConfigure,savePolicy,policyOf}=require('../src/staff-policy');
 const g='110000000000000001',owner='210000000000000001',admin='210000000000000002',normal='210000000000000003',adminRole='410000000000000001',botId='210000000000000004',role1='410000000000000002',role2='410000000000000003';
 function fixture(){
  const roles=new Collection(),channels=new Collection(),calls=[];
- const role=(id,name,position,permissions=[])=>({id,name,position,editable:true,managed:false,permissions:new PermissionsBitField(permissions),comparePositionTo(other){return this.position-other.position;},async setPosition(pos){calls.push(['move',id,pos]);this.position=pos;}});
+ const role=(id,name,position,permissions=[])=>({id,name,position,editable:true,managed:false,permissions:new PermissionsBitField(permissions),comparePositionTo(other){return this.position-other.position;},async setPosition(pos){calls.push(['move',id,pos]);this.position=pos;},async setPermissions(bits){calls.push(['permissions',id,bits]);this.permissions=new PermissionsBitField(bits);}});
  const ar=role(adminRole,'Admin',20,[P.Administrator]),r1=role(role1,'Member',2),r2=role(role2,'VIP',4),highest=role('410000000000000009','Bot',30,[P.Administrator]);
  for(const r of [ar,r1,r2,highest])roles.set(r.id,r);
  const member=(id,held=[],permissions=[],top=r1)=>({id,roles:{cache:new Collection(held.map(r=>[r.id,r])),highest:top},permissions:new PermissionsBitField(permissions)});
@@ -60,4 +60,42 @@ test('Gemini returns validated proposal only, and frees active counter',async()=
  const ai={available:true,active:0,model:'test',cooldown:new Map(),generate:async()=>({text:JSON.stringify({kind:'plan',actions:[{type:'create_role',name:'Fotos',permissions:['AttachFiles']}]})})};
  const p=await propose(ai,admin,'crea un rol Fotos para imágenes');
  assert.equal(p.actions[0].name,'Fotos');assert.equal(ai.active,0);
+});
+
+test('screenshot request parses directly and replaces excessive permissions only after confirmation',async()=>{
+ const {ctx,cfg,roles,calls}=fixture(),r=roles.get(role1);
+ r.name='Trail Staff';r.permissions=new PermissionsBitField([P.Administrator,P.BanMembers,P.ManageRoles]);
+ const text='Timmy modifica el rol <@&'+role1+'> con permisos de un staff';
+ assert.equal(candidate(text,{requireAddress:true}),true);
+ const plan=validate(parsePreset(text,{requireAddress:true}));
+ await inspect(ctx,plan,cfg);assert.equal(calls.length,0);
+ assert.match(description(plan),/Retirar:.*Administrador/);
+ assert.match(description(plan),/Moderar miembros/);
+ const result=await execute(ctx,plan,cfg);
+ assert.equal(result.error,null);
+ assert.deepEqual(calls,[['permissions',role1,P.ManageMessages|P.ModerateMembers]]);
+ assert.equal(r.permissions.has(P.Administrator),false);
+});
+test('role edit cannot grant admin, modify designated admin, modify automatic roles, or execute a stale preview',async()=>{
+ const {ctx,cfg,roles,calls}=fixture();
+ const p=(role,operation,permissions)=>validate({kind:'plan',actions:[{type:'edit_role_permissions',role,operation,permissions}]});
+ assert.throws(()=>p(role1,'add',['Administrator']),/no permitidos/);
+ await assert.rejects(inspect(ctx,p(adminRole,'remove',['Administrator']),cfg),/Admin designados/);
+ await assert.rejects(inspect(ctx,p(role1,'add',['ManageMessages']),{...cfg,autorole:role1}),/autorroles/);
+ await assert.rejects(inspect(ctx,p(role1,'add',['KickMembers']),{staffPolicy:{admin:adminRole,staff:role1}}),/supera el nivel/);
+ const plan=p(role1,'add',['AttachFiles']);
+ await inspect(ctx,plan,cfg);
+ roles.get(role1).permissions.add(P.ViewChannel);
+ await assert.rejects(execute(ctx,plan,cfg),/cambiaron desde la vista previa/);
+ assert.equal(calls.length,0);
+});
+test('custom role edits retain unrelated permissions, reject mixed plans and preserve the native admin safeguard',async()=>{
+ const {ctx,cfg,roles,calls}=fixture(),r=roles.get(role1);
+ r.permissions=new PermissionsBitField(P.ViewChannel);
+ const plan=validate({kind:'plan',actions:[{type:'edit_role_permissions',role:role1,operation:'add',permissions:['AttachFiles']}]});
+ await inspect(ctx,plan,cfg);await execute(ctx,plan,cfg);
+ assert.equal(r.permissions.has([P.ViewChannel,P.AttachFiles]),true);
+ assert.equal(calls.length,1);
+ assert.throws(()=>validate({kind:'plan',actions:[{type:'edit_role_permissions',role:role1,operation:'preset',preset:'staff'},{type:'create_role',name:'Test',permissions:[]}]}),/por solicitud/);
+ assert.equal(parsePreset('Timmy cómo modifico el rol Staff con permisos de staff'),null);
 });
