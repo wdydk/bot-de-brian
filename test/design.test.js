@@ -41,17 +41,21 @@ test('exportación conserva múltiples embeds, campos y botones',()=>{
 test('bienvenidas y despedidas son persistentes, separadas por canal y servidor',async t=>{
  const bot=app(t),h=context();bot.store.guild(A).welcome={channelId:'88888888888888888',text:'Hola {user}'};
  h.ctx.rawArgs=`add <#${C}> {embed}$v{description: Hola\n{user.mention}}`;
- await bot.commands.get('welcome').handler(h.ctx,[]);
+ const id=await bot.commands.get('welcome').handler(h.ctx,[]);
+ assert.equal(greetings(bot.store.guild(A),'welcome').length,1);
+ assert.equal(h.sent.length,0);
+ assert.deepEqual(h.replies[1].allowedMentions.parse,[]);
+ await bot.studio.handle(interaction(h,id));
  assert.equal(greetings(bot.store.guild(A),'welcome').length,2);
  assert.equal(greetings(bot.store.guild(B),'welcome').length,0);
- const restored=new Store(bot.store.directory);assert.equal(greetings(restored.guild(A),'welcome')[1].text,'{embed}$v{description: Hola\n{user.mention}}');
+ const restored=new Store(bot.store.directory);assert.deepEqual(parseTemplate(greetings(restored.guild(A),'welcome')[1].text),parseTemplate('{embed}$v{description: Hola\n{user.mention}}'));
  await sendGreeting(h.member,restored,'welcome');assert.equal(h.sent.length,2);assert.equal(h.sent[1].embeds[0].description,`Hola\n<@${U}>`);
  h.ctx.rawArgs='off';await bot.commands.get('welcome').handler(h.ctx,[]);assert.equal(greetings(bot.store.guild(A),'welcome').length,0);
  assert.equal(greetings(bot.store.guild(A),'goodbye').length,0);
 });
 test('permisos de todos los nuevos comandos y alias impiden cambios por miembros',async t=>{
  const bot=app(t),h=context({perms:[P.ManageGuild,P.ManageMessages]});
- for(const name of ['welcome','goodbye','embed','ce','embedai','ticketdesign','ticketoption','ticketstyle']) await assert.rejects(bot.execute(h.ctx,name,[]),/Solo el dueño/);
+ for(const name of ['welcome','goodbye','embed','ce','embedai','ticketdesign','ticketoption','ticketstyle','reactionrole']) await assert.rejects(bot.execute(h.ctx,name,[]),/Solo el dueño/);
  await assert.rejects(bot.commands.get('ask').handler(h.ctx,['crea un embed para #anuncios']),/Solo el dueño/);
 });
 test('preview no publica; otro usuario, otro servidor, permisos revocados y caducidad se rechazan',async()=>{
@@ -98,7 +102,12 @@ test('entrada real de prefijo y slash conserva saltos, comillas y variables',asy
  const bot=app(t),h=context();const source='{embed}$v{description: Primera línea\n"Bienvenido" {user.mention}}';
  const receive=bot.client.listeners('messageCreate')[0];
  await receive({guild:h.guild,channel:h.channel,author:h.user,content:`,welcome add <#${C}> ${source}`});
- assert.equal(greetings(bot.store.guild(A),'welcome')[0].text,source);
+ assert.equal(greetings(bot.store.guild(A),'welcome').length,0);
+ const preview=h.sent.at(-1);
+ assert.match(preview.embeds[0].description,/Primera línea\n"Bienvenido"/);
+ const id=preview.components[0].toJSON().components[0].custom_id.split(':')[2];
+ await bot.studio.handle(interaction(h,id));
+ assert.deepEqual(parseTemplate(greetings(bot.store.guild(A),'welcome')[0].text),parseTemplate(source));
  const other=context({guildId:B});const replies=[];
  const slash={guild:other.guild,guildId:B,channel:other.channel,user:other.user,commandName:'embed',
   isButton:()=>false,isChatInputCommand:()=>true,options:{get:name=>name==='opciones'?{value:source}:null},
@@ -142,4 +151,15 @@ test('ticketpanel actualiza el mismo mensaje, serializa publicaciones y solo lo 
     assert.equal(created,2);
     assert.notEqual(cfg.ticketPanelMessage,id);
     assert.equal(new Store(bot.store.directory).guild(A).ticketPanelMessage,cfg.ticketPanelMessage);
+});
+
+test('canceling a greeting draft preserves its previous persisted configuration',async t=>{
+ const bot=app(t),h=context(),cfg=bot.store.guild(A);
+ cfg.welcome={channelId:C,text:'Hola {user}'};
+ h.ctx.rawArgs='add <#'+C+'> {embed}$v{description: Nuevo}';
+ const id=await bot.commands.get('welcome').handler(h.ctx,[]);
+ assert.equal(greetings(cfg,'welcome')[0].text,'Hola {user}');
+ await bot.studio.handle(interaction(h,id,'cancel'));
+ assert.equal(greetings(cfg,'welcome')[0].text,'Hola {user}');
+ await assert.rejects(bot.studio.handle(interaction(h,id)),/expiró/);
 });

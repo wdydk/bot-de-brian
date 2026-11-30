@@ -175,7 +175,7 @@ test('a single shared link reaches the play handler once in the music channel', 
     assert.deepEqual(played,[audius,SPOTIFY]);
 });
 
-const grouped=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro']);
+const grouped=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole']);
 const inputs={
     stealemoji:['prueba'],stealsticker:['prueba'],serverpro:['check'],
     help:['play'],official:['plan'],levelmessage:['view'],boostmessage:['view'],ask:['¿Qué es una playlist?'],
@@ -184,7 +184,7 @@ const inputs={
     hug:[OTHER],kiss:[OTHER],slap:[OTHER],ship:[OTHER],marry:[OTHER],socialprivacy:['status'],
     roblox:['42'],translate:['es','hello'],support:['Cómo uso play'],recuerda:['lista'],
     welcome:['list'],goodbye:['list'],embed:['{embed}$v{title: Prueba}'],embedai:[CHANNEL+' Haz un anuncio'],ticketdesign:['reset'],
-    ticketstyle:['buttons'],ticketoption:['list'],autorole:['off'],logs:['off'],djrole:['off'],prefix:['>'],
+    ticketstyle:['buttons'],ticketoption:['list'],reactionrole:[],autorole:['off'],logs:['off'],djrole:['off'],prefix:['>'],
     snipeconfig:['on'],automod:['off'],aiconfig:['on'],knowledge:['add reglas Reglas del servidor'],
     autoreact:['list'],responder:['list'],rolebutton:[ROLE+' Prueba'],purge:['2'],
     timeout:[OTHER,'10m','Prueba'],untimeout:[OTHER],kick:[OTHER,'Prueba'],ban:[OTHER,'Prueba'],warn:[OTHER,'Prueba'],
@@ -223,6 +223,11 @@ for(const surface of ['prefix','slash']){
                 if(name==='marry'){
                     const invitation=out.find(p=>p.components?.length);
                     values.socialreply=['aceptar '+invitation.components[0].components[0].custom_id.split(':')[3]];
+                }
+                if(name==='reactionrole'){
+                    assert.ok(out.at(-1).components.length>=2);
+                    assert.equal(out.at(-1).components.at(-1).components[0].disabled,true);
+                    assert.equal(Object.keys(store.guild(G).voluntaryPanels||{}).length,0);
                 }
                 if(name==='prefix')assert.equal(store.guild(G).prefix,'>');
                 if(name==='play'){
