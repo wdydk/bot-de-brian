@@ -288,3 +288,24 @@ test('native TSB slash score accepts independent fields and enforces referee rol
     assert.equal(png.readUInt32BE(16),1000);
     assert.equal(png.readUInt32BE(20),490);
 });
+
+test('screenshot bulk privacy request reaches a real preview and button executes only public channels',async t=>{
+ const {app,invoke}=fixture(t),g=app.client.guilds.cache.get(G),ch=g.channels.cache.get(CHANNEL),writes=[];
+ g.roles.everyone={id:G,permissions:new PermissionsBitField(['ViewChannel','SendMessages'])};
+ for(const c of g.channels.cache.values()){
+  if(c.type===ChannelType.GuildCategory)continue;
+  c.permissionOverwrites={cache:new Collection(),set:async value=>writes.push({id:c.id,value})};
+ }
+ const out=await invoke('bare','',null,[],'<@'+BOT+'> pon todos los canales existentes sean privados role a <@&'+ROLE+'>');
+ const preview=out.find(x=>x.embeds?.[0]?.title==='Timmy · Privacidad de canales');
+ assert.ok(preview,JSON.stringify(out));assert.equal(writes.length,0);
+ const customId=preview.components[0].components[0].custom_id,actor=await g.members.fetch(OWNER),replies=[];
+ const interaction={guild:g,guildId:G,channel:ch,channelId:CHANNEL,user:actor.user,member:actor,customId,
+   isButton:()=>true,isChatInputCommand:()=>false,async deferReply(){this.deferred=true;this.ephemeral=true;},
+   editReply:async p=>replies.push(p),followUp:async p=>replies.push(p),message:{edit:noop}};
+ await app.client.listeners('interactionCreate')[0](interaction);
+ assert.ok(replies.some(x=>x.content?.includes('Privacidad actualizada en 3 canales')),JSON.stringify(replies));
+ assert.equal(writes.length,3);
+ await app.client.listeners('interactionCreate')[0](interaction);
+ assert.equal(writes.length,3);
+});
