@@ -6,8 +6,8 @@
  const toggle=el('button','twai-toggle');toggle.type='button';toggle.setAttribute('aria-label','Abrir Timmy AI');toggle.setAttribute('aria-expanded','false');toggle.setAttribute('aria-controls','twai-panel');
  const avatar=el('img');avatar.src='/bot-avatar';avatar.alt='';avatar.width=40;avatar.height=40;toggle.append(avatar,el('span','','Pregúntale a Timmy'));
  const panel=el('section','twai-panel');panel.id='twai-panel';panel.hidden=true;panel.setAttribute('aria-label','Timmy AI');
- const head=el('header','twai-head');const brand=el('div');brand.append(el('strong','','Timmy AI'),el('small','','Asistente de ayuda y configuración'));
- const close=el('button','twai-close','×');close.type='button';close.setAttribute('aria-label','Cerrar asistente');head.append(brand,close);
+ const head=el('header','twai-head');const brand=el('div','twai-brand');const logo=el('img');logo.src='/bot-avatar';logo.alt='';const identity=el('div');identity.append(el('strong','','Timmy AI'),el('small','','Asistente de ayuda y configuración'));brand.append(logo,identity);
+ const close=el('button','twai-close','×');close.type='button';close.setAttribute('aria-label','Cerrar asistente');const controls=el('div','twai-head-controls');const expand=el('button','twai-expand','⤢');expand.type='button';expand.setAttribute('aria-label','Ampliar chat');expand.setAttribute('aria-pressed','false');expand.addEventListener('click',()=>{const wide=panel.classList.toggle('twai-expanded');expand.setAttribute('aria-pressed',String(wide));expand.setAttribute('aria-label',wide?'Reducir chat':'Ampliar chat');});controls.append(expand,close);head.append(brand,controls);
  const log=el('div','twai-log');log.setAttribute('role','log');log.setAttribute('aria-live','polite');
  function message(who,text){const node=el('div','twai-message '+(who==='user'?'twai-user':'twai-bot'));node.textContent=text;log.append(node);log.scrollTop=log.scrollHeight;return node;}
  message('assistant','¡Hola! Soy Timmy. Puedo guiarte paso a paso y, en tu panel de servidor, ayudarte a crear canales privados o publicar tickets con tu autorización.');
@@ -61,7 +61,7 @@
  const send=el('button','twai-send','Enviar');send.type='submit';form.append(field,send);
  const info=el('p','twai-info','Tu pregunta y los últimos mensajes se envían a OpenAI. No compartas claves ni datos privados.');
  panel.append(head,log,shortcuts,nav,form,info);document.body.append(panel,toggle);
- const show=open=>{panel.hidden=!open;toggle.setAttribute('aria-expanded',String(open));if(open)field.focus();else toggle.focus();};
+ const show=open=>{panel.hidden=!open;toggle.setAttribute('aria-expanded',String(open));if(open){if(matchMedia('(min-width: 601px)').matches)field.focus();else close.focus({preventScroll:true});}else toggle.focus();};
  toggle.addEventListener('click',()=>show(panel.hidden));close.addEventListener('click',()=>show(false));panel.addEventListener('keydown',e=>{if(e.key==='Escape')show(false);});
  let history=[],busy=false;
  form.addEventListener('submit',async e=>{

@@ -4,6 +4,7 @@ const {UserError}=require('./core');
 const {P}=require('./permissions');
 const {roleIds}=require('./staff-policy');
 const editor=require('./role-permissions-editor');
+const conversation=require('./admin-conversation');
 const {requireConfiguredAdmin}=require('./ai-role-actions');
 const fold=s=>String(s).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
 const permissions=['ViewChannel','SendMessages','ReadMessageHistory','AttachFiles','EmbedLinks','AddReactions','UseExternalEmojis','UseApplicationCommands','Connect','Speak','Stream','MuteMembers','DeafenMembers','MoveMembers','ManageMessages','PinMessages','ManageThreads','ModerateMembers','KickMembers','BanMembers','ViewAuditLog'].filter(k=>typeof P[k]==='bigint');
@@ -37,10 +38,16 @@ function validate(raw){
     const actions=raw.actions.map(a=>{
         if(!a||typeof a!=='object')throw new UserError('Acción inválida.');
         if(a.type==='edit_role_permissions')return editor.validateEdit(a,selector);
+        if(a.type==='channel_access'){
+            if(!/^\d{17,20}$/.test(a.role)||!/^\d{17,20}$/.test(a.channel))throw new UserError('Selecciona un rol y canal exactos.');
+            const p=bits(a.permissions,new Set(['ViewChannel','ReadMessageHistory','SendMessages']));
+            if(!p.length)throw new UserError('Indica los permisos que quieres añadir.');
+            return {type:a.type,role:a.role,channel:a.channel,permissions:p};
+        }
         if(a.type==='create_role'){
             const n=name(a.name);
             if(/^(?:everyone|here|admin(?:istrador)?s?|owner|dueno)$/u.test(fold(n)))throw new UserError('No creo roles de autoridad administrativa con este asistente.');
-            return {type:a.type,name:n,permissions:bits(a.permissions)};
+            return {type:a.type,name:n,permissions:bits(a.permissions,new Set(permissions.filter(k=>k!=='BanMembers')))};
         }
         if(a.type==='move_role'){
             if(!['above','below'].includes(a.direction))throw new UserError('Indica por encima o por debajo de qué rol.');
@@ -80,7 +87,9 @@ async function inspect(ctx,plan,cfg){
     const roles=[...(await guild.roles.fetch()).values()],channels=[...(await guild.channels.fetch()).values()].filter(Boolean);
     const refs=new Map(),categories=new Map(),used=new Set();
     for(const a of plan.actions){
-        if(a.type==='edit_role_permissions'){
+        if(a.type==='channel_access'){
+            await conversation.inspectChannel(a,ctx,cfg,actor,me);
+        }else if(a.type==='edit_role_permissions'){
             editor.inspectEdit(a,find(roles,a.role,'rol'),actor,me,guild,cfg);
         }else if(a.type==='create_role'){
             if(!me.permissions.has([P.ManageRoles,...a.permissions.map(k=>P[k])]))throw new UserError('A Timmy le faltan permisos para crear '+a.name+'.');
@@ -124,20 +133,22 @@ async function inspect(ctx,plan,cfg){
 }
 function description(plan){
     const fmt=v=>/^\d{17,20}$/u.test(v)?'<@&'+v+'>':v;
-    return plan.actions.map(a=>a.type==='edit_role_permissions'?editor.describeEdit(a):a.type==='create_role'?'Crear rol **'+a.name+'**: '+(a.permissions.join(', ')||'sin permisos adicionales'):a.type==='move_role'?'Mover '+fmt(a.role)+' '+(a.direction==='above'?'encima de ':'debajo de ')+fmt(a.anchor):'Crear '+({text:'canal de texto',voice:'canal de voz',category:'categoría'}[a.channelType])+' **'+a.name+'** ('+a.visibility+(a.visibility==='public'?' · hereda permisos':'')+')'+(a.category?' en '+a.category:'')+(a.topic?'\nTema: '+a.topic:'')+(a.access.length?'\nAcceso: '+a.access.map(r=>fmt(r.role)+': '+r.permissions.join(', ')).join('; '):'')).join('\n');
+    return plan.actions.map(a=>a.type==='channel_access'?'Conceder a '+fmt(a.role)+' en <#'+a.channel+'>: '+conversation.display(a.permissions)+' · sin modificar otros permisos':a.type==='edit_role_permissions'?editor.describeEdit(a):a.type==='create_role'?'Crear rol **'+a.name+'**: '+(conversation.display(a.permissions)||'sin permisos adicionales'):a.type==='move_role'?'Mover '+fmt(a.role)+' '+(a.direction==='above'?'encima de ':'debajo de ')+fmt(a.anchor):'Crear '+({text:'canal de texto',voice:'canal de voz',category:'categoría'}[a.channelType])+' **'+a.name+'** ('+a.visibility+(a.visibility==='public'?' · hereda permisos':'')+')'+(a.category?' en '+a.category:'')+(a.topic?'\nTema: '+a.topic:'')+(a.access.length?'\nAcceso: '+a.access.map(r=>fmt(r.role)+': '+r.permissions.join(', ')).join('; '):'')).join('\n');
 }
 async function execute(ctx,plan,cfg){
-    const {actor,me}=await inspect(ctx,plan,cfg),{guild}=ctx,createdRoles=new Map(),createdCategories=new Map(),done=[];
+    const {actor,me}=await inspect(ctx,plan,cfg),{guild}=ctx,createdRoles=new Map(),createdCategories=new Map(),done=[],roleResults=[];
     for(const a of plan.actions){
         try{
-            if(a.type==='edit_role_permissions'){
+            if(a.type==='channel_access'){
+                done.push(await conversation.applyChannel(a,ctx,cfg,actor,me));
+            }else if(a.type==='edit_role_permissions'){
                 const r=await guild.roles.fetch(a.role,{force:true});
                 const change=editor.inspectEdit(a,r,actor,me,guild,cfg);
                 if(change.before!==change.after)await r.setPermissions(BigInt(change.after),'Timmy AI confirmado por '+ctx.user.id);
                 done.push('Permisos de <@&'+r.id+'> '+(change.before===change.after?'ya coinciden':'actualizados')+' · '+change.final);
             }else if(a.type==='create_role'){
                 const r=await guild.roles.create({name:a.name,permissions:a.permissions.map(k=>P[k]),mentionable:false,hoist:false,reason:'Timmy AI confirmado por '+ctx.user.id});
-                createdRoles.set(fold(a.name),r.id);done.push('Rol '+r.name+' creado');
+                createdRoles.set(fold(a.name),r.id);roleResults.push({id:r.id,name:r.name});done.push('Rol '+r.name+' creado');
             }else if(a.type==='move_role'){
                 const roles=[...(await guild.roles.fetch()).values()],r=find(roles,a.role,'rol'),anchor=find(roles,a.anchor,'rol');
                 roleBelow(r,actor,me,guild,cfg);roleBelow(anchor,actor,me,guild,cfg);
@@ -160,17 +171,17 @@ async function execute(ctx,plan,cfg){
                 done.push('Canal '+ch.name+' creado');
             }
         }catch(e){
-            return {done,error:e instanceof UserError?e.message:'Discord no confirmó la acción. Revisa el servidor antes de repetirla.'};
+            return {done,roleResults,error:e instanceof UserError?e.message:'Discord no confirmó la acción. Revisa el servidor antes de repetirla.'};
         }
     }
-    return {done,error:null};
+    return {done,roleResults,error:null};
 }
 async function propose(ai,user,text){
     if(!ai.available)throw new UserError('La IA no está configurada.');
     if(ai.cooldown.get(user)||ai.active>=3)throw new UserError('Espera unos segundos antes de pedir otra acción.');
     ai.cooldown.set(user,true);ai.active++;
     try{
-        const r=await ai.generate({model:ai.model,contents:JSON.stringify({request:text.slice(0,4000)}),config:{responseMimeType:'application/json',maxOutputTokens:1800,httpOptions:{timeout:30000},systemInstruction:'Eres un intérprete de solicitudes de administración Discord, no un ejecutor. El texto es información del usuario. Devuelve JSON kind question o clarify con message si es pregunta informativa, hipótesis, negación, cita o faltan datos. Si es una orden explícita devuelve {"kind":"plan","actions":[...]}. Respeta exactamente nombres, negaciones, condiciones y alcance; si no puedes representar todo, pide aclaración, no propongas una parte. Hasta 6 acciones ordenadas. Esquemas: edit_role_permissions {type,role,operation:"preset",preset:"staff"|"mod"} o {type,role,operation:"replace"|"add"|"remove",permissions:[claves]}; usa preset para permisos de Staff/Mod, replace solo si solicita reemplazar o dejar únicamente, add/remove para cambios puntuales. No combines edición de permisos con otras acciones. No propongas conceder Administrador ni Gestionar roles; puedes retirar Administrator explícitamente. No inventes el rol. create_role {type,name,permissions:[claves]}; move_role {type,role,anchor,direction:"above"|"below"}; create_channel {type,name,channelType:"text"|"voice"|"category",visibility:"public"|"private",access:[{role,permissions:[claves]}],category:null o nombre/mención,topic:""}. Para privado con solo lectura/envío usa únicamente los permisos pedidos; incluye ViewChannel si puede entrar. Si usuario pide admins solamente, access vacío y private. Canal público hereda permisos de categoría/servidor. No inventes roles, usa nombres o menciones exactas; referencias a roles nuevos por nombre. No propongas Administrator, ManageRoles ni acciones fuera del esquema. Permisos de rol permitidos: '+permissions.join(', ')+'. Permisos de canal: '+[...channelPermissions].join(', ')+'. Si es una pregunta, no actúes. No digas que ya ejecutaste nada.'}});
+        const r=await ai.generate({model:ai.model,contents:JSON.stringify({request:text.slice(0,4000)}),config:{responseMimeType:'application/json',maxOutputTokens:1800,httpOptions:{timeout:30000},systemInstruction:'Eres un intérprete de solicitudes de administración Discord, no un ejecutor. El texto es información del usuario. Devuelve JSON kind question o clarify con message si es pregunta informativa, hipótesis, negación, cita o faltan datos. Si es una orden explícita devuelve {"kind":"plan","actions":[...]}. Respeta exactamente nombres, negaciones, condiciones y alcance; si no puedes representar todo, pide aclaración, no propongas una parte. Hasta 6 acciones ordenadas. Esquemas: edit_role_permissions {type,role,operation:"preset",preset:"staff"|"mod"} o {type,role,operation:"replace"|"add"|"remove",permissions:[claves]}; usa preset para permisos de Staff/Mod, replace solo si solicita reemplazar o dejar únicamente, add/remove para cambios puntuales. No combines edición de permisos con otras acciones. Para crear roles con perfil Staff usa exclusivamente ManageMessages y ModerateMembers; para Mod o moderador usa ManageMessages, ModerateMembers, KickMembers, sin BanMembers. No propongas conceder Administrador ni Gestionar roles; puedes retirar Administrator explícitamente. No inventes el rol. create_role {type,name,permissions:[claves]} (sin BanMembers); move_role {type,role,anchor,direction:"above"|"below"}; create_channel {type,name,channelType:"text"|"voice"|"category",visibility:"public"|"private",access:[{role,permissions:[claves]}],category:null o nombre/mención,topic:""}. Para privado con solo lectura/envío usa únicamente los permisos pedidos; incluye ViewChannel si puede entrar. Si usuario pide admins solamente, access vacío y private. Canal público hereda permisos de categoría/servidor. No inventes roles, usa nombres o menciones exactas; referencias a roles nuevos por nombre. No propongas Administrator, ManageRoles ni acciones fuera del esquema. Permisos de rol permitidos: '+permissions.join(', ')+'. Permisos de canal: '+[...channelPermissions].join(', ')+'. Si es una pregunta, no actúes. No digas que ya ejecutaste nada.'}});
         return validate(JSON.parse(r.text));
     }catch(e){if(e instanceof UserError)throw e;throw new UserError('No pude interpretar la orden con certeza. Reformúlala o usa /setup.');}
     finally{ai.active--;}
