@@ -174,7 +174,7 @@ async function execute(ctx,plan,cfg){
             return {done,roleResults,error:e instanceof UserError?e.message:'Discord no confirmó la acción. Revisa el servidor antes de repetirla.'};
         }
     }
-    return {done,error:null};
+    return {done,roleResults,error:null};
 }
 async function propose(ai,user,text){
     if(!ai.available)throw new UserError('La IA no está configurada.');
