@@ -506,10 +506,11 @@ test('private inventory requires the exact verified Discord identity, not admini
 });
 
 test('owner removal requires fresh identity, origin, CSRF, typed confirmation and single-use nonce',async t=>{
- const calls=[],control={protectedId:()=>B,state:()=>({blocked:{},events:[]}),blocked:()=>false,leave:async(id,block,verify)=>{await verify();calls.push([id,block]);}};
+ const calls=[],control={protectedId:()=>B,resolveProtection:async()=>B,state:()=>({blocked:{},events:[]}),blocked:()=>false,leave:async(id,block,verify)=>{await verify();calls.push([id,block]);}};
  const h=await harness(t,{ownerDashboardId:U,ownerControl:control});
  const {cookie}=await h.login();
  const page=await (await h.request('/owner',cookie)).text();
+ assert.match(page,/Abandonar servidor/);assert.match(page,/Servidor protegido/);assert.match(page,/tm-owner-grid/);
  const csrf=page.match(/name="csrf" value="([^"]+)"/)[1];
  const post=(fields,origin='https://timmy.example')=>h.request('/owner',cookie,{method:'POST',headers:{Origin:origin,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(fields)});
  assert.equal((await post({csrf,action:'prepare-block',guild:A},'https://evil.example')).status,403);
@@ -525,4 +526,14 @@ test('owner removal requires fresh identity, origin, CSRF, typed confirmation an
  h.controls.identity=B;
  assert.equal((await post({csrf,action:'prepare-leave',guild:A})).status,403);
  assert.deepEqual(calls,[[A,true]]);
+});
+
+
+test('owner inventory remains private and readable if official invite verification fails',async t=>{
+ const control={resolveProtection:async()=>{throw Error('offline');},state:()=>({blocked:{},events:[]})};
+ const h=await harness(t,{ownerDashboardId:U,ownerControl:control});const {cookie}=await h.login();
+ const response=await h.request('/owner/',cookie);assert.equal(response.status,200);const page=await response.text();
+ assert.match(page,/No se pudo comprobar la protección oficial/);assert.doesNotMatch(page,/value="prepare-leave"/);
+ const csrf=page.match(/name="csrf" value="([^"]+)"/)[1];
+ const res=await h.request('/owner',cookie,{method:'POST',headers:{Origin:'https://timmy.example'},body:new URLSearchParams({csrf,action:'prepare-leave',guild:A})});assert.equal(res.status,500);
 });

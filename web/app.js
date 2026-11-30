@@ -323,7 +323,7 @@ if('serviceWorker' in navigator && window.isSecureContext)navigator.serviceWorke
 
 // Aurora: cosmetic motion control and progressive navigation. Never change server data.
 (()=>{
-    const root=document.documentElement,top=document.querySelector('.top'),nav=top?.querySelector('nav');
+    const root=document.documentElement,nav=document.querySelector('.top nav');
     const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
     let paused=false;
     try{paused=localStorage.getItem('timmy-motion')==='off';}catch{}
@@ -331,16 +331,6 @@ if('serviceWorker' in navigator && window.isSecureContext)navigator.serviceWorke
     const apply=()=>{const off=paused||reduced.matches;root.dataset.motion=off?'off':'on';motion.textContent=reduced.matches?'Movimiento reducido (sistema)':paused?'Activar animaciones':'Pausar animaciones';motion.setAttribute('aria-pressed',String(off));motion.disabled=reduced.matches;};
     motion.addEventListener('click',()=>{paused=!paused;try{localStorage.setItem('timmy-motion',paused?'off':'on');}catch{}apply();});
     reduced.addEventListener?.('change',apply);apply();nav?.append(motion);
-    if(top&&nav){
-        const toggle=document.createElement('button');toggle.type='button';toggle.className='tm-mobile-nav';toggle.textContent='☰ Menú';nav.id='tm-main-nav';toggle.setAttribute('aria-controls',nav.id);
-        top.insertBefore(toggle,nav);top.dataset.mobileMenu='ready';
-        const mobile=window.matchMedia('(max-width: 740px)');
-        const open=value=>{nav.hidden=!value;toggle.setAttribute('aria-expanded',String(value));toggle.textContent=value?'✕ Cerrar':'☰ Menú';};
-        const sync=()=>{toggle.hidden=!mobile.matches;open(!mobile.matches);};
-        toggle.addEventListener('click',()=>open(nav.hidden));
-        top.addEventListener('keydown',e=>{if(e.key==='Escape'&&mobile.matches&&!nav.hidden){open(false);toggle.focus();}});
-        mobile.addEventListener?.('change',sync);sync();
-    }
     const online=document.querySelector('.tm-public-stats>div:last-child');
     if(online?.querySelector('strong')?.textContent.trim()==='Online')online.dataset.online='';
     if('IntersectionObserver' in window&&!paused&&!reduced.matches){
