@@ -33,6 +33,7 @@ function parse(text,options={}){
 }
 async function roleFor(guild,value){
  const key=value.replace(/^<@&|>$|^@/gu,'').trim(),roles=[...(await guild.roles.fetch()).values()];
+ if(/^(?:everyone|here)$/u.test(fold(key)))throw new UserError('Elige un rol de miembros, no @everyone ni @here.');
  const matches=roles.filter(r=>/^\d{17,20}$/u.test(key)?r.id===key:fold(r.name)===fold(key));
  if(matches.length>1)throw new UserError('Hay varios roles llamados '+key+'. Selecciona la mención exacta.');
  const role=matches[0];
@@ -77,7 +78,11 @@ class ChannelDialogue{
   if(!old&&role&&request?.kind==='audience')return false;
   if(!role&&/^\d{17,20}$/u.test(roleName))throw new UserError('Ese rol ya no existe. Elige otro rol del servidor.');
   const name=old?.name||styled(role?.name||roleName);
-  if(!role)return ask({name,stage:'audience'},'El rol «'+roleName+'» todavía no existe. Pídeme «crea un rol llamado '+roleName+' sin permisos» y confirma su creación; después dime «Timmy, crea un canal privado para @'+roleName+'». Conservaré #'+name+' durante cinco minutos.');
+  if(!role){
+   const message='❌ El rol «'+roleName+'» todavía no existe. Pídeme «crea un rol llamado '+roleName+' sin permisos» y confirma su creación; después dime «Timmy, crea un canal privado para @'+roleName+'».';
+   if(old)return ask({name,stage:'audience'},message+' Conservaré #'+name+' durante cinco minutos.');
+   await ctx.reply(message);return true;
+  }
   await preview(ctx,create(name,role));this.pending.delete(key);return true;
  }
 }
