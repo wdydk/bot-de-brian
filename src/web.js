@@ -57,21 +57,21 @@ function publicStats(client) {
     return { servers: guilds.length, members: guilds.every(g => Number.isSafeInteger(g.memberCount) && g.memberCount >= 0) ? guilds.reduce((n,g)=>n+g.memberCount,0) : null, online: true };
 }
 // Private installation inventory and owner-only actions.
-function ownerServersPage(client, session, configured, control) {
+function ownerServersPage(client, session, configured, control, officialId, protectionError, extraProtected) {
     const guilds=[...client.guilds.cache.values()].sort((a,b)=>String(a.name).localeCompare(String(b.name),'es'));
-    const stats=publicStats(client), enabled=Boolean(control?.protectedId());
+    const stats=publicStats(client), enabled=Boolean(officialId);
     const csrf='<input type="hidden" name="csrf" value="'+escape(session.csrf)+'">';
     const form=(id,action,label)=>'<form method="post" action="/owner">'+csrf+'<input type="hidden" name="guild" value="'+escape(id)+'"><button class="button" name="action" value="'+action+'">'+label+'</button></form>';
     const cards=guilds.map(g=>{
         const joined=Number.isSafeInteger(g.joinedTimestamp)&&g.joinedTimestamp>0&&g.joinedTimestamp<=8640000000000000
             ?new Date(g.joinedTimestamp).toISOString().slice(0,10):'No disponible';
-        const actions=!enabled?'':g.id===control.protectedId()?'<p>Servidor protegido</p>':form(g.id,'prepare-leave','Abandonar servidor')+form(g.id,'prepare-block','Abandonar y bloquear');
+        const actions=!enabled?'':(g.id===officialId||g.id===extraProtected)?'<p>Servidor protegido</p>':form(g.id,'prepare-leave','Abandonar servidor')+form(g.id,'prepare-block','Abandonar y bloquear');
         return '<article class="tm-server-card">'+guildBadge(g)+'<h2>'+escape(g.name)+'</h2><p>ID: <code>'+escape(g.id)+'</code></p><p>'+countText(g.memberCount)+' miembros</p><p>Timmy se unió: '+escape(joined)+'</p>'+actions+'</article>';
     }).join('');
     const state=control?.state()||{blocked:{},events:[]};
     const blocks=Object.keys(state.blocked).map(id=>'<p><code>'+escape(id)+'</code></p>'+(enabled?form(id,'prepare-unblock','Desbloquear'): '')).join('');
     const events=state.events.map(e=>'<li>'+escape(new Date(e.at).toISOString())+' · '+escape(e.kind)+' · <code>'+escape(e.id)+'</code></li>').join('');
-    return layout('Owner Center','<section class="plain"><span class="eyebrow">TIMMY MAX / ACCESO PRIVADO</span><h1>Servidores de Timmy</h1><p>Solo la cuenta de Discord autorizada puede consultar este inventario de instalaciones. Los datos provienen de la instancia conectada; los miembros no son usuarios únicos.</p><div class="tm-actions"><span class="tag">'+countText(stats.servers)+' servidores</span><span class="tag">'+countText(stats.members)+' miembros en total</span><a class="button" href="/owner">Actualizar</a></div>'+(!enabled?'<p>Acciones desactivadas hasta configurar la protección del servidor oficial.</p>':'')+'<div class="tm-server-grid">'+(cards||'<p>No hay servidores disponibles.</p>')+'</div><h2>Servidores bloqueados</h2>'+(blocks||'<p>Ninguno.</p>')+'<h2>Actividad privada reciente</h2><ul>'+events+'</ul></section>',session,configured);
+    return layout('Owner Center','<section class="plain tm-owner-page"><span class="eyebrow">TIMMY MAX / ACCESO PRIVADO</span><h1>Servidores de Timmy</h1><p>Solo la cuenta de Discord autorizada puede consultar este inventario de instalaciones. Los datos provienen de la instancia conectada; los miembros no son usuarios únicos.</p><div class="tm-actions"><span class="tag">'+countText(stats.servers)+' servidores</span><span class="tag">'+countText(stats.members)+' miembros en total</span><a class="button" href="/owner">Actualizar</a></div>'+(!enabled?'<p role="status">'+escape(protectionError||'No se pudo verificar el servidor oficial. Acciones desactivadas por seguridad.')+'</p>':'')+'<div class="tm-owner-grid">'+(cards||'<p>No hay servidores disponibles.</p>')+'</div><h2>Servidores bloqueados</h2>'+(blocks||'<p>Ninguno.</p>')+'<h2>Actividad privada reciente</h2><ul>'+events+'</ul></section>',session,configured);
 }
 function ownerConfirmPage(session, configured, pending, name) {
     const labels={leave:'Abandonar servidor',block:'Abandonar y bloquear',unblock:'Desbloquear servidor'};
@@ -308,11 +308,12 @@ function createWeb({ client, store, definitions, rewards, community, birthdays, 
                 if(route==='/owner'){
                     res.setHeader('X-Robots-Tag','noindex, nofollow, noarchive');
                     await verifyOwner(session,sid);
-                    if(!ownerControl?.protectedId()||!client.isReady())throw new WebError(503,'Control privado no disponible.');
+                    if(!ownerControl||!client.isReady())throw new WebError(503,'Control privado no disponible.');
+                    const officialId=await ownerControl.resolveProtection();
                     const action=form.get('action');
                     if(['prepare-leave','prepare-block','prepare-unblock'].includes(action)){
                         const guild=form.get('guild'), g=client.guilds.cache.get(guild), type=action.slice(8);
-                        if(!id(guild)||(type==='unblock'?!ownerControl.blocked(guild):!g||guild===ownerControl.protectedId()||guild===env.GUILD_ID))throw new WebError(400,'Servidor no disponible o protegido.');
+                        if(!id(guild)||(type==='unblock'?!ownerControl.blocked(guild):!g||guild===officialId||guild===env.GUILD_ID))throw new WebError(400,'Servidor no disponible o protegido.');
                         session.ownerPending={guild,action:type,nonce:random(),expires:Date.now()+120000};
                         return reply(res,200,ownerConfirmPage(session,configured,session.ownerPending,g?.name||'Servidor bloqueado'));
                     }
@@ -472,7 +473,7 @@ function createWeb({ client, store, definitions, rewards, community, birthdays, 
             if (route === '/') return reply(res, 200, landing(configured, client, Boolean(inviteURL(env)), session?.expires > Date.now() ? session : null));
             if (route === '/guia') return reply(res, 200, layout('Guía rápida', guideContent(), session, configured));
             if (route === '/privacy' || route === '/terms') return reply(res, 200, layout(route === '/privacy' ? 'Política de privacidad' : 'Condiciones del servicio', legalPage(route), session, configured));
-            if (route === '/owner') {
+            if (route === '/owner' || route === '/owner/') {
                 if(!id(env.OWNER_DASHBOARD_USER_ID)||!configured)throw new WebError(404,'Esta página no existe.');
                 if (!session?.user || session.expires <= Date.now()) {
                     if (sid) sessions.delete(sid);
@@ -482,7 +483,9 @@ function createWeb({ client, store, definitions, rewards, community, birthdays, 
                 if (!client.isReady()) throw new WebError(503, 'Timmy aún no está conectado a Discord.');
                 delete session.ownerPending;
                 res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
-                return reply(res, 200, ownerServersPage(client, session, configured,ownerControl));
+                let officialId, protectionError;
+                try{officialId=await ownerControl?.resolveProtection();}catch(e){protectionError=e instanceof UserError?e.message:'No se pudo comprobar la protección oficial.';}
+                return reply(res, 200, ownerServersPage(client, session, configured,ownerControl,officialId,protectionError,env.GUILD_ID));
             }
             if (route === '/auth/login') {
                 if (!configured) throw new WebError(503, 'El propietario del bot debe completar OAuth2 en Railway.');
