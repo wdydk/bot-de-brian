@@ -4,7 +4,7 @@ const {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, ChannelType,
     EmbedBuilder, MessageFlags, RoleSelectMenuBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder
 } = require('discord.js');
-const { canConfigure } = require('./staff-policy');
+const { canConfigure,roleIds } = require('./staff-policy');
 const { UserError } = require('./core');
 const { P } = require('./permissions');
 const { policyOf, savePolicy } = require('./staff-policy');
@@ -114,9 +114,9 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
         rows.push(row(button(ctx,'tsb-publishpanel','Publicar panel',ButtonStyle.Success),button(ctx,'tsb','Volver'),close));
     } else if (page === 'staffpolicy') {
         const p=policyOf(cfg);
-        card.setTitle('Jerarquía de Staff').setDescription('Staff: '+roleName(p.staff)+' · Mod: '+roleName(p.mod)+' · Admin: '+roleName(p.admin)+'\nAvisos: '+channelName(p.channel)+'\nModo: '+p.mode+' · Timeout: '+p.minutes+' min\nEl dueño y el Admin designado pueden configurar Staff, Mod, avisos, sanciones y whitelist. Solo el dueño cambia el rol Admin.');
+        card.setTitle('Jerarquía de Staff').setDescription('Staff: '+(roleIds(p.staff).map(roleName).join(', ')||'—')+' · Mod: '+(roleIds(p.mod).map(roleName).join(', ')||'—')+' · Admin: '+(roleIds(p.admin).map(roleName).join(', ')||'—')+'\nAvisos: '+channelName(p.channel)+'\nModo: '+p.mode+' · Timeout: '+p.minutes+' min\nEl dueño y el Admin designado pueden configurar Staff, Mod, avisos, sanciones y whitelist. Solo el dueño cambia el rol Admin.');
         if(canConfigure(ctx.member,ctx.guild,cfg)) {
-            for(const [key,label] of [['staff','Staff'],['mod','Mod'],['admin','Admin']].filter(([key])=>key!=='admin'||ctx.user.id===ctx.guild.ownerId)) rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx,'staff-'+key)).setPlaceholder('Elegir rol '+label)));
+            for(const [key,label] of [['staff','Staff'],['mod','Mod'],['admin','Admin']].filter(([key])=>key!=='admin'||ctx.user.id===ctx.guild.ownerId)) rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx,'staff-'+key)).setPlaceholder('Elegir rol '+label).setMinValues(0).setMaxValues(10).setDefaultRoles(...roleIds(p[key]))));
             rows.push(row(new ChannelSelectMenuBuilder().setCustomId(idFor(ctx,'staff-channel')).setPlaceholder('Elegir canal de avisos').addChannelTypes(ChannelType.GuildText)));
             rows.push(row(button(ctx,'staff-audit','Solo avisos'),button(ctx,'staff-enforce','Sancionar'),button(ctx,'staff-off','Apagar'),button(ctx,'staffwhitelist','Whitelist'),button(ctx,'home','Inicio')));
         }else rows.push(row(button(ctx,'home','Inicio'),close));
@@ -191,7 +191,7 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
         if(/^staff-(staff|mod|admin|channel|audit|enforce|off)$/.test(action)) {
             const key=action.slice(6), p=policyOf(store.guild(guildId));
             if(!(['staff','mod','admin'].includes(key)&&i.isRoleSelectMenu() || key==='channel'&&i.isChannelSelectMenu() || ['audit','enforce','off'].includes(key)&&i.isButton())) throw new UserError('Control inválido.');
-            await savePolicy({store,guild:i.guild,member,next:['audit','enforce','off'].includes(key)?{mode:key}:{[key]:i.values[0]},expected:p.revision});
+            await savePolicy({store,guild:i.guild,member,next:['audit','enforce','off'].includes(key)?{mode:key}:{[key]:['staff','mod','admin'].includes(key)?i.values:i.values[0]},expected:p.revision});
             page='staffpolicy';notice='Jerarquía guardada.';
         }
         if(action==='staff-wl-add'||/^staff-wl-remove-(0|25)$/.test(action)){
