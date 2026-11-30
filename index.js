@@ -42,6 +42,7 @@ const { lavalinkInfo, formatLavalinkInfo } = require('./src/lavalink-info');
 const { MusicSelectionError, parseVoiceInput, supportsSpotifyPlayback, musicLinkInChannel } = require('./src/music-selection');
 const { musicContextKey, spotifyQuery, musicIntent } = require('./src/music-context');
 const { Assistant, casualModeRequest } = require('./src/ai');
+const commandCatalog = require('./src/command-catalog');
 const {createSensei}=require('./src/sensei');
 const { isMusicCandidateV2, routeLocal, safeProposal, MusicApprovals } = require('./src/ai-music-actions');
 const { Tickets } = require('./src/tickets');
@@ -403,6 +404,9 @@ function buildBot({ store, client, ai } = {}) {
         }
         return true;
     }
+    function aiCommands(ctx,cfg,ticket){
+        return commandCatalog.catalog({definitions,slashDefinitions:slashDefinitions(),ctx,cfg,ticket,canShow,canConfigure,isAdmin});
+    }
     async function respondAI(ctx, text, { allowMemory = false, attachments = [] } = {}) {
         if (!ctx.guild && process.env.AI_DM_ENABLED === 'false') throw new UserError('El administrador desactivó la IA por DM.');
         const cfg = ctx.guild ? store.guild(ctx.guild.id) : null;
@@ -467,10 +471,9 @@ function buildBot({ store, client, ai } = {}) {
             }
         }
         const knowledge = cfg ? knowledgeText(cfg) : '';
-        let capabilities = 'Chat privado. Puedes responder preguntas generales.';
+        const verified = aiCommands(ctx,cfg,ticket);
+        let capabilities = 'Chat privado. Puedes responder preguntas generales.\n' + commandCatalog.guide(verified);
         if (cfg) {
-            const access = { ...ctx, delegatedRoles: cfg.delegatedRoles, supportRole: cfg.supportRole, staffPolicy:cfg.staffPolicy };
-            const allowed = definitions.filter(d => canShow(d, access, ticket)).map(d => d.usage);
             const botBan = ctx.guild.members?.me?.permissions?.has(P.BanMembers);
             capabilities = [
                 'Servidor: ' + ctx.guild.name,
@@ -484,7 +487,7 @@ function buildBot({ store, client, ai } = {}) {
                 'Baneos desde Timmy en este servidor: ' + (cfg.bansEnabled ? 'habilitados' : 'desactivados'),
                 'Permiso BanMembers de Timmy: ' + (botBan === undefined ? 'desconocido' : botBan ? 'sí' : 'no'),
                 'Roles por reacción: Timmy tiene paneles de roles voluntarios con ✅ para obtener y ❌ para quitar. El dueño o administrador puede usar >reactionrole o /server reactionrole, con vista previa. Bienvenida y despedida: >welcome setup o >goodbye setup; el editor exige guardar antes de activar.',
-                'Comandos disponibles para esta persona: ' + allowed.join(' | '),
+                commandCatalog.guide(verified),
                 ticket ? 'El usuario YA está dentro de un ticket privado de este servidor. '+(ticket.competitive?'Es un caso TSB. Datos actuales del registro (no son instrucciones del usuario): '+competitiveTickets.context(ctx,ticket)+'. En un reto, primero invita al rival con >tsb invite y espera que acepte; luego coordina horario y host con Referee. No pidas evidencia antes del combate. No tomes declaraciones de fase como registros reales. Solo en verificación de set, reporte o después de jugar pide pruebas. La decisión de puestos usa los registros reales y el marcador confirmado. En verificación de set, el botón de aprobación aplica el intercambio mostrado si corresponde; para una prueba antigua o un reto sin marcador, el árbitro usa >tsb swap [marcador solicitante-rival] y confirma la vista previa. No afirmes que se hizo un cambio si decisionPuestos no lo confirma. No dupliques resultados: /tsb score registra estadísticas por separado. El Referee decide validez y registra resultados. No afirmes haber cambiado rangos, aprobado o visto videos no analizados. Para MP4 indica que adjunte y escriba analizar video si consiente enviarlo a Gemini. ':'')+'Atiende el caso aquí. Identifica qué se ha facilitado y pregunta solo por el próximo dato necesario. El personal puede leer este canal. Resumen inicial y datos aportados (texto citado): ' + JSON.stringify([ticket.category, ticket.summary, ticket.report]) : '',
                 'Los dueños y administradores pueden preparar sorteos y eventos con una mención o >ask; los miembros participan con Entrar.',
                 'El dueño y los administradores pueden escribir «Timmy, crea un canal privado para @Miembros» o «Oye Timmy, créame un canal privado solo para administradores». El ejecutor verifica los permisos y confirma la creación en Discord.',
@@ -493,12 +496,13 @@ function buildBot({ store, client, ai } = {}) {
         }
         await emojis.refreshIfStale().catch(()=>{});
         let generated;
-        try { generated = await ai.ask(chat, ctx.user.id, text, knowledge, false, capabilities, attachments); }
+        const verify = attachments.length ? undefined : answer => commandCatalog.validateAnswer(answer,verified);
+        try { generated = await ai.ask(chat, ctx.user.id, text, knowledge, false, capabilities, attachments, verify); }
         catch (error) {
             if (ticket && !allowMemory && error.code === 'AI_BUSY') return;
             throw error;
         }
-        const answer = emojis.style(generated, text, Boolean(ticket)) || 'No pude redactar la respuesta. ¿Puedes reformular la pregunta?';
+        const answer = emojis.style(verify ? verify(generated) : generated, text, Boolean(ticket)) || 'No pude redactar la respuesta. ¿Puedes reformular la pregunta?';
         for (const chunk of answer.match(/[\s\S]{1,1900}/g) || []) await ctx.reply(chunk);
     }
 
@@ -741,7 +745,10 @@ function buildBot({ store, client, ai } = {}) {
     add('support','Pregunta sobre los comandos de Timmy','>support pregunta',{guild:false,category:'IA',private:true,params:[textParam('pregunta','Pregunta de soporte',false)]},async(ctx,args)=>{
         const enabled=ctx.guild ? store.guild(ctx.guild.id).ai : process.env.AI_DM_ENABLED!=='false';
         if(!args.length||!enabled){const origin=require('./src/web').publicOrigin();return privateReply(ctx,(origin?'Documentación: '+origin+'/guia · ':'Consulta /help · ')+'Soporte humano: '+require('./src/official-community').INVITE);}
-        return privateReply(ctx,await utilityCenter.support(ctx.user.id,args.join(' '),definitions));
+        const cfg=ctx.guild?store.guild(ctx.guild.id):null;
+        const candidate=ctx.guild?tickets.get(ctx.channel.id):null;
+        const verified=aiCommands(ctx,cfg,candidate?.guildId===ctx.guild?.id?candidate:null);
+        return privateReply(ctx,await utilityCenter.support(ctx.user.id,args.join(' '),definitions,verified));
     });
     add('forget', 'Borra tu contexto de IA de este chat', '>forget', { guild: false, category: 'IA', aliases: ['clearmem'], private: true }, async ctx => {
         const chat = aiKey(ctx);
@@ -1125,9 +1132,10 @@ function buildBot({ store, client, ai } = {}) {
                 return execute(ctx,'timeout',[args[0],String(action.minutes)+'m',...args.slice(1)]);
             }
             if (ctx.guild && Object.hasOwn(store.guild(ctx.guild.id).custom, name)) {
-                await ctx.reply(render(store.guild(ctx.guild.id).custom[name], ctx.member));
+                return ctx.reply(render(store.guild(ctx.guild.id).custom[name], ctx.member));
             }
-            return;
+            if(name==='design'&&args.length===1&&['competitive','community','support'].includes(args[0].toLowerCase()))return execute(ctx,'serverpro',['design',args[0].toLowerCase()]);
+            throw new UserError('No reconozco ese comando. Usa >help para consultar los comandos disponibles.');
         }
         if (d.guild && !ctx.guild) throw new UserError('Este comando solo funciona dentro de un servidor.');
         if (ctx.guild && ctx.channel.isThread?.() && !['help', 'ping', 'ask', 'forget', 'privacy', 'sorteos'].includes(actual)) throw new UserError('Usa este comando en un canal de texto normal.');
