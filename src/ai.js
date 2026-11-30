@@ -1,5 +1,6 @@
 'use strict';
 const { GoogleGenAI } = require('@google/genai');
+const { createOpenAIGenerate } = require('./openai-provider');
 const { UserError, ExpiringCache } = require('./core');
 const { toneGuide, stripMarker } = require('./emojis');
 const { readImageParts } = require('./attachments');
@@ -35,11 +36,13 @@ function creatorReply(user, text) {
 }
 
 class Assistant {
-    constructor({ key = process.env.GEMINI_API_KEY, model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite', generate } = {}) {
-        this.model = model;
-        this.client = key ? new GoogleGenAI({ apiKey: key }) : null;
-        this.generate = generate || (options => this.client.models.generateContent(options));
-        this.available = Boolean(key || generate);
+    constructor({ key = process.env.GEMINI_API_KEY, openaiKey = process.env.OPENAI_API_KEY, model, generate } = {}) {
+        const useOpenAI = Boolean(openaiKey) && process.env.AI_PROVIDER !== 'gemini';
+        this.provider = useOpenAI ? 'openai' : 'gemini';
+        this.model = model || (useOpenAI ? process.env.OPENAI_MODEL || 'gpt-6-luna' : process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite');
+        this.client = !useOpenAI && key ? new GoogleGenAI({ apiKey: key }) : null;
+        this.generate = generate || (useOpenAI ? createOpenAIGenerate(openaiKey) : options => this.client.models.generateContent(options));
+        this.available = Boolean((useOpenAI ? openaiKey : key) || generate);
         this.history = new ExpiringCache(2 * 3600000, 1000);
         this.cooldown = new ExpiringCache(8000, 5000);
         this.busy = new Set();
@@ -104,7 +107,7 @@ class Assistant {
         if (attachments.length && !text?.trim()) text = 'Describe brevemente lo que ves y transcribe el texto legible de la imagen.';
         if (!text?.trim() || text.length > 4000) throw new UserError('Escribe una pregunta de hasta 4000 caracteres o adjunta una foto.');
         const identityAnswer = draft || attachments.length ? null : creatorReply(user, text);
-        if (!this.available && !identityAnswer) throw new UserError('La IA no está configurada. El administrador debe añadir GEMINI_API_KEY.');
+        if (!this.available && !identityAnswer) throw new UserError('La IA no está configurada. El administrador debe añadir OPENAI_API_KEY en Railway.');
         if (this.cooldown.get(user) || this.busy.has(key) || this.active >= 3) {
             const message = this.active >= 3 ? 'Estoy atendiendo varias consultas. Inténtalo de nuevo en un momento.' : 'Espera unos segundos antes de volver a preguntar.';
             throw Object.assign(new UserError(message), { code: 'AI_BUSY' });
@@ -158,9 +161,9 @@ class Assistant {
             if (error instanceof UserError) throw error;
             console.error('[IA]', error.status || error.code || error.name);
             const status = Number(error.status || error.code);
-            if (status === 429) throw new UserError('La IA alcanzó su cuota. Espera o revisa la cuota de Gemini.');
-            if (status === 404) throw new UserError('El modelo de IA no está disponible. Revisa GEMINI_MODEL en Railway.');
-            if (attachments.length && (status === 400 || status === 415)) throw new UserError('Gemini rechazó la consulta con imagen. Prueba con otra foto JPG, PNG o WebP. Si se repite, revisa que el modelo configurado admita imágenes.');
+            if (status === 429) throw new UserError('La IA alcanzó su cuota. Espera o revisa los créditos y límites del proveedor de IA.');
+            if (status === 404) throw new UserError('El modelo de IA no está disponible. Revisa OPENAI_MODEL o GEMINI_MODEL en Railway.');
+            if (attachments.length && (status === 400 || status === 415)) throw new UserError('El proveedor de IA rechazó la consulta con imagen. Prueba con otra foto JPG, PNG o WebP. Si se repite, revisa que el modelo configurado admita imágenes.');
             throw new UserError('La IA no respondió. Revisa la clave, el modelo y la conexión en los logs.');
         } finally { this.busy.delete(key); this.active--; }
     }
