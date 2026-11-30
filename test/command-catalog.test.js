@@ -1,0 +1,40 @@
+'use strict';
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {catalog,guide,validateAnswer}=require('../src/command-catalog');
+const defs=[
+ {name:'help',usage:'>help [categoría]',description:'Ayuda',aliases:['ayuda']},
+ {name:'play',usage:'>play canción',description:'Reproducir',aliases:['p']},
+ {name:'serverpro',usage:'>serverpro design competitive',description:'Administración',adminOnly:true},
+ {name:'timeout',usage:'>timeout @usuario 10m motivo',description:'Moderación',adminOnly:true}
+];
+const slashes=[{name:'help',options:[]},{name:'play',options:[{name:'cancion',description:'Canción',required:true}]},{name:'server',options:[{type:1,name:'serverpro',description:'Administración',options:[{name:'opciones',description:'Acción'}]}]},{name:'tsb',options:[{type:1,name:'score',description:'Registrar marcador'}]}];
+function make({admin=false,owner=false,referee=false,thread=false,dm=false}={}){
+ const cfg=dm?null:{tsb:{refereeRole:'ref'},custom:{hola:'hola'},customActions:{castigo:{type:'timeout'}}};
+ const ctx={user:{id:'u'},guild:dm?null:{id:'g',ownerId:owner?'u':'o'},member:{roles:{cache:new Set(referee?['ref']:[])}},channel:{isThread:()=>thread}};
+ return catalog({definitions:defs,slashDefinitions:slashes,ctx,cfg,canShow:d=>!d.adminOnly||admin||owner,canConfigure:()=>admin||owner,isAdmin:()=>admin||owner});
+}
+test('catalog keeps live registered command names, aliases and actual slash paths',()=>{
+ const c=make({admin:true,owner:true,referee:true});
+ for(const d of defs){assert.ok(c.prefix.has(d.name));for(const a of d.aliases||[])assert.ok(c.prefix.has(a));}
+ for(const name of ['help','play','server serverpro','tsb score'])assert.ok(c.slash.has(name));
+ assert.ok(!c.slash.has('serverpro'));assert.match(guide(c),/>serverpro design community/);
+ const ok='Usa `>serverpro design competitive` o `/server serverpro`. Para el marcador, `/tsb score`.';
+ assert.equal(validateAnswer(ok,c),ok);
+});
+test('hallucinated design is repaired; other nonexistent roots and subcommands fail closed',()=>{
+ const c=make({admin:true});
+ assert.match(validateAnswer('Usa `>design competitive`.',c),/>serverpro design competitive/);
+ for(const cmd of ['>inventado','>serverpro fake','>serverpro design magic','/serverpro','/server fake','>tsb score','>serverpro backup create'])
+  assert.match(validateAnswer('Usa `'+cmd+'`.',c),/No puedo confirmar/);
+});
+test('member cannot receive admin/Referee recommendations and custom actions inherit permissions',()=>{
+ const c=make();
+ for(const cmd of ['>serverpro design competitive','>design competitive','>phase 1 low weak @usuario','/tsb score','>castigo @usuario motivo'])assert.match(validateAnswer('Usa `'+cmd+'`.',c),/No puedo confirmar/);
+ for(const cmd of ['>profile','>tsb top','>hola','>p canción','/help'])assert.equal(validateAnswer(cmd,c),cmd);
+ assert.ok(!make({dm:true}).prefix.has('tsb'));assert.ok(!make({thread:true}).prefix.has('play'));
+});
+test('URLs, mentions and ordinary language remain intact',()=>{
+ const answer='Hola <@123456789012345678>. Mira https://example.com/profile o usa `>help`.';
+ assert.equal(validateAnswer(answer,make()),answer);
+});
