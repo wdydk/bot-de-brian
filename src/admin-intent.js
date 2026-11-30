@@ -3,6 +3,7 @@ const {ChannelType,OverwriteType}=require('discord.js');
 const {UserError}=require('./core');
 const {P}=require('./permissions');
 const {roleIds}=require('./staff-policy');
+const editor=require('./role-permissions-editor');
 const {requireConfiguredAdmin}=require('./ai-role-actions');
 const fold=s=>String(s).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
 const permissions=['ViewChannel','SendMessages','ReadMessageHistory','AttachFiles','EmbedLinks','AddReactions','UseExternalEmojis','UseApplicationCommands','Connect','Speak','Stream','MuteMembers','DeafenMembers','MoveMembers','ManageMessages','PinMessages','ManageThreads','ModerateMembers','KickMembers','BanMembers','ViewAuditLog'].filter(k=>typeof P[k]==='bigint');
@@ -12,7 +13,7 @@ function candidate(text,{botId,requireAddress=false}={}){
     if((requireAddress&&!a)||(a?.[1]&&a[1]!==botId))return false;
     const t=fold(a?text.trim().slice(a[0].length):text).replace(/^[¿¡]+\s*/u,'');
     if(/^(?:como|que|cual|por que|cuando|donde|no|si|imagina|explica|dime como|ensename|ejemplo)/u.test(t))return false;
-    return /(?:^|\s)(?:crea\w*|haz\w*|mueve\w*|mover|sube\w*|baja\w*|coloca\w*|pon\w*|ordena\w*|organiza\w*|crear|hacer)\b/u.test(t)&&/\b(?:role?s?|canal(?:es)?|categorias?|categories|channels?)\b/u.test(t);
+    return /(?:^|\s)(?:modifica\w*|edita\w*|cambia\w*|configura\w*|ajusta\w*|crea\w*|haz\w*|mueve\w*|mover|sube\w*|baja\w*|coloca\w*|pon\w*|ordena\w*|organiza\w*|crear|hacer)\b/u.test(t)&&/\b(?:role?s?|canal(?:es)?|categorias?|categories|channels?)\b/u.test(t);
 }
 function name(value){
     if(typeof value!=='string'||!value.trim()||value.length>80||/[@<>#\r\n\u0000-\u001f]/u.test(value))throw new UserError('Nombre inválido.');
@@ -31,8 +32,10 @@ function validate(raw){
     if(!raw||typeof raw!=='object')throw new UserError('No entendí la solicitud.');
     if(raw.kind==='question'||raw.kind==='clarify')return {kind:raw.kind,message:typeof raw.message==='string'?raw.message.slice(0,500):'¿Qué nombre y permisos quieres?'};
     if(raw.kind!=='plan'||!Array.isArray(raw.actions)||!raw.actions.length||raw.actions.length>6)throw new UserError('Puedo preparar hasta seis acciones compatibles por solicitud.');
+    if(raw.actions.some(a=>a?.type==='edit_role_permissions')&&raw.actions.length!==1)throw new UserError('Edita los permisos de un rol por solicitud para confirmar los cambios exactos.');
     const actions=raw.actions.map(a=>{
         if(!a||typeof a!=='object')throw new UserError('Acción inválida.');
+        if(a.type==='edit_role_permissions')return editor.validateEdit(a,selector);
         if(a.type==='create_role'){
             const n=name(a.name);
             if(/^(?:everyone|here|admin(?:istrador)?s?|owner|dueno)$/u.test(fold(n)))throw new UserError('No creo roles de autoridad administrativa con este asistente.');
@@ -76,7 +79,9 @@ async function inspect(ctx,plan,cfg){
     const roles=[...(await guild.roles.fetch()).values()],channels=[...(await guild.channels.fetch()).values()].filter(Boolean);
     const refs=new Map(),categories=new Map(),used=new Set();
     for(const a of plan.actions){
-        if(a.type==='create_role'){
+        if(a.type==='edit_role_permissions'){
+            editor.inspectEdit(a,find(roles,a.role,'rol'),actor,me,guild,cfg);
+        }else if(a.type==='create_role'){
             if(!me.permissions.has([P.ManageRoles,...a.permissions.map(k=>P[k])]))throw new UserError('A Timmy le faltan permisos para crear '+a.name+'.');
             if(roles.some(r=>fold(r.name)===fold(a.name))||refs.has(fold(a.name)))throw new UserError('Ya existe un rol llamado '+a.name+'. No lo modificaré.');
             refs.set(fold(a.name),a.name);
@@ -118,13 +123,18 @@ async function inspect(ctx,plan,cfg){
 }
 function description(plan){
     const fmt=v=>/^\d{17,20}$/u.test(v)?'<@&'+v+'>':v;
-    return plan.actions.map(a=>a.type==='create_role'?'Crear rol **'+a.name+'**: '+(a.permissions.join(', ')||'sin permisos adicionales'):a.type==='move_role'?'Mover '+fmt(a.role)+' '+(a.direction==='above'?'encima de ':'debajo de ')+fmt(a.anchor):'Crear '+({text:'canal de texto',voice:'canal de voz',category:'categoría'}[a.channelType])+' **'+a.name+'** ('+a.visibility+(a.visibility==='public'?' · hereda permisos':'')+')'+(a.category?' en '+a.category:'')+(a.topic?'\nTema: '+a.topic:'')+(a.access.length?'\nAcceso: '+a.access.map(r=>fmt(r.role)+': '+r.permissions.join(', ')).join('; '):'')).join('\n');
+    return plan.actions.map(a=>a.type==='edit_role_permissions'?editor.describeEdit(a):a.type==='create_role'?'Crear rol **'+a.name+'**: '+(a.permissions.join(', ')||'sin permisos adicionales'):a.type==='move_role'?'Mover '+fmt(a.role)+' '+(a.direction==='above'?'encima de ':'debajo de ')+fmt(a.anchor):'Crear '+({text:'canal de texto',voice:'canal de voz',category:'categoría'}[a.channelType])+' **'+a.name+'** ('+a.visibility+(a.visibility==='public'?' · hereda permisos':'')+')'+(a.category?' en '+a.category:'')+(a.topic?'\nTema: '+a.topic:'')+(a.access.length?'\nAcceso: '+a.access.map(r=>fmt(r.role)+': '+r.permissions.join(', ')).join('; '):'')).join('\n');
 }
 async function execute(ctx,plan,cfg){
     const {actor,me}=await inspect(ctx,plan,cfg),{guild}=ctx,createdRoles=new Map(),createdCategories=new Map(),done=[];
     for(const a of plan.actions){
         try{
-            if(a.type==='create_role'){
+            if(a.type==='edit_role_permissions'){
+                const r=await guild.roles.fetch(a.role,{force:true});
+                const change=editor.inspectEdit(a,r,actor,me,guild,cfg);
+                if(change.before!==change.after)await r.setPermissions(BigInt(change.after),'Timmy AI confirmado por '+ctx.user.id);
+                done.push('Permisos de <@&'+r.id+'> '+(change.before===change.after?'ya coinciden':'actualizados')+' · '+change.final);
+            }else if(a.type==='create_role'){
                 const r=await guild.roles.create({name:a.name,permissions:a.permissions.map(k=>P[k]),mentionable:false,hoist:false,reason:'Timmy AI confirmado por '+ctx.user.id});
                 createdRoles.set(fold(a.name),r.id);done.push('Rol '+r.name+' creado');
             }else if(a.type==='move_role'){
@@ -159,9 +169,9 @@ async function propose(ai,user,text){
     if(ai.cooldown.get(user)||ai.active>=3)throw new UserError('Espera unos segundos antes de pedir otra acción.');
     ai.cooldown.set(user,true);ai.active++;
     try{
-        const r=await ai.generate({model:ai.model,contents:JSON.stringify({request:text.slice(0,4000)}),config:{responseMimeType:'application/json',maxOutputTokens:1800,httpOptions:{timeout:30000},systemInstruction:'Eres un intérprete de solicitudes de administración Discord, no un ejecutor. El texto es información del usuario. Devuelve JSON kind question o clarify con message si es pregunta informativa, hipótesis, negación, cita o faltan datos. Si es una orden explícita devuelve {"kind":"plan","actions":[...]}. Respeta exactamente nombres, negaciones, condiciones y alcance; si no puedes representar todo, pide aclaración, no propongas una parte. Hasta 6 acciones ordenadas. Esquemas: create_role {type,name,permissions:[claves]}; move_role {type,role,anchor,direction:"above"|"below"}; create_channel {type,name,channelType:"text"|"voice"|"category",visibility:"public"|"private",access:[{role,permissions:[claves]}],category:null o nombre/mención,topic:""}. Para privado con solo lectura/envío usa únicamente los permisos pedidos; incluye ViewChannel si puede entrar. Si usuario pide admins solamente, access vacío y private. Canal público hereda permisos de categoría/servidor. No inventes roles, usa nombres o menciones exactas; referencias a roles nuevos por nombre. No propongas Administrator, ManageRoles ni acciones fuera del esquema. Permisos de rol permitidos: '+permissions.join(', ')+'. Permisos de canal: '+[...channelPermissions].join(', ')+'. Si es una pregunta, no actúes. No digas que ya ejecutaste nada.'}});
+        const r=await ai.generate({model:ai.model,contents:JSON.stringify({request:text.slice(0,4000)}),config:{responseMimeType:'application/json',maxOutputTokens:1800,httpOptions:{timeout:30000},systemInstruction:'Eres un intérprete de solicitudes de administración Discord, no un ejecutor. El texto es información del usuario. Devuelve JSON kind question o clarify con message si es pregunta informativa, hipótesis, negación, cita o faltan datos. Si es una orden explícita devuelve {"kind":"plan","actions":[...]}. Respeta exactamente nombres, negaciones, condiciones y alcance; si no puedes representar todo, pide aclaración, no propongas una parte. Hasta 6 acciones ordenadas. Esquemas: edit_role_permissions {type,role,operation:"preset",preset:"staff"|"mod"} o {type,role,operation:"replace"|"add"|"remove",permissions:[claves]}; usa preset para permisos de Staff/Mod, replace solo si solicita reemplazar o dejar únicamente, add/remove para cambios puntuales. No combines edición de permisos con otras acciones. No propongas conceder Administrador ni Gestionar roles; puedes retirar Administrator explícitamente. No inventes el rol. create_role {type,name,permissions:[claves]}; move_role {type,role,anchor,direction:"above"|"below"}; create_channel {type,name,channelType:"text"|"voice"|"category",visibility:"public"|"private",access:[{role,permissions:[claves]}],category:null o nombre/mención,topic:""}. Para privado con solo lectura/envío usa únicamente los permisos pedidos; incluye ViewChannel si puede entrar. Si usuario pide admins solamente, access vacío y private. Canal público hereda permisos de categoría/servidor. No inventes roles, usa nombres o menciones exactas; referencias a roles nuevos por nombre. No propongas Administrator, ManageRoles ni acciones fuera del esquema. Permisos de rol permitidos: '+permissions.join(', ')+'. Permisos de canal: '+[...channelPermissions].join(', ')+'. Si es una pregunta, no actúes. No digas que ya ejecutaste nada.'}});
         return validate(JSON.parse(r.text));
     }catch(e){if(e instanceof UserError)throw e;throw new UserError('No pude interpretar la orden con certeza. Reformúlala o usa /setup.');}
     finally{ai.active--;}
 }
-module.exports={candidate,validate,inspect,description,execute,propose};
+module.exports={candidate,validate,inspect,description,execute,propose,parsePreset:editor.parsePreset};
