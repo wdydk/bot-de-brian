@@ -4,7 +4,7 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, 
 const { UserError, ExpiringCache, Serial } = require('./core');
 const { isAdmin } = require('./access');
 const { P } = require('./permissions');
-const { volunteer } = require('./community-expansion');
+const { volunteer, voluntaryText } = require('./community-expansion');
 
 function topic(text) {
     const t = String(text || '').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
@@ -45,17 +45,16 @@ class GuidedCommunity {
             '**Timmy · Roles por reacción**\n1. Canal: '+(d.channel?'<#'+d.channel+'>':'pendiente')+'\n2. Rol: '+(d.role?'<@&'+d.role+'>':'pendiente')+
             '\n3. Revisa la vista previa y confirma. Nada se publica todavía.':
             '**Timmy · '+(d.kind==='welcome'?'Bienvenida':'Despedida')+'**\n1. Canal: '+(d.channel?'<#'+d.channel+'>':'pendiente')+'\n2. Abre el editor para personalizar y revisar.\n3. Guarda solo cuando estés conforme.';
-        const embeds=d.kind==='reaction'&&ready?[{title:'Vista previa del panel',description:'Rol voluntario: <@&'+d.role+'>\nReacciona con ✅ para obtenerlo o ❌ para quitarlo.',color:0xb8a5ff}]:[];
+        const embeds=d.kind==='reaction'&&ready?[{title:'Vista previa del panel',description:voluntaryText(d.roleName,'reaction'),color:0xb8a5ff}]:[];
         return {content,embeds,components:rows,allowedMentions:{parse:[]}};
     }
     async start(ctx,kind,prompt='') {
         if(!ctx.guild||ctx.channel.isThread?.())throw new UserError('Usa un canal normal del servidor.');
-        await this.admin(ctx.guild,ctx.user.id);
         const id=randomUUID(),d={guild:ctx.guild.id,user:ctx.user.id,origin:ctx.channel.id,kind,prompt,channel:null,role:null};
         const c=prompt.match(/<#(\d{17,20})>/)?.[1], role=prompt.match(/<@&(\d{17,20})>/)?.[1];
         const member=await this.admin(ctx.guild,ctx.user.id);
         if(c)d.channel=(await this.destination(ctx.guild,member,c,kind)).id;
-        if(role&&kind==='reaction')d.role=(await volunteer(ctx.guild,this.store.guild(ctx.guild.id),role,member)).id;
+        if(role&&kind==='reaction'){const selected=await volunteer(ctx.guild,this.store.guild(ctx.guild.id),role,member);d.role=selected.id;d.roleName=selected.name;}
         this.drafts.set(id,d);
         await ctx.reply(this.view(id,d));
     }
@@ -75,16 +74,17 @@ class GuidedCommunity {
             if(!d||d.done||d.guild!==i.guildId||d.user!==i.user.id||d.origin!==i.channelId)throw new UserError('Este asistente caducó o pertenece a otra persona.');
             const member=await this.admin(i.guild,i.user.id);
             if(action==='cancel'&&i.isButton()){d.done=true;await i.update({content:'Configuración cancelada. No se realizaron cambios.',embeds:[],components:[]});return true;}
-            if(action==='channel'&&i.isChannelSelectMenu()){d.channel=(await this.destination(i.guild,member,i.values[0],d.kind)).id;await i.update(this.view(id,d));return true;}
-            if(action==='role'&&i.isRoleSelectMenu()&&d.kind==='reaction'){d.role=(await volunteer(i.guild,this.store.guild(i.guild.id),i.values[0],member)).id;await i.update(this.view(id,d));return true;}
+            if(action==='channel'&&i.isChannelSelectMenu()){await i.deferUpdate();d.channel=(await this.destination(i.guild,member,i.values[0],d.kind)).id;await i.editReply(this.view(id,d));return true;}
+            if(action==='role'&&i.isRoleSelectMenu()&&d.kind==='reaction'){await i.deferUpdate();const selected=await volunteer(i.guild,this.store.guild(i.guild.id),i.values[0],member);d.role=selected.id;d.roleName=selected.name;await i.editReply(this.view(id,d));return true;}
             if(action!=='confirm'||!i.isButton()||!d.channel||(d.kind==='reaction'&&!d.role))throw new UserError('Completa los pasos antes de confirmar.');
             await i.deferUpdate();
             await this.destination(i.guild,member,d.channel,d.kind);
             if(d.kind==='reaction'){
-                await volunteer(i.guild,this.store.guild(i.guild.id),d.role,member);
+                const selected=await volunteer(i.guild,this.store.guild(i.guild.id),d.role,member);
+                if(selected.name!==d.roleName){d.roleName=selected.name;await i.editReply(this.view(id,d));return true;}
                 const fields=new Map(Object.entries({section:'volunteer',action:'publish',confirm:'yes',channel:d.channel,role:d.role,kind:'reaction'}));
-                d.done=true;
                 await this.community.save(i.guild,member,fields,{discord:true});
+                d.done=true;
                 await i.editReply({content:'Panel de roles publicado en <#'+d.channel+'>.',embeds:[],components:[],allowedMentions:{parse:[]}});
             }else{
                 const ctx={guild:i.guild,member,user:i.user,channel:i.channel,source:i,isSlash:true,reply:payload=>i.followUp(typeof payload==='string'?{content:payload,flags:MessageFlags.Ephemeral,allowedMentions:{parse:[]}}:{...payload,flags:MessageFlags.Ephemeral})};
