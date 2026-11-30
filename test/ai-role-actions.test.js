@@ -33,12 +33,17 @@ function fixture(hasRole) {
     };
     return {ctx,created,replies,cfg:{staffPolicy:{admin:role.id}}};
 }
-test('only configured Admin may execute, including owner without role denial', async () => {
+test('actual guild owner can execute without an Admin role; non-owners still require one', async () => {
     const {ctx,cfg,created} = fixture(false);
+    await requireConfiguredAdmin(ctx,{});
+    await createRequestedRole(ctx,{name:'perm',permissions:[P.AttachFiles]},{});
+    assert.equal(created.length,1);
+    ctx.guild.ownerId='other-owner';
     await assert.rejects(requireConfiguredAdmin(ctx,cfg), /rol Admin configurado/);
-    await assert.rejects(createRequestedRole(ctx,{name:'perm',permissions:[P.AttachFiles]},cfg));
-    assert.equal(created.length,0);
-    await assert.rejects(requireConfiguredAdmin(ctx,{}), /configurar/);
+    await assert.rejects(requireConfiguredAdmin(ctx,{}), /rol Admin configurado/);
+    const delegated=fixture(true);
+    delegated.ctx.guild.ownerId='other-owner';
+    await requireConfiguredAdmin(delegated.ctx,delegated.cfg);
 });
 test('executor sets exact role bits and confirms only after Discord creation', async () => {
     const {ctx,cfg,created,replies}=fixture(true);
