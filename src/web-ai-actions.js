@@ -62,7 +62,8 @@ function createGuidedActions({store,tickets,log}){
    let answer;
    await createPrivateChannel({guild,user,reply:async payload=>{answer=payload.content;}},plan,cfg);
    await log?.(guild,'Canal privado creado desde Timmy AI Web',{actor:user});
-   return {answer:answer||'Canal creado.'};
+   const channelId=/<#(\d{17,20})>/.exec(answer||'')?.[1];
+   return {answer:(answer||'Canal creado.').replace(/<#\d{17,20}>/,'#'+plan.name),...(channelId?{url:'https://discord.com/channels/'+guild.id+'/'+channelId}:{})};
   }
   if(!tickets||cfg.ticketCategory!==plan.category||cfg.supportRole!==plan.support)throw new UserError('Cambió la configuración de tickets. Revisa y confirma otra vez.');
   const opts=await options(guild,member);
