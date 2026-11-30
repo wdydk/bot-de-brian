@@ -35,7 +35,7 @@ function describe(entry){
 function installServerAudit(client,store,log){
  const seen=new ExpiringCache(600000,10000);
  client.on('guildAuditLogEntryCreate',(entry,guild)=>{
-  if(!store.guild(guild.id).logChannel||!entry.id||entry.executorId===client.user?.id||seen.get(guild.id+':'+entry.id))return;
+  if(!store.guild(guild.id).logChannel||!entry.id||(entry.executorId||entry.executor?.id)===client.user?.id||seen.get(guild.id+':'+entry.id))return;
   const record=describe(entry);if(!record)return;
   seen.set(guild.id+':'+entry.id,true);
   Promise.resolve(log(guild,record.title,record.data)).catch(e=>console.warn('[SERVER AUDIT]',e.code||e.name));
