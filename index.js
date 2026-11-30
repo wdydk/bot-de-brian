@@ -15,6 +15,7 @@ const adminIntent=require('./src/admin-intent');
 const adminActions=require('./src/admin-actions');
 const expressions=require('./src/expression-import');
 const {installServerAudit}=require('./src/server-audit');
+const {installServerPro,recordActivity}=require('./src/server-pro');
 const { Competitive } = require('./src/competitive');
 const { CompetitiveTickets, inviteRequest } = require('./src/competitive-tickets');
 const { ProfileSetup } = require('./src/competitive-profile');
@@ -96,6 +97,13 @@ function buildBot({ store, client, ai } = {}) {
 
     const embed = (title, text) => new EmbedBuilder().setColor(0x7c83ff).setTitle(cut(title, 256)).setDescription(cut(text, 4000));
     async function log(guild, title, text) {
+        if(text&&typeof text==='object'&&text.actor){
+            const actor=typeof text.actor==='object'?text.actor.id:text.actor;
+            if(/^\d{17,20}$/.test(actor||'')&&actor!==client.user?.id) {
+                try{recordActivity(store,guild.id,{id:text.auditId||randomUUID(),actor,title:String(title).slice(0,100),at:Date.now()});}
+                catch(e){console.warn('[ACTIVITY]',e.code||e.name);}
+            }
+        }
         const id = store.guild(guild.id).logChannel;
         if (!id) return;
         try {
@@ -480,6 +488,7 @@ function buildBot({ store, client, ai } = {}) {
     const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets });
     installAudit(client,store);
     installServerAudit(client,store,log);
+    installServerPro({add,store,log,privateReply});
     installRewards({ add, optConfig, getChannel, rewards, store, studio, saveConfig: community.save, privateReply });
     add('ping', 'Comprueba conexión y latencia', '>ping', { guild: false }, async ctx => ctx.reply(`🏓 Pong • Gateway: ${client.ws.ping} ms`));
     add('avatar', 'Muestra un avatar', '>avatar [@usuario]', { aliases: ['av', 'pfp'], params: [userParam('usuario', false)] }, async (ctx, args) => {
