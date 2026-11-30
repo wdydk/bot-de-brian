@@ -42,6 +42,7 @@ async function inspect(ctx,cfg,roleId,ticketIds=[]){
   if(reason){skipped.push({id:ch.id,name:ch.name,reason});continue;}
   targets.push({id:ch.id,name:ch.name,before:fingerprint(ch)});
  }
+ targets.sort((a,b)=>a.id.localeCompare(b.id));skipped.sort((a,b)=>a.id.localeCompare(b.id));
  return {roleId,roleName:role.name,roleBits,everyoneBits,targets,skipped};
 }
 function updated(ch,guildId,roleId){
@@ -62,7 +63,8 @@ async function execute(ctx,cfg,plan,ticketIds=[]){
   try{
    const ch=await g.channels.fetch(target.id,{force:true});
    if(!ch||fingerprint(ch)!==target.before)throw new UserError('El canal cambió desde la vista previa.');
-   await access(ctx,cfg,plan.roleId);
+   const current=await access(ctx,cfg,plan.roleId);
+   if(current.roleBits!==plan.roleBits||current.everyoneBits!==plan.everyoneBits||current.role.name!==plan.roleName||!ch.permissionsFor(current.actor)?.has([P.ViewChannel,P.ManageRoles]))throw new UserError('Los permisos cambiaron durante la operación.');
    await ch.permissionOverwrites.set(updated(ch,g.id,plan.roleId),'Privacidad masiva Timmy confirmada por '+ctx.user.id);
    done.push(target.id);
   }catch(e){return {done,error:e instanceof UserError?e.message:'Discord rechazó un cambio. Revisa los canales antes de repetir la solicitud.',failed:target.id};}
