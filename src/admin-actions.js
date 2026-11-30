@@ -1,6 +1,5 @@
 'use strict';
 const {UserError}=require('./core');
-const {requireConfiguredAdmin}=require('./ai-role-actions');
 const fold=t=>t.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
 const id=/^\d{17,20}$/u;
 function request(text,botId,requireAddress=true){
