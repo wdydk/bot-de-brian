@@ -20,6 +20,8 @@ def convert(raw, kind):
         for frame in ImageSequence.Iterator(source):
             frames.append(ImageOps.exif_transpose(frame).convert("RGBA"))
             durations.append(max(20, min(1000, int(frame.info.get("duration", 100) or 100))))
+        if kind == 'sticker' and len(frames) > 1 and sum(durations) > 5000:
+            raise ValueError('duration')
         if not frames:
             raise ValueError("empty")
         for size in (base, int(base * .75), base // 2):
