@@ -2,7 +2,7 @@
 const {PermissionsBitField}=require('discord.js');
 const {UserError}=require('./core');
 const {P}=require('./permissions');
-const {roleIds}=require('./staff-policy');
+const {roleIds,automaticRoleSources}=require('./staff-policy');
 const fold=s=>String(s).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
 const preset={staff:['ManageMessages','ModerateMembers'],mod:['ManageMessages','ModerateMembers','KickMembers']};
 const allowed=['ViewChannel','SendMessages','ReadMessageHistory','AttachFiles','EmbedLinks','AddReactions','UseExternalEmojis','UseApplicationCommands','Connect','Speak','Stream','MuteMembers','DeafenMembers','MoveMembers','ManageMessages','PinMessages','ManageThreads','ModerateMembers','KickMembers','ViewAuditLog'].filter(k=>typeof P[k]==='bigint');
@@ -27,12 +27,12 @@ function validateEdit(a,selector){
  return {type:a.type,role,operation:a.operation,permissions:[...new Set(a.permissions)]};
 }
 function reserved(cfg,id){
- return [cfg.autorole,cfg.supportRole,cfg.birthday?.roleId,cfg.boosts?.roleId,cfg.verification?.roleId,cfg.verification?.removeRoleId,cfg.verification?.applicantRole,cfg.tsb?.refereeRole,...Object.values(cfg.tsb?.rankRoles||{}),...Object.values(cfg.roleButtons||{}),...Object.values(cfg.levelRoles||{}),...Object.values(cfg.personalRoles||{})].includes(id)||Boolean(cfg.delegatedRoles?.[id]?.length);
+ return automaticRoleSources(cfg,id).length>0||cfg.tsb?.refereeRole===id||Boolean(cfg.delegatedRoles?.[id]?.length);
 }
 function compute(a,r,actor,me,guild,cfg){
  if(!r||r.id===guild.id||r.managed||!r.editable||roleIds(cfg.staffPolicy?.admin).includes(r.id)||me.roles?.cache?.has(r.id))throw new UserError('No se puede editar @everyone, integraciones ni los roles Admin designados.');
  if(me.roles.highest.comparePositionTo(r)<=0||(actor.id!==guild.ownerId&&actor.roles.highest.comparePositionTo(r)<=0)||actor.roles?.cache?.has(r.id))throw new UserError('El rol debe estar por debajo de Timmy y de ti, y no puedes editar un rol que tú tienes.');
- if(reserved(cfg,r.id))throw new UserError('Este rol se usa en autorroles, recompensas, verificación, soporte, competitivo o delegaciones. Separa esas funciones antes de editarlo.');
+ if(reserved(cfg,r.id))throw new UserError('Este rol se usa en autorroles, recompensas, verificación, competitivo o delegaciones. Separa esas funciones antes de editarlo.');
  const before=r.permissions.bitfield,requested=new PermissionsBitField((a.operation==='preset'?preset[a.preset]:a.permissions).map(k=>P[k])).bitfield;
  const after=a.operation==='add'?before|requested:a.operation==='remove'?before&~requested:requested;
  const added=after&~before;
