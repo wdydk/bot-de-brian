@@ -39,3 +39,19 @@ test('a failed departure keeps the requested block and may be retried',async()=>
  await assert.rejects(h.c.leave(B,true),/no confirmó/);assert.ok(h.c.blocked(B));
  await h.c.enforce(h.install(B));assert.deepEqual(h.calls,[B]);
 });
+
+
+test('official invite resolves safely without manual protected ID',async()=>{
+ const h=setup();delete h.env.OWNER_PROTECTED_GUILD_ID;
+ assert.equal(await h.c.resolveProtection(),A);
+ await assert.rejects(h.c.leave(A,true),/protegido/);
+ h.client.fetchInvite=async()=>{throw Error('offline');};
+ await assert.rejects(h.c.leave(B,true),/verificar la invitación oficial/);
+ assert.deepEqual(h.calls,[]);
+ h.client.fetchInvite=async()=>({guild:{id:A}});
+ await h.c.leave(B,true);assert.deepEqual(h.calls,[B]);
+});
+test('invalid explicit protection ID does not silently fall back',async()=>{
+ const h=setup();h.env.OWNER_PROTECTED_GUILD_ID='invalid';
+ await assert.rejects(h.c.leave(B,true),/no es un ID/);assert.deepEqual(h.calls,[]);
+});
