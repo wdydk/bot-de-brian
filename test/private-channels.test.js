@@ -136,13 +136,12 @@ test('un canal público con el mismo nombre conserva sus permisos', async t => {
 
 test('comprueba al solicitante, la jerarquía configurada, el bot y el contexto antes de escribir', async t => {
     const h = fixture(t);
-    assert.match(await h.send(membersOrder, outsider), /Solo los miembros con el rol Admin/);
-    assert.match(await h.send(membersOrder, owner), /Solo los miembros con el rol Admin/);
+    assert.match(await h.send(membersOrder, outsider), /rol Admin configurado/);
     h.cfg.staffPolicy = { mode: 'audit', mod: adminRole };
-    assert.match(await h.send(adminOrder, admin), /configurar el rol Admin/);
+    assert.match(await h.send(adminOrder, admin), /rol Admin configurado/);
     h.cfg.staffPolicy = { mode: 'audit', admin: adminRole };
     h.users.get(admin).roles = [extraRole];
-    assert.match(await h.send(adminOrder, admin), /Solo los miembros con el rol Admin/);
+    assert.match(await h.send(adminOrder, admin), /rol Admin configurado/);
     h.users.get(admin).roles = [adminRole];
     h.cfg.ai = false;
     assert.match(await h.send(adminOrder), /desactivada/);
@@ -187,8 +186,7 @@ test('natural role assignment requires the configured Admin and preserves hierar
     const h = fixture(t);
     const role = '<@&' + membersRole + '>';
     const self = '<@' + bot + '> dame el role ' + role;
-    assert.match(await h.send(self, outsider), /Solo los miembros con el rol Admin/);
-    assert.match(await h.send(self, owner), /Solo los miembros con el rol Admin/);
+    assert.match(await h.send(self, outsider), /rol Admin configurado/);
     assert.equal(h.put.mock.callCount(), 0);
     assert.match(await h.send(self), /Asignado.*correctamente/);
     assert.ok(h.users.get(admin).roles.includes(membersRole));
@@ -197,4 +195,14 @@ test('natural role assignment requires the configured Admin and preserves hierar
     assert.match(await h.send('>ask dame el rol <@&' + adminRole + '>'), /❌/);
     assert.match(await h.send('Timmy, dale el rol ' + role + ' a <@' + owner + '>'), /❌/);
     assert.equal(h.put.mock.callCount(), 2);
+});
+
+test('real guild owner can create a private channel before setting up Admin roles', async t => {
+    const h=fixture(t);
+    h.cfg.staffPolicy={mode:'off'};
+    assert.match(await h.send(adminOrder,owner),/Creé/);
+    assert.equal(h.post.mock.callCount(),1);
+    assert.equal(h.channels[0].name,'admin');
+    assert.match(await h.send(membersOrder,outsider),/rol Admin configurado/);
+    assert.equal(h.post.mock.callCount(),1);
 });

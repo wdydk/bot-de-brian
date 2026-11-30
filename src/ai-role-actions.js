@@ -66,15 +66,17 @@ function parseRoleAssignment(text, { botId, requireAddress = false } = {}) {
 }
 
 async function requireConfiguredAdmin(ctx, cfg) {
-    const ids=roleIds(cfg?.staffPolicy?.admin).filter(id=>id!==ctx.guild.id);
-    if(!ids.length)throw new UserError('El dueño debe configurar el rol Admin en la jerarquía de Timmy antes de usar esta función.');
     const member=await ctx.guild.members.fetch({user:ctx.user.id,force:true});
+    // The actual Discord guild owner is authorized without a configured role; bot creator is not a global administrator.
+    if(ctx.user.id===ctx.guild.ownerId)return member;
+    const ids=roleIds(cfg?.staffPolicy?.admin).filter(id=>id!==ctx.guild.id);
+    if(!ids.length)throw new UserError('El dueño puede usar esta función directamente. Los demás necesitan un rol Admin configurado en /setup.');
     let authorized=false;
     for(const id of ids.filter(id=>member.roles.cache.has(id))){
         const role=await ctx.guild.roles.fetch(id,{force:true});
         if(role&&!role.managed&&role.permissions.has(P.Administrator)){authorized=true;break;}
     }
-    if(!authorized)throw new UserError('Solo los miembros con el rol Admin configurado pueden pedirle a Timmy acciones administrativas.');
+    if(!authorized)throw new UserError('Solo el dueño real o los miembros con el rol Admin configurado pueden pedirle a Timmy acciones administrativas.');
     return member;
 }
 
