@@ -33,7 +33,7 @@ function commandDirectory(entries, params, escape) {
         categories.map(c=>'<option value="'+escape(c)+'"'+(c===category ? ' selected' : '')+'>'+escape(c)+'</option>').join('')+
         '</select></label><button class="button primary" type="submit">Buscar</button></form>'+
         '<div class="tm-dir-examples">'+questions.map(q=>'<a href="/commands?q='+encodeURIComponent(q)+'">'+escape(q)+'</a>').join('')+'</div>'+
-        '<section class="tm-dir-answer" aria-label="Respuesta de la guía"'+(best || advice ? '' : ' hidden')+'><h2>Cómo se usa</h2><p>'+escape(advice || best?.description || '')+'</p><code'+(best ? '' : ' hidden')+'>'+escape(best?.usage || '')+'</code></section>'+
+        '<section class="tm-dir-answer" aria-label="Respuesta de la guía"'+(best || advice ? '' : ' hidden')+'><h2>Cómo se usa</h2><p>'+escape(advice || best?.description || '')+'</p><code'+(best ? '' : ' hidden')+'>'+escape(best?.usage || '')+'</code><button type="button" class="copy command-copy" data-copy="'+escape(best?.usage || '')+'"'+(best ? '' : ' hidden')+'>Copiar respuesta</button></section>'+
         '<div class="tm-dir-summary"><h2>Comandos</h2><span role="status" aria-live="polite" data-directory-count>'+items.length+(items.length===1 ? ' resultado' : ' resultados')+'</span></div>'+
         '<div class="tm-dir-results">'+ordered.map(card).join('')+'</div>'+
         '<div class="tm-dir-empty"'+(items.length ? ' hidden' : '')+'><p>No encontré un comando con esa búsqueda. Prueba otra palabra o cambia la categoría.</p><a href="/commands">Ver todos los comandos</a></div>'+

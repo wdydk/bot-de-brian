@@ -71,6 +71,8 @@ test('live command search, copy and shared links work at phone and desktop width
         assert.equal(await evaluate("document.querySelector('.tm-dir-card:not([hidden]) h3').textContent"),'>play');
         const copied=await evaluate("(async()=>{let copied;Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{copied=value;}}});document.querySelector('#cmd-play [data-copy]').click();await Promise.resolve();return [copied,document.getElementById('toast').hidden];})()");
         assert.deepEqual(copied,['>play <título>',false]);
+        assert.equal(await evaluate("document.querySelector('.tm-dir-answer [data-copy]').dataset.copy"),'>play <título>');
+        assert.equal(await evaluate("(()=>{const f=document.querySelector('.tm-dir-form');f.elements.q.value='desconocido';f.elements.q.dispatchEvent(new Event('input',{bubbles:true}));return document.querySelector('.tm-dir-answer [data-copy]').hidden;})()"),true);
         await open(base);
     }
 });

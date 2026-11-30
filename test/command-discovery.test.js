@@ -62,6 +62,13 @@ test('directory understands intent, aliases and TSB without suggesting unsupport
     assert.deepEqual(rank(list,'>inventado').items,[]);
     assert.deepEqual(rank(list,'>play','TSB').items,[]);
     assert.equal(answerQuestion(list,'pon música'),null);
+    for (const q of ['¿Cuál era el comando para cambiar posiciones del top?', 'Timmy, dime qué comando uso para cambiar posiciones del top']) {
+        assert.match(answerQuestion(list,q),/árbitro.+prueba/,q);
+    }
+    for (const q of ['¿Me puedes decir el comando para bajar el volumen?', 'Oye Timmy, recuérdame el comando para bajar volumen', '¿Cuál era el comando para bajar volumen?']) {
+        assert.match(answerQuestion(list,q),/>volume/,q);
+    }
+    for (const q of ['Timmy baja el volumen', 'Timmy, puedes bajar el volumen', 'Timmy crea un rol staff']) assert.equal(answerQuestion(list,q),null,q);
 });
 
 test('asking about a command uses scoped help before music actions or a paid provider', async t => {

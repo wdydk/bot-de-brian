@@ -4,10 +4,12 @@
 const TimmyCommandSearch = (() => {
     const fold = value => String(value || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
     const words = value => fold(value).match(/[a-z0-9]+/g) || [];
-    const stop = new Set(words('a al alguien bot como cual cuales comando comandos cmd de del donde el en es esta este funciona hago hay la las lo los me mi mis para por puedo que quiero se sirve su timmy max un una uso usar usa utilizo ver y yo please how do does can i the to a command my with what'));
+    const stop = new Set(words('a al alguien bot como cual cuales comando comandos cmd de del donde el en es esta este funciona hago hay la las lo los me mi mis para por puedo que quiero se sirve su timmy max un una uso usar usa utilizo ver y yo era eran seria seria(n) recuerdo recuerdas recordar dime decir puedes podrias necesito nombre llama llamaba utilizar please how do does can i the to a command my with what'));
     function question(text) {
         const q = fold(text).trim().replace(/^[¿¡\s]+/, '');
-        return /^(?:(?:oye|hola|hey)[, ]+)?(?:timmy(?: max)?[,\s¿!]+)?(?:como\b|que (?:comando|cmd|hace)\b|cual(?:es)? (?:es |son )?(?:el |los )?(?:comando|cmd)\b|para que\b|(?:ayuda|ejemplo|sintaxis) (?:con|de|para)\b|how (?:do|can|to)\b|what command\b)/.test(q);
+        const addressed = q.replace(/^(?:(?:oye|hola|hey)[, ]+)?(?:timmy(?: max)?[,\s¿!]+)?/, '');
+        const request = addressed.replace(/^(?:(?:por favor|porfa)[,\s]+)?(?:(?:me )?(?:puedes|podrias) (?:decir|recordar)(?:me)? |dime |recuerdame )?/, '');
+        return /^(?:como\b|que (?:comando|cmd|hace)\b|cual(?:es)? (?:(?:es|son|era|eran|seria|serian) )?(?:el |los )?(?:comando|cmd)\b|para que\b|(?:ayuda|ejemplo|sintaxis) (?:con|de|para)\b|(?:el |los )?(?:comandos?|cmd) (?:para|de)\b|how (?:do|can|to)\b|what command\b)/.test(request);
     }
     function rank(entries, raw, category = '', prefix = '>') {
         const scope = category ? entries.filter(e => e.category === category) : entries;
@@ -99,6 +101,9 @@ if (typeof document !== 'undefined') {
             answer.querySelector('p').textContent = result.advice || result.best?.description || '';
             answer.querySelector('code').textContent = result.best?.usage || '';
             answer.querySelector('code').hidden = !result.best;
+            const copy = answer.querySelector('[data-copy]');
+            copy.hidden = !result.best;
+            copy.dataset.copy = result.best?.usage || '';
             if (updateUrl) {
                 const url = new URL(location.href);
                 for (const [key,value] of [['q',q],['categoria',category.value]]) {
