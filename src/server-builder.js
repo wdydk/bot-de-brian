@@ -12,6 +12,7 @@ function request(text,options={}){
  if(!verb.test(f))return null;
  if(/\b(?:servidor|server)\b/u.test(f)&&(/\b(?:competitiv\w*|tsb|the strongest battlegrounds|gaming|comunidad|community|soporte|support|estructura|plantilla)\b/u.test(f)||/\b(?:canales?|categorias?)\b/u.test(f)&&/\broles?\b/u.test(f))){
   // Do not mistake a request for a single channel/role in a server for a whole server.
+  if(/\b(?:crea\w*|haz\w*|configura\w*)\s+(?:un\s+|una\s+|el\s+|la\s+)?(?:canal|rol|categoria)\b[^\n]*\b(?:en|del|de mi)\s+(?:mi\s+|el\s+|este\s+)?(?:servidor|server)\b/u.test(f))return null;
   if(!/\b(?:servidor|server)\s+(?:competitiv\w*|de\b|gaming|community|comunitari\w*|profesional|completo|con\b|minimalista|aesthetic|nuevo)/u.test(f)&&!/\b(?:estructura|plantilla)\s+(?:del?|para)\s+(?:el\s+)?(?:servidor|server)/u.test(f))return null;
   return {kind:'server',theme:/\b(?:soporte|support)\b/u.test(f)&&!/\b(?:competitiv\w*|tsb)\b/u.test(f)?'support':/\b(?:competitiv\w*|tsb|the strongest battlegrounds)\b/u.test(f)?'competitive':'community',style:/\b(?:aesthetic|estetico|decorado|elegante|unicode|simbolos|letras bonitas)\b/u.test(f)?'aesthetic':/\b(?:gamer|gaming|emojis)\b/u.test(f)?'gaming':'minimal',text:t};
  }
