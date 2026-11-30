@@ -30,7 +30,7 @@ function reserved(cfg,id){
  return [cfg.autorole,cfg.supportRole,cfg.birthday?.roleId,cfg.boosts?.roleId,cfg.verification?.roleId,cfg.verification?.removeRoleId,cfg.verification?.applicantRole,cfg.tsb?.refereeRole,...Object.values(cfg.tsb?.rankRoles||{}),...Object.values(cfg.roleButtons||{}),...Object.values(cfg.levelRoles||{}),...Object.values(cfg.personalRoles||{})].includes(id)||Boolean(cfg.delegatedRoles?.[id]?.length);
 }
 function compute(a,r,actor,me,guild,cfg){
- if(!r||r.id===guild.id||r.managed||!r.editable||roleIds(cfg.staffPolicy?.admin).includes(r.id))throw new UserError('No se puede editar @everyone, integraciones ni los roles Admin designados.');
+ if(!r||r.id===guild.id||r.managed||!r.editable||roleIds(cfg.staffPolicy?.admin).includes(r.id)||me.roles?.cache?.has(r.id))throw new UserError('No se puede editar @everyone, integraciones ni los roles Admin designados.');
  if(me.roles.highest.comparePositionTo(r)<=0||(actor.id!==guild.ownerId&&actor.roles.highest.comparePositionTo(r)<=0)||actor.roles?.cache?.has(r.id))throw new UserError('El rol debe estar por debajo de Timmy y de ti, y no puedes editar un rol que tú tienes.');
  if(reserved(cfg,r.id))throw new UserError('Este rol se usa en autorroles, recompensas, verificación, soporte, competitivo o delegaciones. Separa esas funciones antes de editarlo.');
  const before=r.permissions.bitfield,requested=new PermissionsBitField((a.operation==='preset'?preset[a.preset]:a.permissions).map(k=>P[k])).bitfield;
@@ -43,7 +43,7 @@ function compute(a,r,actor,me,guild,cfg){
   const permitted=new PermissionsBitField([...allowed.filter(k=>!['KickMembers','ViewAuditLog','ManageThreads','MuteMembers','DeafenMembers','MoveMembers'].includes(k)),...preset[level]].map(k=>P[k])).bitfield;
   if((added&~permitted)!==0n)throw new UserError('El permiso solicitado supera el nivel de este rol en la jerarquía de Timmy.');
  }
- return {before:String(before),after:String(after),added:display(new PermissionsBitField(added).toArray()),removed:display(new PermissionsBitField(before&~after).toArray()),final:display(new PermissionsBitField(after).toArray())};
+ return {before:String(before),after:String(after),added:display(new PermissionsBitField(added).toArray(false)),removed:display(new PermissionsBitField(before&~after).toArray(false)),final:display(new PermissionsBitField(after).toArray(false))};
 }
 function inspectEdit(a,r,actor,me,guild,cfg){
  const change=compute(a,r,actor,me,guild,cfg);
