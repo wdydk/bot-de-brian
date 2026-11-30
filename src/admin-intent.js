@@ -8,6 +8,7 @@ const conversation=require('./admin-conversation');
 const {requireConfiguredAdmin}=require('./ai-role-actions');
 const fold=s=>String(s).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
 const permissions=['ViewChannel','SendMessages','ReadMessageHistory','AttachFiles','EmbedLinks','AddReactions','UseExternalEmojis','UseApplicationCommands','Connect','Speak','Stream','MuteMembers','DeafenMembers','MoveMembers','ManageMessages','PinMessages','ManageThreads','ModerateMembers','KickMembers','BanMembers','ViewAuditLog'].filter(k=>typeof P[k]==='bigint');
+const readonlyDeny=[P.SendMessages,P.CreatePublicThreads,P.CreatePrivateThreads,P.SendMessagesInThreads,P.AddReactions].filter(x=>typeof x==='bigint');
 const channelPermissions=new Set(['ViewChannel','SendMessages','ReadMessageHistory','AttachFiles','EmbedLinks','AddReactions','UseExternalEmojis','UseApplicationCommands','Connect','Speak','Stream','MuteMembers','DeafenMembers','MoveMembers','ManageMessages','PinMessages','ManageThreads']);
 function candidate(text,{botId,requireAddress=false}={}){
     if(editor.parsePreset(text,{botId,requireAddress}))return true;
@@ -110,7 +111,7 @@ async function inspect(ctx,plan,cfg){
             if(a.direction==='above'&&limit.some(x=>x.position<=anchor.position+1))throw new UserError('El movimiento alcanzaría un rol protegido.');
             a.role=r.id;a.anchor=anchor.id;
         }else{
-            if(!me.permissions.has([P.ManageChannels,P.ViewChannel,...(a.visibility!=='public'?[P.ManageRoles,P.SendMessages,P.ReadMessageHistory]:[]),...a.access.flatMap(r=>r.permissions.map(k=>P[k]))]))throw new UserError('A Timmy le faltan permisos para crear el canal solicitado.');
+            if(!me.permissions.has([P.ManageChannels,P.ViewChannel,...(a.visibility!=='public'?[P.ManageRoles,P.SendMessages,P.ReadMessageHistory]:[]),...a.access.flatMap(r=>r.permissions.map(k=>P[k])),...(a.visibility==='readonly'||plan.builder&&a.access.some(r=>!r.permissions.includes('SendMessages')&&a.channelType==='text')?readonlyDeny:[])]))throw new UserError('A Timmy le faltan permisos para crear el canal solicitado.');
             if(a.visibility!=='public'&&guild.roles.everyone.permissions.has(P.Administrator))throw new UserError('@everyone tiene Administrador; no puedo garantizar privacidad.');
             const n=normalizeChannel(a.name,a.channelType);
             if(channels.some(c=>fold(c.name)===fold(n))||categories.has(fold(n)))throw new UserError('Ya existe un canal o categoría con ese nombre: '+n);
@@ -165,11 +166,11 @@ async function execute(ctx,plan,cfg){
                 const options={name:normalizeChannel(a.name,a.channelType),type:{text:ChannelType.GuildText,voice:ChannelType.GuildVoice,category:ChannelType.GuildCategory}[a.channelType],...(parent?{parent}:{}),...(a.topic?{topic:a.topic}:{}),reason:'Timmy AI confirmado por '+ctx.user.id};
                 if(a.visibility==='private')options.permissionOverwrites=[
                     {id:guild.id,type:OverwriteType.Role,deny:[P.ViewChannel]},
-                    ...a.access.map(x=>({id:createdRoles.get(fold(x.role))||x.role,type:OverwriteType.Role,allow:x.permissions.map(k=>P[k])})),
+                    ...a.access.map(x=>({id:createdRoles.get(fold(x.role))||x.role,type:OverwriteType.Role,allow:x.permissions.map(k=>P[k]),...(plan.builder&&a.channelType==='text'&&!x.permissions.includes('SendMessages')?{deny:readonlyDeny}:{})})),
                     {id:me.id,type:OverwriteType.Member,allow:[P.ViewChannel,P.SendMessages,P.ReadMessageHistory]}
                 ];
                 if(a.visibility==='readonly')options.permissionOverwrites=[
-                    {id:guild.id,type:OverwriteType.Role,allow:[P.ViewChannel,P.ReadMessageHistory],deny:[P.SendMessages,P.CreatePublicThreads,P.CreatePrivateThreads,P.SendMessagesInThreads]},
+                    {id:guild.id,type:OverwriteType.Role,allow:[P.ViewChannel,P.ReadMessageHistory],deny:readonlyDeny},
                     {id:me.id,type:OverwriteType.Member,allow:[P.ViewChannel,P.SendMessages,P.ReadMessageHistory]}
                 ];
                 const ch=await guild.channels.create(options);
