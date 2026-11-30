@@ -35,7 +35,7 @@ async function savePolicy({store,guild,member,next,expected}) {
     const cfg=store.guild(guild.id), old=policyOf(cfg);
     if(!canConfigure(member,guild,cfg))throw new UserError('Solo el dueño real o el rol Admin configurado puede cambiar la jerarquía.');
     if(member.id!==guild.ownerId){
-        if(Object.keys(next).some(k=>!['staff','mod','channel','mode','minutes'].includes(k)))throw new UserError('Solo el dueño real puede cambiar el rol Admin o la whitelist.');
+        if(Object.keys(next).some(k=>!['staff','mod','channel','mode','minutes','whitelist'].includes(k)))throw new UserError('Solo el dueño real puede cambiar el rol Admin.');
     }
     if (expected !== undefined && String(old.revision)!==String(expected)) throw new UserError('La configuración cambió. Recarga el panel.');
     const p={...old,...next};
