@@ -13,6 +13,9 @@ const ZIP_LIMIT = 4 * 1024 * 1024;
 const toneGuide = Object.entries(catalog).map(([name, entry]) => name + ' = ' + entry.use).join(', ');
 const markerPattern = /\[\[emoji:\s*([a-z0-9_-]+)\s*\]\]/gi;
 const fold = text => String(text).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const noEmoji = /\b(?:sin (?:el |los )?emojis?|sin emoticonos|no (?:uses? |pongas? )?(?:el |los )?emojis?|without emojis?|no emojis?)\b/;
+const extraMeaning={wut:'confusión o incredulidad divertida',queque:'broma sobre pastel o queque',nonosimporta:'indiferencia cómica sobre una situación ficticia, no hacia una persona'};
+const aliasOf=name=>String(name||'').toLowerCase().replace(/^tm_/,'');
 const sober = /\b(?:sin emojis?|sin emoticonos|no (?:uses? )?emojis?|depresion|suicid\w*|acoso|amenaz\w*|falleci\w*|murio|maltrato|bullying|abuso|denuncia\w*|harass\w*|grief|suicid\w*|emergencia)\b/;
 function fallbackTone(text) {
     if (/\b(?:geografia|capital de|continente)\b/.test(text)) return 'nerdgeo';
@@ -54,29 +57,52 @@ class EmojiPack {
     constructor(client) {
         this.client = client;
         this.importing = false;
+        this.lastRefresh=0;
+        this.refreshing=null;
     }
     async refresh() {
-        await this.client.application.emojis.fetch();
+        if(this.refreshing)return this.refreshing;
+        this.refreshing=Promise.resolve().then(()=>this.client.application.emojis.fetch()).then(result=>{this.lastRefresh=Date.now();return result;}).finally(()=>{this.refreshing=null;});
+        return this.refreshing;
+    }
+    async refreshIfStale(){
+        if(Date.now()-this.lastRefresh<300000)return;
+        await this.refresh();
     }
     find(name) {
-        return this.client.application?.emojis?.cache?.find(item => item.name === 'tm_' + name);
+        const alias=aliasOf(name);
+        const cache=this.client.application?.emojis?.cache;
+        return cache?.find(item=>item.name.toLowerCase()==='tm_'+alias)||cache?.find(item=>aliasOf(item.name)===alias);
+    }
+    aliases(){
+        const names=new Set(Object.keys(catalog));
+        for(const e of this.client.application?.emojis?.cache?.values()||[]){
+            const alias=aliasOf(e.name);
+            if(/^[a-z0-9_-]{2,32}$/.test(alias))names.add(alias);
+        }
+        return [...names];
+    }
+    guide(){
+        return this.aliases().slice(0,150).map(alias=>alias+' = '+(catalog[alias]?.use||extraMeaning[alias]||'emoji propio; úsalo solo si su significado por nombre encaja')).join(', ');
     }
     resolve(value, forReaction = false) {
-        if (!Object.hasOwn(catalog, value)) return value;
         const emoji = this.find(value);
-        if (!emoji) return catalog[value].icon;
+        if (!emoji) return Object.hasOwn(catalog,value)?catalog[value].icon:value;
         return forReaction ? emoji : emoji.toString();
     }
     style(answer, question, quiet = false) {
         const tags = [...answer.matchAll(markerPattern)];
         const clean = stripMarker(answer);
         const input = fold(question);
+        if (noEmoji.test(input)) return clean.replace(/<a?:\w{2,32}:\d{17,20}>/g, '').replace(/\p{RGI_Emoji}/gv, '').replace(/[ \t]{2,}/g, ' ').trim();
         if (!clean || quiet || sober.test(input) || sober.test(fold(clean))) return clean;
         let name = tags.length ? tags.at(-1)[1].toLowerCase() : fallbackTone(input);
         const playful = /\b(?:jaja\w*|jeje\w*|xd|lol|meme|broma|troleo|jueg\w*|duelo|pvp|aburr\w*)\b/.test(input);
         if (['bostezo', 'mad', 'fight', 'hmsus'].includes(name) && !playful) name = fallbackTone(input);
-        if (!Object.hasOwn(catalog, name) || (clean.match(/```/g)?.length || 0) % 2) return clean;
-        return clean + (clean.endsWith('```') ? '\n' : ' ') + this.resolve(name);
+        if(name==='none'||(!Object.hasOwn(catalog,name)&&!this.find(name))||(clean.match(/\x60\x60\x60/g)?.length||0)%2)return clean;
+        if(/<a?:\w{2,32}:\d{17,20}>/.test(clean))return clean;
+        const plain=clean.replace(/\p{RGI_Emoji}+$/v,'').trimEnd();
+        return plain + (plain.endsWith('\x60\x60\x60')?'\n':' ') + this.resolve(name);
     }
     async importForOwner(ctx) {
         if (ctx.guild) throw new UserError('Para importar la colección, envíame el ZIP por DM desde la cuenta dueña de la aplicación.');
@@ -114,7 +140,7 @@ class EmojiPack {
         return { ready, failed };
     }
     list() {
-        return Object.keys(catalog).map(name => this.resolve(name) + ' `' + name + '`').join('  ');
+        return this.aliases().map(name => this.resolve(name) + ' `' + name + '`').join('  ').slice(0,3500);
     }
 }
 module.exports = { EmojiPack, emojiChoice, catalog, toneGuide, stripMarker };
