@@ -38,3 +38,11 @@ test('URLs, mentions and ordinary language remain intact',()=>{
  const answer='Hola <@123456789012345678>. Mira https://example.com/profile o usa `>help`.';
  assert.equal(validateAnswer(answer,make()),answer);
 });
+
+test('generated recommendations check comma aliases, the guild prefix, and bold Markdown',()=>{
+ const c=make();c.prefixes=['!','>',','];
+ for(const command of [',inventado','!inventado','**>inventado**','**/falso**'])
+  assert.match(validateAnswer('Usa '+command,c),/No puedo confirmar/);
+ for(const command of [',p','!play','**/play**'])assert.equal(validateAnswer(command,c),command);
+ c.prefixes=['$','>',',']; assert.match(validateAnswer('Usa `$inventado`',c),/No puedo confirmar/);
+});

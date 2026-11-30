@@ -46,6 +46,7 @@ const { MusicSelectionError, parseVoiceInput, supportsSpotifyPlayback, musicLink
 const { musicContextKey, spotifyQuery, musicIntent } = require('./src/music-context');
 const { Assistant, casualModeRequest } = require('./src/ai');
 const commandCatalog = require('./src/command-catalog');
+const commandHelp = require('./src/command-help');
 const {createSensei}=require('./src/sensei');
 const { isMusicCandidateV2, routeLocal, safeProposal, MusicApprovals } = require('./src/ai-music-actions');
 const { Tickets } = require('./src/tickets');
@@ -450,6 +451,18 @@ function buildBot({ store, client, ai } = {}) {
     function aiCommands(ctx,cfg,ticket){
         return commandCatalog.catalog({definitions,slashDefinitions:slashDefinitions(),ctx,cfg,ticket,canShow,canConfigure,isAdmin});
     }
+    async function tryCommandHelp(ctx, text) {
+        if (!commandHelp.question(text)) return false;
+        const cfg = ctx.guild ? store.guild(ctx.guild.id) : null;
+        if (cfg ? !cfg.ai : process.env.AI_DM_ENABLED === 'false') return false;
+        const candidate = ctx.guild && tickets.get(ctx.channel.id);
+        const ticket = candidate?.guildId === ctx.guild?.id ? candidate : null;
+        if (ticket && !ticket.aiActive) return false;
+        const answer = commandHelp.answerQuestion(commandHelp.helpEntries(aiCommands(ctx,cfg,ticket)), text, {prefix:cfg?.prefix || '>'});
+        if (!answer) return false;
+        await ctx.reply(answer);
+        return true;
+    }
     async function respondAI(ctx, text, { allowMemory = false, attachments = [] } = {}) {
         if (!ctx.guild && process.env.AI_DM_ENABLED === 'false') throw new UserError('El administrador desactivó la IA por DM.');
         const cfg = ctx.guild ? store.guild(ctx.guild.id) : null;
@@ -564,10 +577,21 @@ function buildBot({ store, client, ai } = {}) {
         const available = [...new Set(allowed.map(d => d.category))];
         const selected = category ? allowed.filter(d => normalise(d.category) === category || d.name === category || d.aliases.includes(category))
             : allowed.filter(d => BASIC.includes(d.name));
-        if (!selected.length) throw new UserError('No hay ayuda disponible para esa opción con tus permisos. Usa >help.');
+        if (!selected.length) {
+            const candidate = ctx.guild && tickets.get(ctx.channel.id);
+            const verified = aiCommands(ctx,cfg,candidate?.guildId === ctx.guild?.id ? candidate : null);
+            const availableEntries = commandHelp.helpEntries(verified);
+            const prefixes = verified.prefixes;
+            const entry = availableEntries.find(e => e.name === category || e.slash.some(route => '/'+route.name === category)
+                || prefixes.some(p => [e.name,...e.aliases].some(name => p+name === category)));
+            if (!entry) throw new UserError('No hay ayuda disponible para esa opción con tus permisos. Usa >help.');
+            return privateReply(ctx,commandHelp.formatAnswer(entry,cfg?.prefix || '>'));
+        }
         let body = selected.map(d => `\`${d.usage}\` — ${d.description}`).join('\n');
         if (!category) {
             body += `\n\n**Ver una categoría:** ${available.map(c => `\`>help ${c}\``).join(' · ')}`;
+            const origin = process.env.WEB_ENABLED === 'true' && require('./src/web').publicOrigin();
+            if (origin) body += '\n\nBusca por nombre o pregunta cómo se usa un comando: '+origin+'/commands';
             if (isAdmin(ctx.member, ctx.guild)) body += '\n\n**Administración:** >setup muestra los pasos de este servidor. >panel te envía la página privada de comandos.';
         }
         const data = { embeds: [embed(category ? `Timmy Max • ${selected[0].category}` : 'Timmy Max • Tu ayuda', body)
@@ -646,6 +670,7 @@ function buildBot({ store, client, ai } = {}) {
         const attachments = ctx.isSlash ? [ctx.source.options.getAttachment('imagen')].filter(Boolean) : messageFiles(ctx.source);
         const text=ctx.rawArgs ?? args.join(' ');
         if (!attachments.length) {
+            if (await tryCommandHelp(ctx,text)) return;
             if (/^tsb(?:\s|$)/i.test(text.trim())) return competitive.run(ctx,tokenize(text.trim()).slice(1));
             const options={botId:client.user?.id};
             if(await tryBulkPrivacy(ctx,text,options))return;
@@ -794,7 +819,7 @@ function buildBot({ store, client, ai } = {}) {
         const cfg=ctx.guild?store.guild(ctx.guild.id):null;
         const candidate=ctx.guild?tickets.get(ctx.channel.id):null;
         const verified=aiCommands(ctx,cfg,candidate?.guildId===ctx.guild?.id?candidate:null);
-        return privateReply(ctx,await utilityCenter.support(ctx.user.id,args.join(' '),definitions,verified));
+        return privateReply(ctx,await utilityCenter.support(ctx.user.id,args.join(' '),definitions,verified,cfg?.prefix || '>'));
     });
     add('forget', 'Borra tu contexto de IA de este chat', '>forget', { guild: false, category: 'IA', aliases: ['clearmem'], private: true }, async ctx => {
         const chat = aiKey(ctx);
@@ -1308,6 +1333,10 @@ function buildBot({ store, client, ai } = {}) {
                 }
                 await execute(ctx, name, args); return;
             }
+            if (!message.attachments?.size) {
+                const addressed = message.guild ? adminConversation.clean(message.content,client.user?.id,true) : message.content;
+                if (addressed && commandHelp.question(addressed) && await tryCommandHelp(await makeContext(message),addressed)) return;
+            }
             if(message.guild&&!message.attachments?.size&&tickets.get(message.channel.id)?.competitive){
                 const request=inviteRequest(message.content,client.user?.id);
                 if(request){await competitiveTickets.invite(await makeContext(message),request.target);return;}
@@ -1396,6 +1425,7 @@ function buildBot({ store, client, ai } = {}) {
                 }
                 await message.channel.sendTyping().catch(() => {});
                 const ctx = await makeContext(message);
+                if (!attachments.length && replyToTimmy && !directlyMentioned && await tryCommandHelp(ctx,text)) return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryBulkPrivacy(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryServerBuilder(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryChannelDialogue(ctx,text,{botId:client.user?.id}))return;
@@ -1711,7 +1741,7 @@ function buildBot({ store, client, ai } = {}) {
     async function startWeb() {
         if (process.env.WEB_ENABLED !== 'true' || webServer) return;
         const { createWeb } = require('./src/web');
-        webServer = createWeb({ client, store, definitions, rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog: music.catalog, tickets, log, ownerControl });
+        webServer = createWeb({ client, store, definitions, slashDefinitions:slashDefinitions(), rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog: music.catalog, tickets, log, ownerControl });
         const port = Number(process.env.PORT || 8080);
         await webServer.listen(port);
         console.log(`[WEB] Página de comandos escuchando en ${port}.`);
