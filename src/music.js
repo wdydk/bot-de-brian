@@ -18,6 +18,7 @@ const { classify,unavailableReason,message:audioMessage,typed,MusicSafety,AudioL
 const { parseSpotifyLink, parseVoiceInput, selectVoiceInput, MusicSelectionError } = require('./music-selection');
 const { Audius } = require('./audius');
 const { LavaApi, LavaVoice, approvedUrl, testUrl } = require('./lavalink-voice');
+const { loadCatalogTrack } = require('./lavalink-catalog');
 
 const YTDLP = process.env.YTDLP_PATH || 'yt-dlp';
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -124,6 +125,7 @@ class Music {
         this.lookupGate = new RemoteLookupGate();
         // Remote-first by default; explicit rollback switch preserves historical operator audio.
         this.legacyLocal = process.env.MUSIC_LEGACY_LIBRARY === 'true';
+        this.lavaCatalog = process.env.MUSIC_CATALOG === 'lavasrc';
         this.online = new Audius();
         this.onlineLookups = new RemoteLookupGate({ gap: 250, limit: 6 });
     }
@@ -168,7 +170,12 @@ class Music {
     async _connect(ctx,officialVoice=null) {
         const voice = officialVoice||await this.access(ctx);
         let session = this.sessions.get(ctx.guild.id);
-        if (session) { if(session.voiceId!==voice.id)throw new UserError('Ya hay una sesión en otro canal.');if(session.backend==='lavalink')throw new UserError('Primero usa >stop para cambiar de Lavalink a Audius.');session.text = ctx.channel; return session; }
+        if (session) {
+            if (session.voiceId !== voice.id) throw new UserError('Ya hay una sesión en otro canal.');
+            if (session.backend !== 'lavalink') { session.text = ctx.channel; return session; }
+            if (session.current || session.queue.length) throw new UserError('Primero usa >stop para cambiar de Lavalink a Audius.');
+            this._destroy(session);
+        }
         const connection = joinVoiceChannel({ channelId: voice.id, guildId: ctx.guild.id,
             adapterCreator: ctx.guild.voiceAdapterCreator, selfDeaf: true, selfMute: false });
         const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
@@ -207,17 +214,20 @@ class Music {
         this._idleTimer(session);
         return session;
     }
+    lavaApi() { return new LavaApi(); }
     async _connectLava(ctx) {
         const voice=await this.access(ctx), id=ctx.guild.id;
         if(this.store.guild(id).officialRuntime?.voice)throw new UserError('La radio oficial utiliza su propio motor. Detén la radio antes de probar Lavalink.');
         const existing=this.sessions.get(id);
         if(existing){
-            if(existing.backend!=='lavalink'||existing.voiceId!==voice.id)throw new UserError('Primero usa >stop para cambiar de motor de voz.');
-            existing.text=ctx.channel;return existing;
+            if (existing.voiceId !== voice.id) throw new UserError('Ya hay una sesión en otro canal.');
+            if (existing.backend === 'lavalink') { existing.text = ctx.channel; return existing; }
+            if (existing.current || existing.queue.length || existing.officialPinned) throw new UserError('Primero usa >stop para cambiar de motor de voz.');
+            this._destroy(existing);
         }
         const s={backend:'lavalink',guildId:id,voiceId:voice.id,text:ctx.channel,queue:[],current:null,volume:.65,loop:'off',destroyed:false,idleTimer:null,
             player:{state:{status:'idle'},stop(){this.state.status='idle';}}};
-        const connection=new LavaVoice({api:new LavaApi(),guild:ctx.guild,voiceId:voice.id,userId:this.client.user.id,
+        const connection=new LavaVoice({api:this.lavaApi(),guild:ctx.guild,voiceId:voice.id,userId:this.client.user.id,
             onEvent:(token,reason,error)=>this._scheduleFinish(s,token,reason,error),
             onLost:()=>{this.serial.run(id,()=>{if(this.sessions.get(id)===s){this._destroy(s);return s.text.send({content:'❌ Se desconectó Lavalink. Puedes volver a usar Audius o intentar de nuevo.',allowedMentions:{parse:[]}}).catch(()=>{});}}).catch(()=>{});}});
         s.connection=connection;this.sessions.set(id,s);
@@ -323,7 +333,8 @@ class Music {
         if(track?.officialAuto){s.queue=s.queue.filter(t=>!t.officialAuto);s.autoRetryAt=Date.now()+10*60000;s.loop='off';}
         if(track?.lavaEncoded){
             const d=this.safety.record(s.guildId,sourced(typed('UNAVAILABLE'),'LAVALINK'),false);
-            if(d.notice)await s.text.send({content:'❌ Lavalink no pudo iniciar esa fuente. Revisa >musicdiag y los logs de Lavalink.',allowedMentions:{parse:[]}}).catch(()=>{});
+            const detail = track.lavaCatalog ? 'Lavalink encontró la ficha, pero su fuente de audio no confirmó la reproducción de «'+track.title+'».' : 'Lavalink no pudo iniciar esa fuente.';
+            if(d.notice)await s.text.send({content:'❌ '+detail+' Revisa >musicdiag y los logs de Lavalink.',allowedMentions:{parse:[]}}).catch(()=>{});
             return;
         }
         if (track?.audiusId) {
@@ -454,15 +465,26 @@ class Music {
         }
         this._idleTimer(s);
     }
-    async join(ctx) { return this.serial.run(ctx.guild.id, () => this._connect(ctx)); }
+    async join(ctx) {
+        return this.serial.run(ctx.guild.id, () => {
+            const existing = this.sessions.get(ctx.guild.id);
+            const useLava = existing ? existing.backend === 'lavalink' :
+                this.lavaCatalog && !this.store.guild(ctx.guild.id).officialRuntime?.voice;
+            return useLava ? this._connectLava(ctx) : this._connect(ctx);
+        });
+    }
     pageEntries(list, data, user, requestId) {
         const entries = data.tracks.map(t => ({...t, requester:user, requestId}));
         if (data.next) entries.push({ title:'Más canciones de la playlist',page:list,cursor:data.next,requester:user,requestId });
         return entries;
     }
+    lookupRecording(input) {
+        return this.onlineLookups.run(() => this.lavaCatalog ?
+            loadCatalogTrack(this.lavaApi(), input) : this.online.lookup(input));
+    }
     async resolveVoice(query) {
         const approved=approvedUrl(query);
-        if(approved)return {track:await this.onlineLookups.run(()=>new LavaApi().load(approved))};
+        if(approved)return {track:await this.onlineLookups.run(()=>this.lavaApi().load(approved))};
         const shared = parseSpotifyLink(query);
         if (shared?.type === 'short') {
             const canonical = await this.onlineLookups.run(() => this.online.expandSpotify(shared));
@@ -474,13 +496,17 @@ class Music {
             if (audius) return {track:await this.onlineLookups.run(() => this.online.lookup({audius}))};
             let track;
             try {
-                track = await this.onlineLookups.run(() => this.online.lookup({ref,raw}));
+                track = await this.lookupRecording({ref,raw});
             } catch (cause) {
+                if (cause instanceof MusicSelectionError) throw cause;
                 throw new MusicSelectionError(cause.message, {reference:ref,search:ref ? null : raw});
             }
+            if (!track && this.lavaCatalog) throw new MusicSelectionError(
+                'LavaSrc no devolvió una canción completa para esta solicitud. Prueba con el título y el artista o revisa las fuentes en >musicdiag.',
+                {reference:ref, search:ref ? null : raw});
             if (!track) throw new MusicSelectionError(ref ?
-                'Esa grabación no está disponible en el catálogo de audio remoto. Spotify no proporciona audio para voz; puedes abrirla en Spotify.' :
-                'No encontré una grabación única en el catálogo remoto. Escribe el título y el artista o pega el enlace de Audius.',
+                'No encontré en Audius una grabación que coincida con ese enlace de Spotify. Si tienes el enlace de Audius de la canción, pégalo con >play.' :
+                'No encontré una grabación única en el catálogo remoto de Audius. Escribe el título y el artista o pega el enlace de Audius.',
                 {reference:ref,search:ref ? null : raw});
             return {track};
         }
@@ -490,8 +516,9 @@ class Music {
             if (!(error instanceof MusicSelectionError) || !error.lookup) throw error;
             let track;
             try {
-                track = await this.onlineLookups.run(() => this.online.lookup({ ref: error.reference, raw: query.trim() }));
+                track = await this.lookupRecording({ ref: error.reference, raw: query.trim() });
             } catch (cause) {
+                if (cause instanceof MusicSelectionError) throw cause;
                 throw new MusicSelectionError(cause.message, { reference: error.reference, search: error.reference ? null : query.trim() });
             }
             if (!track) throw error;
@@ -528,7 +555,7 @@ class Music {
     async test(ctx,mode) {
         await this.access(ctx);
         if(mode==='lavalink'){
-            const track=await new LavaApi().load(testUrl(),{test:true});
+            const track=await this.lavaApi().load(testUrl(),{test:true});
             return this.serial.run(ctx.guild.id,async()=>{
                 if(this.sessions.has(ctx.guild.id))throw new UserError('Usa >stop antes de probar Lavalink.');
                 const s=await this._connectLava(ctx);
@@ -611,7 +638,8 @@ class Music {
         const s = this.sessions.get(guild.id),diag=this.safety.snapshot(guild.id);
         return [
             'Spotify API: ' + (this.catalog.ready() ? 'configurada' : 'pendiente'),
-            'Motor de voz: '+(s?.backend==='lavalink'?'Lavalink · HTTP autorizado':'Audius en directo') + (this.legacyLocal ? ' · compatibilidad local' : ' · sin biblioteca local'),
+            'Catálogo para >play: ' + (this.lavaCatalog ? 'LavaSrc' : 'Audius'),
+            'Motor de voz: '+(s?.backend==='lavalink'?'Lavalink':s?'Discord Voice':'sin sesión') + (this.legacyLocal ? ' · compatibilidad local' : ' · sin biblioteca local'),
             `Sesión: ${s ? 'activa' : 'no conectada'}`,
             `Conexión: ${s?.connection.state.status || '—'}`,
             `Reproductor: ${s?.player.state.status || '—'}`,

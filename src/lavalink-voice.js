@@ -14,7 +14,7 @@ function httpsUrl(value) {
     return null;
 }
 // Exact URLs supplied by the operator only, after checking rights and redirect safety.
-// Never pass arbitrary Discord user URLs, Spotify identifiers or search prefixes to Lavalink.
+// HTTP audio, including the diagnostic tone, is separate from catalog lookups.
 function approvedUrl(input,env=process.env) {
     const url=httpsUrl(String(input||'').trim()); if(!url)return null;
     return String(env.LAVALINK_AUTHORIZED_URLS||'').split(/\s*,\s*/).some(v=>v&&httpsUrl(v)===url)?url:null;
@@ -53,9 +53,9 @@ class LavaVoice {
     constructor({api,guild,voiceId,userId,onEvent,onLost,Socket=WebSocket}) {
         Object.assign(this,{api,guild,voiceId,userId,onEvent,onLost,Socket});this.closed=false;this.state={status:'connecting'};
     }
-    async wait(predicate,ms) {
+    async wait(predicate,ms,interval=50) {
         const end=Date.now()+ms;
-        while(!this.closed&&Date.now()<end){if(predicate())return;await sleep(50);}
+        while(!this.closed&&Date.now()<end){if(await predicate())return;await sleep(interval);}
         throw new UserError('Lavalink no confirmó la conexión o el inicio a tiempo.');
     }
     async connect() {
@@ -101,16 +101,27 @@ class LavaVoice {
         if(!token||token!==this.token)return;
         if(event.type==='TrackStartEvent')this.started=true;
         if(event.type==='TrackExceptionEvent'||event.type==='TrackStuckEvent'||(event.type==='TrackEndEvent'&&event.reason==='loadFailed')){
-            this.failed=true;this.onEvent?.(token,'error',new Error('Lavalink no pudo reproducir la pista HTTP.'));
-        }else if(event.type==='TrackEndEvent'&&event.reason==='finished')this.onEvent?.(token,'end');
+            this.failed=true;this.onEvent?.(token,'error',new Error('Lavalink no pudo reproducir la pista.'));
+        }else if(event.type==='TrackEndEvent'&&event.reason==='finished'){
+            this.finished=true;this.onEvent?.(token,'end');
+        }
         else if(event.type==='TrackEndEvent'){this.failed=true;this.onEvent?.(token,'error',new Error('Lavalink finalizó inesperadamente la pista.'));}
     }
     path(){return '/v4/sessions/'+encodeURIComponent(this.sessionId)+'/players/'+encodeURIComponent(this.guild.id);}
     patch(body){if(this.closed||!this.sessionId)throw new UserError('La sesión Lavalink ya no está conectada.');return this.api.call(this.path(),'PATCH',body);}
     async play(track,token,volume) {
-        this.token=token;this.started=false;this.failed=false;
+        this.token=token;this.started=false;this.failed=false;this.finished=false;
         await this.patch({track:{encoded:track.lavaEncoded,userData:{timmyToken:token}},paused:false,volume:Math.round(volume*100),...(track.lavaTest?{endTime:5000}:{})});
         await this.wait(()=>this.started||this.failed,15000);
+        // A mirrored recording may emit TrackStart before its audio source opens.
+        if (track.lavaCatalog && !this.failed) {
+            await this.wait(async () => {
+                if (this.failed || this.finished) return true;
+                const player = await this.api.call(this.path());
+                return player?.track?.userData?.timmyToken === token &&
+                    player.state?.connected === true && player.state.position > 0;
+            }, 15000, 1000);
+        }
         if(this.failed)throw new UserError('Lavalink rechazó el audio.');
     }
     async stop(){this.token=null;if(!this.closed)await this.patch({track:{encoded:null}});}
