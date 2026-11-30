@@ -4,7 +4,7 @@
 const TimmyCommandSearch = (() => {
     const fold = value => String(value || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
     const words = value => fold(value).match(/[a-z0-9]+/g) || [];
-    const stop = new Set(words('a al alguien bot como cual cuales comando comandos cmd de del donde el en es esta este funciona hago hay la las lo los me mi mis para por puedo que quiero se sirve su timmy max un una uso usar usa utilizo ver y yo era eran seria seria(n) recuerdo recuerdas recordar dime decir puedes podrias necesito nombre llama llamaba utilizar please how do does can i the to a command my with what'));
+    const stop = new Set(words('a al alguien bot como cual cuales comando comandos cmd de del donde el en es esta este funciona hago hay la las lo los me mi mis para por puedo que quiero se sirve su timmy max un una uso usar usa utilizo ver y yo era eran seria serian recuerdo recuerdas recordar recuerdame dime decir decirme puedes podrias necesito nombre llama llamaba utilizar oye hola hey favor porfa please how do does can i the to a command my with what'));
     function question(text) {
         const q = fold(text).trim().replace(/^[¿¡\s]+/, '');
         const addressed = q.replace(/^(?:(?:oye|hola|hey)[, ]+)?(?:timmy(?: max)?[,\s¿!]+)?/, '');
