@@ -20,9 +20,11 @@ function parse(text,options={}){
  const m=/^(?:renombra\w*|modifica\w*|cambia\w*|edita\w*)\s+(?:el\s+|la\s+)?(?:nombre\s+(?:del?|de la)\s+)?(?:canal|categoria)\s+(<#\d{17,20}>|#[\p{L}\p{N}_-]+|[\p{L}\p{N}_-]+)\s+(?:por|a|como|que se llame)\s+(.+)$/iu.exec(t);
  if(m){
   const style=styleRe.exec(m[2]),name=(style?m[2].slice(0,style.index):m[2]).replace(/[.!]+$/u,'').trim();
-  if(/\b(?:y|pero|sin|excepto|permisos|privado|publico|mueve|elimina)\b/u.test(fold(name)))return null;
+  if(/\b(?:y|pero|sin|excepto|permisos|privado|publico|mueve|elimina|estilo)\b/u.test(fold(name)))return null;
   return {kind:'rename',channel:m[1].replace(/^<#|>$|^#/gu,''),name:styled(name,style?.[1])};
  }
+ const noPerm=/^(?:haz(?:me)?|crea(?:me)?)\s+(?:un\s+)?rol(?:e)?\s+(?:(?:llamad[oa]|de nombre)\s+)?([\p{L}\p{N}_ -]{1,60}?)\s+sin permisos(?: adicionales)?[.!]?$/iu.exec(t);
+ if(noPerm&&!/\b(?:y|pero|excepto|no|con)\b/u.test(fold(noPerm[1])))return {kind:'emptyRole',name:noPerm[1].trim()};
  const make=/^(?:haz(?:me)?|crea(?:me)?|abre(?:me)?)\s+(?:un\s+)?canal\s+(?:de\s+)?(?:bienvenida|welcome)[.!]?$/u.exec(f);
  if(make)return {kind:'start',name:'bienvenida'};
  const privateReq=/^(?:haz(?:me)?|crea(?:me)?|abre(?:me)?)\s+(?:un\s+)?canal\s+privado\s+para\s+(.+)$/iu.exec(t);
@@ -49,6 +51,9 @@ class ChannelDialogue{
   if(!request&&!/^(?:privado|publico|cancelar|cancela|solo (?:para )?administradores)[.!]?$/u.test(f)&&!(old?.stage==='audience'&&rolesRe.test(t)))return false;
   await requireConfiguredAdmin(ctx,cfg);
   const ask=async(d,message)=>{const sent=await ctx.reply(message);this.pending.set(key,{...d,messageId:sent?.id||null});return true;};
+  if(request?.kind==='emptyRole'){
+   await preview(ctx,{kind:'plan',actions:[{type:'create_role',name:request.name,permissions:[]}]});return true;
+  }
   if(request?.kind==='rename'){
    const channels=[...(await ctx.guild.channels.fetch()).values()].filter(Boolean);
    const matches=channels.filter(c=>c.id===request.channel||fold(c.name)===fold(request.channel));
@@ -62,6 +67,7 @@ class ChannelDialogue{
    if(/^privado[.!]?$/u.test(f))return ask({...old,stage:'audience'},'Perfecto: #'+old.name+' será privado. ¿Qué rol puede entrar? Escribe su nombre o mención, o «solo administradores».');
    return false;
   }
+  if(!request&&old.stage==='audience'&&/^(?:privado|publico)[.!]?$/u.test(f))return ask(old,'#'+old.name+' está pendiente. Indica el rol que puede acceder, o «solo administradores».');
   if(!request&&old.stage==='audience'&&/^solo (?:para )?administradores[.!]?$/u.test(f)){await preview(ctx,create(old.name,null));this.pending.delete(key);return true;}
   const reference=request?.kind==='audience'?request.role:rolesRe.exec(t)?.[1];
   if(!reference)return false;
