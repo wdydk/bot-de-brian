@@ -487,7 +487,7 @@ function buildBot({ store, client, ai } = {}) {
         await ctx.reply({ embeds: [embed(`Avatar de ${target.user.username}`, `[Abrir imagen](${target.user.displayAvatarURL({ size: 1024 })})`).setImage(target.user.displayAvatarURL({ size: 1024 }))] });
     });
     for(const [cmd,type] of [['stealemoji','emoji'],['stealsticker','sticker']])add(cmd,'Importa un '+type+' al servidor','>'+cmd+' nombre [emoji] (o adjunta/responde a una imagen)',{category:'Utilidades',adminOnly:true,params:[textParam('nombre','Nombre de la expresión'),textParam('emoji','Emoji personalizado para copiar',false),{type:11,name:'imagen',description:'Imagen para importar',required:false}]},async(ctx,args)=>{
-        const name=ctx.isSlash?ctx.source.options.getString('nombre',true):args[0];
+        const name=args[0];
         const emoji=ctx.isSlash?ctx.source.options.getString('emoji'):args.slice(1).join(' ');
         return expressions.create(ctx,()=>store.guild(ctx.guild.id),type,name,emoji,log);
     });
@@ -1014,12 +1014,14 @@ function buildBot({ store, client, ai } = {}) {
         return privateReply(ctx, { embeds: [embed('Diagnóstico de audio', music.diagnostic(ctx.guild)), embed('Diagnóstico Lavalink', formatLavalinkInfo(info))] });
     });
 
+    const serverSubcommands=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro']);
     function slashDefinitions() {
-        const list=definitions.filter(d=>d.name!=='audiotest').map(d => ({ name: d.name, description: d.description.slice(0, 100),
+        const list=definitions.filter(d=>d.name!=='audiotest'&&!serverSubcommands.has(d.name)).map(d => ({ name: d.name, description: d.description.slice(0, 100),
             default_member_permissions: d.adminOnly ? P.Administrator.toString() : d.permission && !['snipe','editsnipe'].includes(d.name) ? d.permission.toString() : null,
             contexts: d.guild ? [0] : [0, 1], integration_types: [0], options: d.params }));
         // Keep the existing prefix diagnostic; free one slash slot for the competitive command.
         list.push({name:'tsb',description:'The Strongest Battlegrounds competitivo',contexts:[0],integration_types:[0],default_member_permissions:null,options:[{type:1,name:'score',description:'Registrar el resultado de una partida 1v1 (árbitros)',options:[userParam('jugador_a'),userParam('jugador_b'),{...textParam('resultado','Marcador en orden A-B, ejemplo 10-7'),max_length:5},{...textParam('nota','Observaciones de la partida',false),max_length:300}]}]});
+        list.push({name:'server',description:'Administración avanzada, seguridad y expresiones',contexts:[0],integration_types:[0],default_member_permissions:P.Administrator.toString(),options:definitions.filter(d=>serverSubcommands.has(d.name)).map(d=>({type:1,name:d.name,description:d.description.slice(0,100),options:d.params}))});
         return list;
     }
     async function makeContext(source, isSlash = false) {
@@ -1395,7 +1397,9 @@ function buildBot({ store, client, ai } = {}) {
                 const ctx=await makeContext(interaction,true);
                 return await competitive.run(ctx,['score',a.id,b.id,score,note]);
             }
-            const d = commands.get(interaction.commandName);
+            const actualName=interaction.commandName==='server'?interaction.options.getSubcommand():interaction.commandName;
+            if(interaction.commandName==='server'&&!serverSubcommands.has(actualName))throw new UserError('Subcomando de servidor no disponible.');
+            const d = commands.get(actualName);
             if (!d) return interaction.reply({ content: 'Comando antiguo. Vuelve a abrir el menú / y usa /help.', flags: MessageFlags.Ephemeral });
             const askTopic = d.name === 'ask' && topicOf(String(interaction.options.get('pregunta')?.value || ''));
             const privateAnswer = d.private || askTopic === 'personal-role' || askTopic === 'giveaways';
