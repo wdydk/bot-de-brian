@@ -99,6 +99,7 @@ function buildBot({ store, client, ai } = {}) {
     const {OfficialRuntime}=require('./src/official-runtime');
     const officialRuntime=new OfficialRuntime({client,store,music,ai,defs:definitions,origin:require('./src/web').publicOrigin(process.env)});
     let stopping = false;
+    let ownerRetry = null;
     let webServer = null;
 
     const embed = (title, text) => new EmbedBuilder().setColor(0x7c83ff).setTitle(cut(title, 256)).setDescription(cut(text, 4000));
@@ -1212,7 +1213,7 @@ function buildBot({ store, client, ai } = {}) {
         return Array.from(message?.attachments?.values() ?? []);
     }
     client.on('messageCreate', async message => {
-        if (message.author.bot || message.webhookId || stopping) return;
+        if (message.author.bot || message.webhookId || stopping || (message.guild && ownerControl.blocked(message.guild.id))) return;
         try {
             if (message.guild && boostTypes.has(message.type)) {
                 if (store.guild(message.guild.id).boosts.enabled) {
@@ -1342,6 +1343,7 @@ function buildBot({ store, client, ai } = {}) {
         } catch (error) { await reportError(message, error); }
     });
     client.on('interactionCreate', async interaction => {
+        if(stopping||(interaction.guildId&&ownerControl.blocked(interaction.guildId)))return;
         try {
             if(await profileSetup.handle(interaction))return;
             if(interaction.isButton()&&interaction.customId.startsWith('tm:adminmod:')){
@@ -1610,10 +1612,21 @@ function buildBot({ store, client, ai } = {}) {
             } catch (error) { console.error('[SLASH] Revisa GUILD_ID e invitación con applications.commands:', error.message); }
         }
         officialRuntime.start();
+        // Retry a failed automatic departure without requiring a restart.
+        let retrying=false;
+        ownerRetry=setInterval(async()=>{
+            if(stopping||retrying||!client.isReady()||!ownerControl.owner())return;
+            retrying=true;
+            try{for(const guild of client.guilds.cache.values()){
+                if(stopping)break;
+                if(ownerControl.blocked(guild.id))await ownerControl.enforce(guild).catch(e=>console.warn('[OWNER BLOCK]',e.code||e.name));
+            }}finally{retrying=false;}
+        },60000);ownerRetry.unref();
     });
     async function shutdown() {
         if (stopping) return;
         stopping = true;
+        clearInterval(ownerRetry);
         for (const timer of emptyVoiceTimers.values()) clearTimeout(timer);
         await giveaways.close(); await birthdays.close();
         await officialRuntime.close();roblox.close();music.closeAll(); protection.close(); rewards.close(); store.save();
