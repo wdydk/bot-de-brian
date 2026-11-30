@@ -190,7 +190,7 @@ class Rewards {
                     await member.roles.add(role, 'Recompensa por boost');
                     state.roleId = role.id; save({ ...state });
                 } catch (error) {
-                    await this.log(guild, 'Revisa el rol de boost', 'No se pudo entregar el rol a ' + member.id + '. Comprueba los permisos y la jerarquía.');
+                    await this.log(guild, 'Revisa el rol de boost', {target:member,detail:'No se pudo entregar el rol. Comprueba permisos y jerarquía.'});
                 }
             }
             if (state.pendingNotice && settings.channelId) {
