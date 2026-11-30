@@ -118,6 +118,7 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
             '**Diagnóstico** — `/server serverpro check`',
             '**Actividad Staff** — `/server serverpro staff 7` o `staff 30`',
             '**Historial de usuario** — `>serverpro history @usuario`',
+            '**Diseñador:** `>serverpro design competitive`, `community` o `support` (vista previa y confirmación).',
             '**Copias guardadas:** '+(cfg.serverBackups||[]).length+'/3',
             '**Crear copia (Owner)** — `>serverpro backup create`',
             '**Ver copias (Owner)** — `>serverpro backup list`',
