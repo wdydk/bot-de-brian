@@ -309,3 +309,27 @@ test('screenshot bulk privacy request reaches a real preview and button executes
  await app.client.listeners('interactionCreate')[0](interaction);
  assert.equal(writes.length,3);
 });
+
+test('Discord conversation keeps welcome channel through privacy reply and prepares aesthetic rename',async t=>{
+ const {app}=fixture(t),g=app.client.guilds.cache.get(G),ch=g.channels.cache.get(CHANNEL),actor=await g.members.fetch(OWNER);
+ const replies=[],writes=[];let seq=0;
+ g.roles.everyone={id:G,permissions:new PermissionsBitField(['ViewChannel'])};
+ ch.send=async payload=>{const data=typeof payload==='string'?{content:payload}:payload;const msg={id:String(++seq),author:app.client.user,channelId:CHANNEL};replies.push({data:JSON.parse(JSON.stringify(data)),msg});return msg;};
+ ch.setName=async n=>{writes.push(n);ch.name=n;};
+ const receive=app.client.listeners('messageCreate')[0];
+ async function say(content,ref){await receive({guild:g,channel:ch,member:actor,author:actor.user,content,attachments:new Collection(),...(ref?{reference:{messageId:ref.id},fetchReference:async()=>ref}:{})});return replies.at(-1);}
+ const first=await say('Timmy hazme un canal de bienvenida');
+ assert.match(first.data.content,/#bienvenida/);
+ const second=await say('privado',first.msg);assert.match(second.data.content,/#bienvenida será privado/);
+ const missing=await say('Timmy, crea un canal privado para @Miembros');assert.match(missing.data.content,/todavía no existe/);
+ const empty=await say('creame un rol llamado miembros sin permisos',missing.msg);assert.match(empty.data.embeds[0].description,/Crear rol.*miembros/);
+ g.roles.cache.set(ROLE,{...g.roles.cache.get(ROLE),name:'miembros'});
+ const draft=await say('Timmy, crea un canal privado para <@&'+ROLE+'>');
+ assert.match(draft.data.embeds[0].description,/Crear canal de texto.*bienvenida/);
+ const rename=await say('timmy modifica el canal <#'+CHANNEL+'> por bienvenida con estilo de texto astetic');
+ assert.match(rename.data.embeds[0].description,/✦・bienvenida/);assert.equal(writes.length,0);
+ const customId=rename.data.components[0].components[0].custom_id,results=[];
+ const i={guild:g,guildId:G,channel:ch,channelId:CHANNEL,user:actor.user,member:actor,customId,isButton:()=>true,isChatInputCommand:()=>false,async deferReply(){this.deferred=true;this.ephemeral=true;},editReply:async p=>results.push(p),followUp:async p=>results.push(p),message:{edit:noop}};
+ await app.client.listeners('interactionCreate')[0](i);assert.deepEqual(writes,['✦・bienvenida']);
+ assert.ok(results.some(x=>x.content?.includes('renombrado')));
+});

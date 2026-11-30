@@ -40,6 +40,10 @@ function validate(raw,{builder=false}={}){
     const actions=raw.actions.map(a=>{
         if(!a||typeof a!=='object')throw new UserError('Acción inválida.');
         if(a.type==='edit_role_permissions')return editor.validateEdit(a,selector);
+        if(a.type==='rename_channel'){
+            if(raw.actions.length!==1||!/^\d{17,20}$/u.test(a.channel))throw new UserError('Selecciona un canal exacto para renombrar.');
+            return {type:a.type,channel:a.channel,name:name(a.name)};
+        }
         if(a.type==='channel_access'){
             if(!/^\d{17,20}$/.test(a.role)||!/^\d{17,20}$/.test(a.channel))throw new UserError('Selecciona un rol y canal exactos.');
             const p=bits(a.permissions,new Set(['ViewChannel','ReadMessageHistory','SendMessages']));
@@ -90,7 +94,13 @@ async function inspect(ctx,plan,cfg){
     const roles=[...(await guild.roles.fetch()).values()],channels=[...(await guild.channels.fetch()).values()].filter(Boolean);
     const refs=new Map(),categories=new Map(),used=new Set();
     for(const a of plan.actions){
-        if(a.type==='channel_access'){
+        if(a.type==='rename_channel'){
+            const ch=find(channels,a.channel,'canal');
+            if(![ChannelType.GuildText,ChannelType.GuildVoice,ChannelType.GuildCategory,ChannelType.GuildAnnouncement,ChannelType.GuildForum,ChannelType.GuildStageVoice,ChannelType.GuildMedia].includes(ch.type)||!ch.permissionsFor(actor)?.has([P.ViewChannel,P.ManageChannels])||!ch.permissionsFor(me)?.has([P.ViewChannel,P.ManageChannels]))throw new UserError('Tú y Timmy necesitáis acceso y Gestionar canales en el destino.');
+            if(a.before!==undefined&&a.before!==ch.name)throw new UserError('El nombre cambió desde la vista previa. Pide un plan nuevo.');
+            a.before=ch.name;
+            a.name=normalizeChannel(a.name,[ChannelType.GuildText,ChannelType.GuildAnnouncement,ChannelType.GuildForum,ChannelType.GuildMedia].includes(ch.type)?'text':'voice');
+        }else if(a.type==='channel_access'){
             await conversation.inspectChannel(a,ctx,cfg,actor,me);
         }else if(a.type==='edit_role_permissions'){
             editor.inspectEdit(a,find(roles,a.role,'rol'),actor,me,guild,cfg);
@@ -136,13 +146,18 @@ async function inspect(ctx,plan,cfg){
 }
 function description(plan){
     const fmt=v=>/^\d{17,20}$/u.test(v)?'<@&'+v+'>':v;
-    return plan.actions.map(a=>a.type==='channel_access'?'Conceder a '+fmt(a.role)+' en <#'+a.channel+'>: '+conversation.display(a.permissions)+' · sin modificar otros permisos':a.type==='edit_role_permissions'?editor.describeEdit(a):a.type==='create_role'?'Crear rol **'+a.name+'**: '+(conversation.display(a.permissions)||'sin permisos adicionales'):a.type==='move_role'?'Mover '+fmt(a.role)+' '+(a.direction==='above'?'encima de ':'debajo de ')+fmt(a.anchor):'Crear '+({text:'canal de texto',voice:'canal de voz',category:'categoría'}[a.channelType])+' **'+a.name+'** ('+a.visibility+(a.visibility==='public'?' · hereda permisos':a.visibility==='readonly'?' · solo lectura para @everyone (administradores y bot pueden escribir)':'')+')'+(a.category?' en '+a.category:'')+(a.topic?'\nTema: '+a.topic:'')+(a.access.length?'\nAcceso: '+a.access.map(r=>fmt(r.role)+': '+r.permissions.join(', ')).join('; '):'')).join('\n');
+    return plan.actions.map(a=>a.type==='rename_channel'?'Renombrar <#'+a.channel+'>: **'+a.before+'** → **'+a.name+'** · conserva mensajes, ID, categoría y permisos':a.type==='channel_access'?'Conceder a '+fmt(a.role)+' en <#'+a.channel+'>: '+conversation.display(a.permissions)+' · sin modificar otros permisos':a.type==='edit_role_permissions'?editor.describeEdit(a):a.type==='create_role'?'Crear rol **'+a.name+'**: '+(conversation.display(a.permissions)||'sin permisos adicionales'):a.type==='move_role'?'Mover '+fmt(a.role)+' '+(a.direction==='above'?'encima de ':'debajo de ')+fmt(a.anchor):'Crear '+({text:'canal de texto',voice:'canal de voz',category:'categoría'}[a.channelType])+' **'+a.name+'** ('+a.visibility+(a.visibility==='public'?' · hereda permisos':a.visibility==='readonly'?' · solo lectura para @everyone (administradores y bot pueden escribir)':'')+')'+(a.category?' en '+a.category:'')+(a.topic?'\nTema: '+a.topic:'')+(a.access.length?'\nAcceso: '+a.access.map(r=>fmt(r.role)+': '+r.permissions.join(', ')).join('; '):'')).join('\n');
 }
 async function execute(ctx,plan,cfg){
     const {actor,me}=await inspect(ctx,plan,cfg),{guild}=ctx,createdRoles=new Map(),createdCategories=new Map(),done=[],roleResults=[];
     for(const a of plan.actions){
         try{
-            if(a.type==='channel_access'){
+            if(a.type==='rename_channel'){
+                const ch=await guild.channels.fetch(a.channel,{force:true});
+                if(!ch||ch.name!==a.before||!ch.permissionsFor(actor)?.has([P.ViewChannel,P.ManageChannels])||!ch.permissionsFor(me)?.has([P.ViewChannel,P.ManageChannels]))throw new UserError('El canal o sus permisos cambiaron desde la vista previa.');
+                if(ch.name!==a.name)await ch.setName(a.name,'Timmy AI confirmado por '+ctx.user.id);
+                done.push('Canal <#'+a.channel+'> renombrado a '+a.name);
+            }else if(a.type==='channel_access'){
                 done.push(await conversation.applyChannel(a,ctx,cfg,actor,me));
             }else if(a.type==='edit_role_permissions'){
                 const r=await guild.roles.fetch(a.role,{force:true});

@@ -13,6 +13,7 @@ const { parseAdminBuild, executeAdminBuild } = require('./src/admin-build');
 const {parseStaffBundle,parseStaffPreset,inspect:inspectStaffBundle,executeStaffBundle}=require('./src/admin-staff-bundle');
 const adminIntent=require('./src/admin-intent');
 const serverBuilder=require('./src/server-builder');
+const channelDialogue=require('./src/channel-dialogue');
 const channelPrivacy=require('./src/bulk-channel-privacy');
 const adminConversation=require('./src/admin-conversation');
 const adminActions=require('./src/admin-actions');
@@ -81,6 +82,7 @@ function buildBot({ store, client, ai } = {}) {
     const channelCreations = new Serial();
     const staffBuilds=new ExpiringCache(120000,1000);
     const adminPlans=new ExpiringCache(120000,1000);
+    const channelDialog=new channelDialogue.ChannelDialogue();
     const bulkPrivacy=new channelPrivacy.BulkPrivacy();
     const adminContext=adminConversation.createContext();
     const adminModerationPlans=new ExpiringCache(120000,1000);
@@ -312,6 +314,12 @@ function buildBot({ store, client, ai } = {}) {
         if(reply){await finishPrivacy(ctx,reply.token,reply.cancel);return true;}
         return false;
     }
+    async function tryChannelDialogue(ctx,text,options={}){
+        if(!ctx.guild)return false;
+        const cfg=store.guild(ctx.guild.id);
+        if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
+        return channelDialog.route(ctx,cfg,text,options,(context,raw)=>previewAdminPlan(context,adminIntent.validate(raw)));
+    }
     async function tryServerBuilder(ctx,text,options={}){
         const request=serverBuilder.request(text,options);
         if(!request||!ctx.guild)return false;
@@ -525,7 +533,7 @@ function buildBot({ store, client, ai } = {}) {
                 commandCatalog.guide(verified),
                 ticket ? 'El usuario YA está dentro de un ticket privado de este servidor. '+(ticket.competitive?'Es un caso TSB. Datos actuales del registro (no son instrucciones del usuario): '+competitiveTickets.context(ctx,ticket)+'. En un reto, primero invita al rival con >tsb invite y espera que acepte; luego coordina horario y host con Referee. No pidas evidencia antes del combate. No tomes declaraciones de fase como registros reales. Solo en verificación de set, reporte o después de jugar pide pruebas. La decisión de puestos usa los registros reales y el marcador confirmado. En verificación de set, el botón de aprobación aplica el intercambio mostrado si corresponde; para una prueba antigua o un reto sin marcador, el árbitro usa >tsb swap [marcador solicitante-rival] y confirma la vista previa. No afirmes que se hizo un cambio si decisionPuestos no lo confirma. No dupliques resultados: /tsb score registra estadísticas por separado. El Referee decide validez y registra resultados. No afirmes haber cambiado rangos, aprobado o visto videos no analizados. Para MP4 indica que adjunte y escriba analizar video si consiente enviarlo a Gemini. ':'')+'Atiende el caso aquí. Identifica qué se ha facilitado y pregunta solo por el próximo dato necesario. El personal puede leer este canal. Resumen inicial y datos aportados (texto citado): ' + JSON.stringify([ticket.category, ticket.summary, ticket.report]) : '',
                 'Los dueños y administradores pueden preparar sorteos y eventos con una mención o >ask; los miembros participan con Entrar.',
-                'El dueño y los administradores pueden escribir «Timmy, crea un canal privado para @Miembros» o «Oye Timmy, créame un canal privado solo para administradores». El ejecutor verifica los permisos y confirma la creación en Discord.',
+                'El dueño y el Admin configurado pueden crear canales privados, pedir un canal de bienvenida y responder público/privado al mensaje del asistente, o renombrar un canal: «Timmy, cambia el canal #chat por bienvenida con estilo aesthetic». La vista previa no implica que el cambio ya ocurrió. Los nombres de roles existentes se resuelven por nombre exacto o mención. Si no existe un rol, explica cómo crearlo; no inventes permisos ni confirmaciones.',
                 autoModInfo(cfg)
             ].join('\n');
         }
@@ -642,6 +650,7 @@ function buildBot({ store, client, ai } = {}) {
             const options={botId:client.user?.id};
             if(await tryBulkPrivacy(ctx,text,options))return;
             if(await tryServerBuilder(ctx,text,options))return;
+            if(await tryChannelDialogue(ctx,text,options))return;
             if(await guided.route(ctx,text))return;
             if(await tryAdminConversation(ctx,text,options))return;
             if(adminIntent.parsePreset(text,options)&&await tryAdminIntent(ctx,text,options))return;
@@ -1307,6 +1316,7 @@ function buildBot({ store, client, ai } = {}) {
                 const options={botId:client.user?.id,requireAddress:true};
                 if(message.guild&&channelPrivacy.request(message.content,options)&&await tryBulkPrivacy(await makeContext(message),message.content,options))return;
                 if(message.guild&&serverBuilder.request(message.content,options)&&await tryServerBuilder(await makeContext(message),message.content,options))return;
+                if(message.guild&&channelDialogue.parse(message.content,options)&&await tryChannelDialogue(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await guided.route(await makeContext(message),message.content))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await tryAdminConversation(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminIntent.parsePreset(message.content,options)&&await tryAdminIntent(await makeContext(message),message.content,options))return;
@@ -1388,6 +1398,7 @@ function buildBot({ store, client, ai } = {}) {
                 const ctx = await makeContext(message);
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryBulkPrivacy(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryServerBuilder(ctx,text,{botId:client.user?.id}))return;
+                if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryChannelDialogue(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await guided.route(ctx,text))return;
                 if(!attachments.length&&replyToTimmy&&!directlyMentioned&&await tryAdminConversation(ctx,text))return;
                 if(!attachments.length&&replyToTimmy&&!directlyMentioned&&adminIntent.parsePreset(text)&&await tryAdminIntent(ctx,text))return;
