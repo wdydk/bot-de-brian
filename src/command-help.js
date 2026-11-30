@@ -18,6 +18,10 @@ const hints = {
     'tsb swap':'cambio cambiar intercambio intercambiar mover puesto puestos posicion posiciones top ganar gano 10 0 marcador',
     'tsb score':'registrar anotar resultado marcador estadisticas partida'
 };
+const examples = {
+    play:'>play Blinding Lights The Weeknd', volume:'>volume 35', loop:'>loop song',
+    translate:'>translate en Hola, equipo', roblox:'>roblox 1', 'tsb swap':'>tsb swap 10-0'
+};
 const tsbDescriptions = {
     help:'Consulta la guía de TSB Competitive.', top:'Muestra los puestos del top de TSB del servidor.',
     vs:'Compara dos jugadores del competitivo.', leave:'Retira tu perfil del competitivo.',
@@ -40,7 +44,8 @@ function helpEntries(catalog) {
     const entries = [];
     function add(d) {
         entries.push({name:d.name, usage:d.usage, description:d.description, category:d.category || 'Servidor',
-            aliases:d.aliases || [], slash:byCommand.get(d.name) || [], hints:hints[d.name] || ''});
+            aliases:d.aliases || [], slash:byCommand.get(d.name) || [], hints:Object.hasOwn(hints,d.name) ? hints[d.name] : '',
+            example:Object.hasOwn(examples,d.name) ? examples[d.name] : ''});
     }
     for (const d of new Set(catalog.prefix.values())) {
         if (d.name !== 'tsb') { add(d); continue; }
@@ -54,6 +59,7 @@ function helpEntries(catalog) {
 function formatAnswer(entry, prefix = '>') {
     const usage = entry.usage.replace(/(^|[\s|])>(?=[a-z0-9])/g, (_,before) => before+prefix);
     const lines = [entry.description, 'En Discord: '+usage];
+    if (entry.example) lines.push('Por ejemplo: '+prefix+entry.example.slice(1));
     for (const route of entry.slash) {
         const args = route.options.map(o => o.required ? o.name : '['+o.name+']').join(', ');
         lines.push('En el menú /: /'+route.name+(args ? ' · Opciones: '+args : ''));
@@ -66,6 +72,7 @@ function formatAnswer(entry, prefix = '>') {
 function answerQuestion(entries, text, {prefix='>', support=false} = {}) {
     if (!support && !question(text)) return null;
     const result = rank(entries, text, '', prefix);
+    if (result.advice) return result.advice;
     if (result.best) return formatAnswer(result.best, prefix);
     if (result.explicit) return 'No encuentro ese comando entre los disponibles aquí. Consulta '+prefix+'help para ver tus opciones.';
     if (result.items.length && (support || /\b(?:cmd|comandos?)\b/i.test(text))) {

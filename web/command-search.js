@@ -13,7 +13,7 @@ const TimmyCommandSearch = (() => {
         const scope = category ? entries.filter(e => e.category === category) : entries;
         const q = fold(raw).trim();
         if (!q) return {items:scope, best:null, explicit:false};
-        const marks = [...new Set([prefix, '>', '/', ','].filter(Boolean))].sort((a,b) => b.length-a.length);
+        const marks = [...new Set([fold(prefix), '>', '/', ','].filter(Boolean))].sort((a,b) => b.length-a.length);
         const parts = q.split(/[\s\x60¿¡("'«]+/u);
         const refIndex = parts.findIndex(part => marks.some(mark => part.startsWith(mark) && /^[a-z0-9]/.test(part.slice(mark.length))));
         function matches(entry, phrase, slashOnly) {
@@ -22,7 +22,9 @@ const TimmyCommandSearch = (() => {
         }
         if (refIndex >= 0) {
             const part = parts[refIndex], marker = marks.find(m => part.startsWith(m));
-            const phrase = words([part.slice(marker.length), ...parts.slice(refIndex+1)].join(' ')).join(' ');
+            const root = part.slice(marker.length).match(/^[a-z0-9][a-z0-9_-]*/)[0];
+            const sub = parts[refIndex+1]?.match(/^[a-z0-9][a-z0-9_-]*/)?.[0];
+            const phrase = sub ? root+' '+sub : root;
             if (phrase === 'tsb' && marker !== '/') {
                 const help = scope.find(e => e.name === 'tsb help');
                 if (help) return {items:[help], best:help, explicit:true};
@@ -37,11 +39,18 @@ const TimmyCommandSearch = (() => {
         const phrase = tokens.join(' ');
         const asksForSwap = tokens.some(w => ['intercambiar','cambiar','cambio','intercambio','mover'].includes(w))
             && tokens.some(w => ['top','puesto','puestos','posicion','posiciones'].includes(w));
+        if (asksForSwap) {
+            const swap = scope.find(e => e.name === 'tsb swap');
+            if (swap) return {items:[swap], best:swap, explicit:false};
+            const top = scope.find(e => e.name === 'tsb top');
+            if (top) return {items:[top], best:null, explicit:false,
+                advice:'Para cambiar los puestos del top, presenta el marcador en el ticket competitivo. Un árbitro ajeno al combate revisa la prueba y confirma el cambio.'};
+            return {items:[], best:null, explicit:false};
+        }
         const scored = [];
         for (const entry of scope) {
-            if (asksForSwap && entry.name !== 'tsb swap') continue;
             const names = [entry.name, ...entry.aliases, ...entry.slash.map(s => s.name)];
-            if (names.includes(phrase)) {
+            if (names.includes(q) || names.includes(phrase)) {
                 scored.push({entry, score:1000});
                 continue;
             }
@@ -74,7 +83,7 @@ if (typeof document !== 'undefined') {
         const field = form.elements.q, category = form.elements.categoria;
         const list = directory.querySelector('.tm-dir-results');
         const cards = new Map([...list.children].map(card => [JSON.parse(card.dataset.entry),card]));
-        const entries = [...cards.keys()];
+        const entries = [...cards.keys()].sort((a,b) => a.name.localeCompare(b.name,'es'));
         const answer = directory.querySelector('.tm-dir-answer');
         const count = directory.querySelector('[data-directory-count]');
         const empty = directory.querySelector('.tm-dir-empty');
@@ -86,9 +95,10 @@ if (typeof document !== 'undefined') {
             for (const entry of result.items) list.append(cards.get(entry));
             count.textContent = result.items.length+(result.items.length === 1 ? ' resultado' : ' resultados');
             empty.hidden = result.items.length > 0;
-            answer.hidden = !result.best;
-            answer.querySelector('p').textContent = result.best?.description || '';
+            answer.hidden = !result.best && !result.advice;
+            answer.querySelector('p').textContent = result.advice || result.best?.description || '';
             answer.querySelector('code').textContent = result.best?.usage || '';
+            answer.querySelector('code').hidden = !result.best;
             if (updateUrl) {
                 const url = new URL(location.href);
                 for (const [key,value] of [['q',q],['categoria',category.value]]) {

@@ -8,6 +8,8 @@ const serverActions={
 const tsbActions={
  help:'>tsb help',top:'>tsb top',vs:'>tsb vs @jugador1 @jugador2',leave:'>tsb leave',join:'>tsb join',invite:'>tsb invite [@rival]',swap:'>tsb swap [marcador solicitante-rival]',add:'>tsb add 1 @usuario',remove:'>tsb remove @usuario',score:'>tsb score @jugador1 @jugador2 10-7 [nota]',phase:'>tsb phase 1 low weak @usuario',syncroles:'>tsb syncroles @usuario',publish:'>tsb publish',reset:'>tsb reset @usuario CONFIRMAR',clearboard:'>tsb clearboard CONFIRMAR',deletematch:'>tsb deletematch ID CONFIRMAR'
 };
+// These member commands send private replies in Discord; their usage is public documentation.
+const directoryReplies = new Set(['help','ticket','sorteos','cumple','rc','privacy','forget','emojis','spotify']);
 const publicTsb = ['help', 'top', 'vs', 'leave', 'join'];
 
 function competitiveEntries(actions) {
@@ -47,7 +49,7 @@ function indexCommands(entries, slashDefinitions, allowedTsb = new Set(), owner 
 function publicCatalog(definitions, slashDefinitions, extraDocs = []) {
     const {publicDefinitions} = require('./official-community');
     const allowedTsb = new Set(publicTsb);
-    return indexCommands([...publicDefinitions(definitions), ...competitiveEntries(allowedTsb), ...extraDocs], slashDefinitions, allowedTsb);
+    return indexCommands([...publicDefinitions(definitions,directoryReplies), ...competitiveEntries(allowedTsb), ...extraDocs], slashDefinitions, allowedTsb);
 }
 
 function catalog({definitions,slashDefinitions,ctx,cfg,ticket,canShow,canConfigure,isAdmin}) {
@@ -90,21 +92,29 @@ function catalog({definitions,slashDefinitions,ctx,cfg,ticket,canShow,canConfigu
             if (validCustom(name)) add(name,'>'+name,'Respuesta personalizada de este servidor');
         }
     }
-    return indexCommands(entries, slashDefinitions, allowedTsb, owner);
+    const verified = indexCommands(entries, slashDefinitions, allowedTsb, owner);
+    verified.prefixes = [...new Set([cfg?.prefix, process.env.PREFIX, '>', ','].filter(Boolean))];
+    return verified;
 }
 function slashOptions(options=[]){return options.map(o=>' '+o.name+':'+(o.required?'<'+o.description+'>':'['+o.description+']')).join('');}
-function guide(c){return GUIDE+'\nCATÁLOGO VERIFICADO (sintaxis de prefijo y slash; las etiquetas de argumentos son descriptivas):\n'+c.lines.join('\n');}
+function guide(c){return GUIDE+(c.prefixes ? '\nPrefijos activos en este contexto: '+c.prefixes.join(' · ')+'. Los ejemplos con > también funcionan.' : '')+'\nCATÁLOGO VERIFICADO (sintaxis de prefijo y slash; las etiquetas de argumentos son descriptivas):\n'+c.lines.join('\n');}
 // Check emitted command references, including Markdown and plain text. URLs and
 // Discord mentions do not match the left boundary. Never execute generated text.
 function validateAnswer(answer,c,{webPaths=[]}={}){
  if(typeof answer!=='string'||!answer)return answer;
  const invalid=[];
- const re=/(^|[\s`("'«])([>/])([a-z0-9][a-z0-9-]*)(?:[ \t]+([a-z][a-z0-9-]*))?/gimu;
+ const markers=[...new Set(['>','/',',',...(c.prefixes || [])])].sort((a,b)=>b.length-a.length);
+ const pattern=markers.map(m=>m.replace(/[.*+?^\x24{}()|[\]\\]/g,'\\$&')).join('|');
+ const re=new RegExp("(^|[\\s\\[\x60*(\"'«¿¡])("+pattern+")([a-z0-9][a-z0-9_-]*)(?:[ \\t]+([a-z][a-z0-9_-]*))?","gimu");
  for(const match of answer.matchAll(re)){
   const [, ,marker,rootRaw,subRaw]=match,root=rootRaw.toLowerCase(),sub=subRaw?.toLowerCase();
+  // Word-like prefixes can also start ordinary words. Inspect those only in inline code.
+  if (!['>','/',',','!'].includes(marker) && match[1] !== '\x60') continue;
   const tail=answer.slice(match.index+match[0].length);
   const next=tail.match(/^[ \t]+([a-z][a-z0-9-]*)/i)?.[1]?.toLowerCase();
   if(marker==='/'){
+   const afterRoot=answer.slice(match.index+match[1].length+marker.length+root.length);
+   if(webPaths.length && afterRoot.startsWith('/')){invalid.push({root,marker,sub});continue;}
    if(webPaths.includes('/'+root) || c.slash.has(root))continue;
    if(sub&&c.slash.has(root+' '+sub))continue;
    invalid.push({root,marker,sub});continue;

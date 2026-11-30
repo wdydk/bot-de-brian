@@ -577,10 +577,21 @@ function buildBot({ store, client, ai } = {}) {
         const available = [...new Set(allowed.map(d => d.category))];
         const selected = category ? allowed.filter(d => normalise(d.category) === category || d.name === category || d.aliases.includes(category))
             : allowed.filter(d => BASIC.includes(d.name));
-        if (!selected.length) throw new UserError('No hay ayuda disponible para esa opción con tus permisos. Usa >help.');
+        if (!selected.length) {
+            const candidate = ctx.guild && tickets.get(ctx.channel.id);
+            const verified = aiCommands(ctx,cfg,candidate?.guildId === ctx.guild?.id ? candidate : null);
+            const availableEntries = commandHelp.helpEntries(verified);
+            const prefixes = verified.prefixes;
+            const entry = availableEntries.find(e => e.name === category || e.slash.some(route => '/'+route.name === category)
+                || prefixes.some(p => [e.name,...e.aliases].some(name => p+name === category)));
+            if (!entry) throw new UserError('No hay ayuda disponible para esa opción con tus permisos. Usa >help.');
+            return privateReply(ctx,commandHelp.formatAnswer(entry,cfg?.prefix || '>'));
+        }
         let body = selected.map(d => `\`${d.usage}\` — ${d.description}`).join('\n');
         if (!category) {
             body += `\n\n**Ver una categoría:** ${available.map(c => `\`>help ${c}\``).join(' · ')}`;
+            const origin = process.env.WEB_ENABLED === 'true' && require('./src/web').publicOrigin();
+            if (origin) body += '\n\nBusca por nombre o pregunta cómo se usa un comando: '+origin+'/commands';
             if (isAdmin(ctx.member, ctx.guild)) body += '\n\n**Administración:** >setup muestra los pasos de este servidor. >panel te envía la página privada de comandos.';
         }
         const data = { embeds: [embed(category ? `Timmy Max • ${selected[0].category}` : 'Timmy Max • Tu ayuda', body)

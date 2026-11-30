@@ -57,6 +57,8 @@ test('directory understands intent, aliases and TSB without suggesting unsupport
     assert.match(answerQuestion(list,'¿Cómo uso /tsb top?'),/>tsb top/);
     assert.doesNotMatch(answerQuestion(list,'¿Cómo uso /tsb top?'),/\/tsb top/);
     assert.equal(rank(list,'¿Cómo cambio posiciones del top?').best,null);
+    assert.match(answerQuestion(list,'¿Cómo cambio posiciones del top?'),/árbitro.+prueba/);
+    assert.doesNotMatch(answerQuestion(list,'¿Cómo cambio posiciones del top?'),/tsb swap/);
     assert.deepEqual(rank(list,'>inventado').items,[]);
     assert.deepEqual(rank(list,'>play','TSB').items,[]);
     assert.equal(answerQuestion(list,'pon música'),null);
@@ -70,7 +72,8 @@ test('asking about a command uses scoped help before music actions or a paid pro
         channel:{id:'text',isThread:()=>false},reply:async p=>{replies.push(typeof p==='string'?p:p.content);}};
     await app.execute(ctx,'ask',['¿Cómo','bajo','el','volumen?']);
     assert.match(replies.pop(),/!volume <0-100>/);
-    await app.execute(ctx,'ask',['¿Cómo','uso','!ban?']);
+    const second = {...ctx,user:{id:'other-member'},member:{...ctx.member,id:'other-member'}};
+    await app.execute(second,'ask',['¿Cómo','uso','!ban?']);
     assert.match(replies.pop(),/disponibles aquí/);
 });
 

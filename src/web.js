@@ -153,7 +153,7 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
     }, 30000); cleanup.unref();
     const resolveAvatar = createAvatarResolver(client);
     const publicIndex = publicCatalog(definitions,slashDefinitions);
-    const publicEntries = helpEntries(publicIndex);
+    const publicEntries = helpEntries(publicIndex).sort((a,b) => a.name.localeCompare(b.name,'es'));
     const privateRoutes = indexCommands(definitions,slashDefinitions).slash;
     const webAI=createWebAI({ai,definitions,slashDefinitions,publicIndex,tabs,directory:store?.directory,env});
     const guided=createGuidedActions({store,tickets,log});
