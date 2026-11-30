@@ -66,7 +66,7 @@ class Assistant {
     }
     setPersonalRoast(user,enabled) {
         if(typeof enabled!=='boolean')throw new UserError('Usa modo roast o roast off.');
-        if(enabled)this.roastUsers.set(user,true);else this.roastUsers.delete(user);
+        if(enabled)this.roastUsers.set(user,true);else {this.roastUsers.delete(user);if(user===CREATOR_ID)this.creatorCasual=false;}
         return enabled?'Modo roast activado para ti durante dos horas. Di roast off para desactivarlo.':'Modo roast desactivado.';
     }
     forget(key) {
