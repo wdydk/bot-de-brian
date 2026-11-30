@@ -20,7 +20,7 @@ function describe(entry){
  const key=Object.keys(labels).find(k=>AuditLogEvent[k]===entry.action&&typeof AuditLogEvent[k]==='number');
  if(!key)return null;
  const [title,kind]=labels[key],target=entry.targetId||entry.target?.id;
- const data={actor:entry.executor||entry.executorId||'Desconocido',reason:entry.reason||undefined};
+ const data={auditId:entry.id,actor:entry.executor||entry.executorId||'Desconocido',reason:entry.reason||undefined};
  if(kind&&target)data[kind==='user'?'target':kind]={id:target,name:entry.target?.name,deleted:key.endsWith('Delete')};
  const details=[];
  for(const c of entry.changes||[]){
