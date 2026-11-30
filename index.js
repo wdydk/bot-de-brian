@@ -100,7 +100,8 @@ function buildBot({ store, client, ai } = {}) {
         if(text&&typeof text==='object'&&text.actor){
             const actor=typeof text.actor==='object'?text.actor.id:text.actor;
             if(/^\d{17,20}$/.test(actor||'')&&actor!==client.user?.id) {
-                try{recordActivity(store,guild.id,{id:text.auditId||randomUUID(),actor,title:String(title).slice(0,100),at:Date.now()});}
+                try{const target=typeof text.target==='object'?text.target.id:text.target;
+                    if(!String(title).startsWith('Anti-Nuke'))recordActivity(store,guild.id,{id:text.auditId||randomUUID(),actor,title:String(title).slice(0,100),at:Date.now(),...(text.nativeAudit&&/^\d{17,20}$/.test(target||'')?{target,native:true,reason:String(text.reason||'').slice(0,300)}:{})});}
                 catch(e){console.warn('[ACTIVITY]',e.code||e.name);}
             }
         }
@@ -247,6 +248,12 @@ function buildBot({ store, client, ai } = {}) {
         await requireConfiguredAdmin(ctx,cfg);
         const plan=await adminIntent.propose(ai,ctx.user.id,text);
         if(plan.kind!=='plan'){await ctx.reply(plan.message);return true;}
+        await previewAdminPlan(ctx,plan);
+        return true;
+    }
+    async function previewAdminPlan(ctx,plan){
+        const cfg=store.guild(ctx.guild.id);
+        if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('Usa un canal normal con la IA habilitada.');
         await channelCreations.run(ctx.guild.id,async()=>{
             await adminIntent.inspect(ctx,plan,store.guild(ctx.guild.id));
             const token=randomUUID(),description=adminIntent.description(plan);
@@ -488,7 +495,7 @@ function buildBot({ store, client, ai } = {}) {
     const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets });
     installAudit(client,store);
     installServerAudit(client,store,log);
-    installServerPro({add,store,log,privateReply});
+    installServerPro({add,store,log,privateReply,previewAdminPlan});
     installRewards({ add, optConfig, getChannel, rewards, store, studio, saveConfig: community.save, privateReply });
     add('ping', 'Comprueba conexión y latencia', '>ping', { guild: false }, async ctx => ctx.reply(`🏓 Pong • Gateway: ${client.ws.ping} ms`));
     add('avatar', 'Muestra un avatar', '>avatar [@usuario]', { aliases: ['av', 'pfp'], params: [userParam('usuario', false)] }, async (ctx, args) => {
