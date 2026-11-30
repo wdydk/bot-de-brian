@@ -71,12 +71,25 @@ async function restoreMissing(guild,saved,actor){
  }
  return result;
 }
-function installServerPro({add,store,log,privateReply}){
- add('serverpro','Centro de administración, copias, actividad y diagnóstico','>serverpro check | staff [7|30] | history @user | backup create|list|export|preview|restore', {adminOnly:true,category:'Configuración',private:true,params:[{type:3,name:'opciones',description:'check, staff 7, history @user, backup create/list/export/preview/restore',required:false}]},async(ctx,args)=>{
+function designPlan(kind){
+ const category=(name,visibility='public')=>({type:'create_channel',name,channelType:'category',visibility,access:[],category:null,topic:''});
+ const text=(name,parent,topic,visibility='public')=>({type:'create_channel',name,channelType:'text',visibility,access:[],category:parent,topic});
+ const voice=(name,parent)=>({type:'create_channel',name,channelType:'voice',visibility:'public',access:[],category:parent,topic:''});
+ const plans={
+  community:[category('Community'),text('bienvenida','Community','Bienvenida y orientación'),text('reglas','Community','Reglas de la comunidad'),text('general','Community','Conversación general'),voice('Social','Community')],
+  competitive:[category('Competitive'),text('reglas-competitivas','Competitive','Reglas y requisitos de retos'),text('leaderboard','Competitive','Clasificación competitiva'),text('top-logs','Competitive','Resultados oficiales'),voice('Arena','Competitive'),category('Referees','private')],
+  support:[category('Support'),text('ayuda','Support','Información y asistencia'),category('Staff Support','private'),text('staff-reportes','Staff Support','Revisión de incidencias','private')]
+ };
+ if(!Object.hasOwn(plans,kind))throw new UserError('Elige community, competitive o support.');
+ return {kind:'plan',actions:plans[kind]};
+}
+function installServerPro({add,store,log,privateReply,previewAdminPlan}){
+ add('serverpro','Centro de administración, copias, actividad y diagnóstico','>serverpro check | staff [7|30] | history @user | backup create|list|export|preview|restore | design community|competitive|support', {adminOnly:true,category:'Configuración',private:true,params:[{type:3,name:'opciones',description:'check, staff, history, backup o design',required:false}]},async(ctx,args)=>{
   const {guild}=ctx,member=await guild.members.fetch({user:ctx.user.id,force:true}),cfg=store.guild(guild.id);
   if(!canConfigure(member,guild,cfg))throw new UserError('Solo el dueño o el Admin designado.');
   const [command='check',action,id,confirm]=args;
   const card=(title,description)=>privateReply(ctx,{embeds:[new EmbedBuilder().setColor(0x5865f2).setAuthor({name:'TIMMY MAX · SERVER PRO'}).setTitle(title).setDescription(description.slice(0,3900)).setTimestamp()]});
+  if(command==='design')return previewAdminPlan(ctx,designPlan(action));
   if(command==='check'){
    const problems=permissionReport(guild,await guild.roles.fetch(),await guild.members.fetchMe({force:true}),cfg);
    return card('Diagnóstico de permisos',problems.length?problems.map(x=>'• '+x).join('\n'):'No detecté problemas en las comprobaciones disponibles.');
@@ -88,7 +101,8 @@ function installServerPro({add,store,log,privateReply}){
   if(command==='history'){
    const uid=/^(?:<@!?(\d{17,20})>|(\d{17,20}))$/u.exec(action||'');
    if(!uid)throw new UserError('Usa >serverpro history @usuario.');
-   const cases=(cfg.moderationCases||[]).filter(c=>c.target===(uid[1]||uid[2])&&c.kind!=='audit-alert').slice(-15).reverse();
+   const target=uid[1]||uid[2];
+   const cases=[...(cfg.moderationCases||[]).filter(c=>c.target===target&&c.kind!=='audit-alert'),...(cfg.serverActivity||[]).filter(e=>e.native&&e.target===target&&/bane|expuls|timeout/i.test(e.title)).map(e=>({...e,kind:e.title,reason:e.reason||'Sin motivo registrado'}))].sort((a,b)=>b.at-a.at).slice(0,15);
    return card('Historial de moderación',cases.map(c=>'**'+c.kind+'** · <@'+c.actor+'> · <t:'+Math.floor(c.at/1000)+':d>\n'+String(c.reason).slice(0,180)+' · Caso '+c.id).join('\n\n')||'No hay casos guardados para este usuario.');
   }
   if(command!=='backup')throw new UserError('Usa >serverpro check, staff 7, history @user o backup list.');
@@ -120,4 +134,4 @@ function installServerPro({add,store,log,privateReply}){
   });
  });
 }
-module.exports={snapshot,diff,activitySummary,permissionReport,recordActivity,installServerPro,restoreMissing};
+module.exports={snapshot,diff,activitySummary,permissionReport,recordActivity,installServerPro,restoreMissing,designPlan};
