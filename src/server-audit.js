@@ -19,8 +19,8 @@ function compact(value){return value==null?'—':typeof value==='object'?'Config
 function describe(entry){
  const key=Object.keys(labels).find(k=>AuditLogEvent[k]===entry.action&&typeof AuditLogEvent[k]==='number');
  if(!key)return null;
- const [title,kind]=labels[key],target=entry.targetId||entry.target?.id;
- const data={auditId:entry.id,actor:entry.executor||entry.executorId||'Desconocido',reason:entry.reason||undefined};
+ const [baseTitle,kind]=labels[key],title=key==='MemberUpdate'&&entry.changes?.some(c=>c.key==='communication_disabled_until')?'Timeout modificado':baseTitle,target=entry.targetId||entry.target?.id;
+ const data={auditId:entry.id,nativeAudit:true,actor:entry.executor||entry.executorId||'Desconocido',reason:entry.reason||undefined};
  if(kind&&target)data[kind==='user'?'target':kind]={id:target,name:entry.target?.name,deleted:key.endsWith('Delete')};
  const details=[];
  for(const c of entry.changes||[]){
