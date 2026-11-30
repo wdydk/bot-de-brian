@@ -72,6 +72,7 @@ function buildBot({ store, client, ai } = {}) {
     ai ||= new Assistant();
     const emojis = new EmojiPack(client);
     const sensei=createSensei();
+    const ownerControl=require('./src/owner-control').createOwnerControl(client,store);
     ai.emojiGuide=()=>emojis.guide();
     const banPrompts = new ExpiringCache(120000, 1000);
     const channelCreations = new Serial();
@@ -1497,10 +1498,15 @@ function buildBot({ store, client, ai } = {}) {
             await execute(ctx, d.name, args);
         } catch (error) { await reportError(interaction, error, true); }
     });
-    client.on('guildCreate', guild => {
-        store.guild(guild.id); store.save();
-        console.log(`[SERVIDOR] Configuración independiente lista: ${guild.id}`);
+    client.on('guildCreate', async guild => {
+        try{
+            if(await ownerControl.joined(guild))return;
+            if(ownerControl.blocked(guild.id))return; // retry on next startup; do not provision a blocked guild
+            store.guild(guild.id); store.save();
+            console.log(`[SERVIDOR] Configuración independiente lista: ${guild.id}`);
+        }catch(e){console.warn('[OWNER JOIN]',e.code||e.name);}
     });
+    client.on('guildDelete',guild=>{ownerControl.departed(guild).catch(e=>console.warn('[OWNER LEAVE]',e.code||e.name));});
     function setSnipe(guild, enabled, roleId) {
         store.patchGuild(guild.id, { snipe: enabled, ...(roleId !== undefined && {snipeRole:roleId}) });
         if (!enabled) for (const ch of guild.channels.cache.values()) { snipes.delete(ch.id); edits.delete(ch.id); }
@@ -1577,6 +1583,10 @@ function buildBot({ store, client, ai } = {}) {
         giveaways.start(); birthdays.start();
         emojis.refresh().catch(error => console.warn('[EMOJI] Usando los equivalentes de teclado:', error.code || error.name));
         for (const guild of client.guilds.cache.values()) {
+            if(ownerControl.blocked(guild.id)){
+                try{await ownerControl.enforce(guild);}catch(e){console.warn('[OWNER BLOCK]',e.code||e.name);}
+                continue;
+            }
             store.guild(guild.id);
             protection.schedule(guild);
             voiceMaster.reconcile(guild).catch(e=>console.warn('[VOICE MASTER]',e.code||e.name));
@@ -1613,7 +1623,7 @@ function buildBot({ store, client, ai } = {}) {
     async function startWeb() {
         if (process.env.WEB_ENABLED !== 'true' || webServer) return;
         const { createWeb } = require('./src/web');
-        webServer = createWeb({ client, store, definitions, rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog: music.catalog, tickets, log });
+        webServer = createWeb({ client, store, definitions, rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog: music.catalog, tickets, log, ownerControl });
         const port = Number(process.env.PORT || 8080);
         await webServer.listen(port);
         console.log(`[WEB] Página de comandos escuchando en ${port}.`);
