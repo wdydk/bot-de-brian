@@ -545,7 +545,7 @@ function buildBot({ store, client, ai } = {}) {
     add('staffconfig','Configura la jerarquía del staff','>staffconfig staff|mod|admin|channel|mode|minutes|whitelist [valor]',optConfig(),async(ctx,args)=>{
         if(!canConfigure(ctx.member,ctx.guild,store.guild(ctx.guild.id)))throw new UserError('Solo el dueño o el Admin configurado puede modificar la jerarquía.');
         const [field,value,extra]=args, p=policyOf(store.guild(ctx.guild.id));
-        if(!field||field==='list') return privateReply(ctx,'Staff: '+(p.staff||'—')+' · Mod: '+(p.mod||'—')+' · Admin: '+(p.admin||'—')+' · Avisos: '+(p.channel||'—')+' · Modo: '+p.mode+' · Whitelist: '+(p.whitelist.join(', ')||'vacía'));
+        if(!field||field==='list'||field==='whitelist'&&(!value||value==='list')) return privateReply(ctx,'Staff: '+(p.staff||'—')+' · Mod: '+(p.mod||'—')+' · Admin: '+(p.admin||'—')+' · Avisos: '+(p.channel||'—')+' · Modo: '+p.mode+' · Whitelist: '+(p.whitelist.join(', ')||'vacía'));
         let next;
         if(['staff','mod','admin','channel'].includes(field)) next={[field]:idOf(value)};
         else if(field==='mode') next={mode:value};
