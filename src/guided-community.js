@@ -7,10 +7,12 @@ const { P } = require('./permissions');
 const { volunteer, voluntaryText } = require('./community-expansion');
 
 function topic(text) {
+    // Full server requests must never be mistaken for the welcome channel name.
+    if(require('./server-builder').request(text)?.kind==='server')return null;
     const t = String(text || '').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
     if (/\b(?:reaction\s*roles?|roles?\s+(?:por|de|con)\s+reacci[oó]n(?:es)?|roles?\s+voluntarios?)\b/u.test(t) ||
         /\b(?:reacciona\w*|reaccion\w*)\b/u.test(t) && /\brol(?:es)?\b/u.test(t)) return 'reaction';
-    if (/\b(?:bienvenidas?|welcome|despedidas?|goodbye)\b/u.test(t) && /\b(?:crea\w*|configura\w*|haz\w*|pon\w*|activa\w*|disena\w*|quiero|personaliza\w*|prepara\w*)\b/u.test(t))
+    if (/\b(?:crea\w*|configura\w*|haz\w*|pon\w*|activa\w*|disena\w*|quiero|personaliza\w*|prepara\w*)\s+(?:(?:un|una|el|la|los|las|mi|mis|mensaje|mensajes|sistema|de)\s+){0,4}(?:bienvenidas?|welcome|despedidas?|goodbye)\b/u.test(t) && !/\b(?:canal(?:es)?|categorias?|roles?)\s+(?:llamad[oa]s?\s+|de nombre\s+)?(?:welcome|goodbye)\b/u.test(t))
         return /\b(?:despedidas?|goodbye)\b/u.test(t) ? 'goodbye' : 'welcome';
     return null;
 }
