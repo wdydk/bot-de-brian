@@ -18,6 +18,7 @@ const { homeContent, guideContent } = require('./guide');
 const { createAvatarResolver, placeholder } = require('./bot-avatar');
 const {isBotOwner}=require('./music-library');
 const {createWebAI,WebAIError}=require('./web-ai');
+const {suggestion,createGuidedActions}=require('./web-ai-actions');
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const random = () => randomBytes(32).toString('base64url');
 const equal = (a, b) => typeof a === 'string' && typeof b === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -111,7 +112,7 @@ function serverPage(guild, cfg, defs, session, store, client) {
     const cards = defs.map(d => commandCard(d, cfg.prefix)).join('');
     return layout(guild.name, `<div class="workspace"><aside><a class="back" href="/servers">← Mis servidores</a>${guildBadge(guild)}<h2>${escape(guild.name)}</h2><p class="micro">ID ${escape(guild.id)}</p><span class="tag green">ADMINISTRACIÓN</span><nav class="side-nav" aria-label="Secciones"><a href="/servers/${escape(guild.id)}/panel?seccion=xp">Experiencia y ajustes</a><a href="/servers/${escape(guild.id)}/tsb">TSB Competitive</a><a href="#catalogo">Comandos <span>${defs.length}</span></a><a href="#inicio">Primeros pasos <span>${ready.filter(Boolean).length}/4</span></a><a href="#info">Información IA <span>${pages.length}</span></a></nav><div class="aside-note">Los cambios se guardan en Discord con /setup. La guía incluye ejemplos que puedes copiar.</div></aside><div class="workspace-main">${overview(guild,cfg,store,client)}<div class="heading"><div><span class="eyebrow">TU SERVIDOR</span><h1>Comandos <span class="accent">/</span></h1><p>Encuentra el comando, copia y úsalo en ${escape(guild.name)}.</p></div><span class="prefix">Prefijo <b>${escape(cfg.prefix)}</b></span></div><nav class="module-summary" aria-label="Módulos de comunidad">${moduleSummary}<a href="/guia">Guía rápida →</a></nav><details class="onboarding" id="inicio"><summary>Configurar tu servidor <span>${ready.filter(Boolean).length} de 4 listos</span></summary><div class="step-grid">${steps.map(([title, cmd, text], i) => `<div class="step"><span class="step-number ${ready[i] ? 'done' : ''}">${ready[i] ? '✓' : `0${i + 1}`}</span><h3>${title}</h3><p>${text}</p><button class="text-button" type="button" data-copy="${escape(cmd.replace(/^>/, cfg.prefix))}">Copiar comando ↗</button></div>`).join('')}</div></details><section id="catalogo"><div class="section-label"><h2>Explorar comandos</h2><span id="result-count">${defs.length} comandos</span></div><label class="search"><span>⌕</span><input id="search" type="search" placeholder="Buscar un comando, una función…" autocomplete="off" aria-label="Buscar comandos"><kbd>/</kbd></label><div class="filters" role="group" aria-label="Filtrar categoría"><button class="active" data-filter="" aria-pressed="true">Todos</button>${[...new Set(defs.map(d => d.category))].map(c => `<button data-filter="${escape(c)}" aria-pressed="false">${escape(c)}</button>`).join('')}</div><div class="command-grid">${cards}</div><p class="empty" id="no-results" hidden>No hay comandos con esa búsqueda. Prueba otra palabra.</p></section><section class="knowledge" id="info"><div class="section-label"><h2>Información de este servidor</h2><span>IA ${cfg.ai ? 'activa' : 'desactivada'}</span></div><p>Estas fichas ayudan a responder a tus miembros. No guardes secretos: la IA puede usar su contenido al atender preguntas de este servidor.</p><div class="chips">${cfg.knowledge ? '<span class="pill">general</span>' : ''}${pages.map(n => `<span class="pill">${escape(n)}</span>`).join('') || (cfg.knowledge ? '' : '<span class="micro">Aún no hay fichas. Empieza con las reglas de tu comunidad.</span>')}</div><div class="code-line"><code>${escape(cfg.prefix)}knowledge add eventos Torneo el sábado a las 18:00</code><button class="copy" data-copy="${escape(cfg.prefix)}knowledge add eventos Torneo el sábado a las 18:00">Copiar</button></div><p class="micro">20 fichas como máximo · 16 000 caracteres en total · Los DMs del bot ofrecen ayuda general.</p></section></div></div>`, session);
 }
-function createWeb({ client, store, definitions, rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog, env = process.env, fetchImpl = fetch } = {}) {
+function createWeb({ client, store, definitions, rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog, tickets, log, env = process.env, fetchImpl = fetch } = {}) {
     const origin = publicOrigin(env);
     if (!origin) throw new Error('Define WEB_BASE_URL con el dominio HTTPS de Railway (sin rutas).');
     const configured = Boolean(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET);
@@ -126,6 +127,7 @@ function createWeb({ client, store, definitions, rewards, community, birthdays, 
     }, 30000); cleanup.unref();
     const resolveAvatar = createAvatarResolver(client);
     const webAI=createWebAI({ai,definitions,tabs,directory:store?.directory,env});
+    const guided=createGuidedActions({store,tickets,log});
     const assets = new Map(['style.css', 'theme.css', 'community.css', 'dashboard.css', 'refresh.css', 'app.js', 'ai-chat.css', 'ai-chat.js', 'manifest.webmanifest', 'timmy-icon.svg', 'sw.js'].map(file => ['/' + file, fs.readFileSync(path.join(__dirname, '../web', file))]));
     const cookie = (value, age = 3600) => `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`;
     const sessionId = req => (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
@@ -199,17 +201,36 @@ function createWeb({ client, store, definitions, rewards, community, birthdays, 
                 res.end(JSON.stringify({ user: session.user.id, csrf: session.csrf }));
                 return;
             }
-            if(route==='/api/web-ai'){
+            if(route==='/api/web-ai'||route==='/api/web-ai/actions'){
                 const json=(status,value)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(value));};
-                if(req.method==='GET')return json(200,{enabled:webAI.enabled});
+                if(req.method==='GET'&&route==='/api/web-ai')return json(200,{enabled:webAI.enabled});
+                if(!webAI.enabled)return json(503,{message:'Asistente desactivado.'});
+                if(route==='/api/web-ai/actions'&&req.method==='GET'){
+                    if(!session?.user||session.expires<=Date.now())return json(401,{message:'Inicia sesión con Discord.'});
+                    const guildId=url.searchParams.get('guild');
+                    if(!id(guildId)||!client.isReady())return json(400,{message:'Abre un servidor en el panel.'});
+                    const guild=await authorisedGuild(session,guildId);
+                    const member=await guild.members.fetch({user:session.user.id,force:true});
+                    return json(200,{...await guided.options(guild,member),csrf:session.csrf});
+                }
                 if(req.headers.origin!==origin||!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']||''))return json(403,{message:'Solicitud no válida.'});
                 let size=0;const chunks=[];
                 for await(const chunk of req){size+=chunk.length;if(size>16000)return json(413,{message:'Consulta demasiado grande.'});chunks.push(chunk);}
                 try{
                     let input;try{input=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{return json(400,{message:'Consulta inválida.'});}
+                    if(route==='/api/web-ai/actions'){
+                        if(!session?.user||session.expires<=Date.now()||!equal(req.headers['x-csrf-token'],session.csrf))return json(403,{message:'Inicia sesión de nuevo.'});
+                        if(!id(input?.guild)||!client.isReady())return json(400,{message:'Servidor inválido o bot desconectado.'});
+                        const guild=await authorisedGuild(session,input.guild);
+                        const member=await guild.members.fetch({user:session.user.id,force:true});
+                        if(input.op==='prepare')return json(200,await guided.prepare(guild,member,session.user,sid,input));
+                        if(input.op==='confirm')return json(200,await guided.confirm(guild,member,session.user,sid,input.token));
+                        return json(400,{message:'Acción inválida.'});
+                    }
+                    const action=typeof input?.question==='string'?suggestion(input.question):null;
                     const answer=await webAI.ask(session?.user?.id||req.socket.remoteAddress||'anonymous',input?.question,input?.history);
-                    return json(200,{answer});
-                }catch(error){return json(error instanceof WebAIError?error.status:503,{message:error instanceof WebAIError?error.message:'Asistente no disponible.'});}
+                    return json(200,{answer,action});
+                }catch(error){return json(error instanceof WebAIError||error instanceof WebError?error.status:error instanceof UserError?400:503,{message:error instanceof WebAIError||error instanceof WebError||error instanceof UserError?error.message:'No pude completar la solicitud. Revisa Discord antes de repetir una acción.'});}
             }
             const panelGuild = route.match(/^\/servers\/(\d{17,20})\/panel$/)?.[1];
             if (req.method === 'POST') {
