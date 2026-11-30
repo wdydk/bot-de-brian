@@ -246,7 +246,8 @@ function buildBot({ store, client, ai } = {}) {
         const cfg=store.guild(ctx.guild.id);
         if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
         await requireConfiguredAdmin(ctx,cfg);
-        const plan=await adminIntent.propose(ai,ctx.user.id,text);
+        const preset=adminIntent.parsePreset(text,options);
+        const plan=preset?adminIntent.validate(preset):await adminIntent.propose(ai,ctx.user.id,text);
         if(plan.kind!=='plan'){await ctx.reply(plan.message);return true;}
         await previewAdminPlan(ctx,plan);
         return true;
@@ -550,6 +551,7 @@ function buildBot({ store, client, ai } = {}) {
         if (!attachments.length) {
             if (/^tsb(?:\s|$)/i.test(text.trim())) return competitive.run(ctx,tokenize(text.trim()).slice(1));
             const options={botId:client.user?.id};
+            if(adminIntent.parsePreset(text,options)&&await tryAdminIntent(ctx,text,options))return;
             if(await tryAdminAction(ctx,text,options))return;
             const build = parseStaffBundle(text,options)||parseStaffPreset(text,options)||parseAdminBuild(text,options);
             if(build&&!build.problem)return handleAdminBuild(ctx,build);
@@ -1203,6 +1205,7 @@ function buildBot({ store, client, ai } = {}) {
             }
             if (!message.attachments?.size) {
                 const options={botId:client.user?.id,requireAddress:true};
+                if(message.guild&&adminIntent.parsePreset(message.content,options)&&await tryAdminIntent(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminActions.request(message.content,client.user?.id,true)&&await tryAdminAction(await makeContext(message),message.content,options))return;
                 const build = parseStaffBundle(message.content,options)||parseStaffPreset(message.content,options)||parseAdminBuild(message.content,options);
                 if(build&&!build.problem){await handleAdminBuild(await makeContext(message),build);return;}
@@ -1273,6 +1276,7 @@ function buildBot({ store, client, ai } = {}) {
                 }
                 await message.channel.sendTyping().catch(() => {});
                 const ctx = await makeContext(message);
+                if(!attachments.length&&replyToTimmy&&!directlyMentioned&&adminIntent.parsePreset(text)&&await tryAdminIntent(ctx,text))return;
                 if(!attachments.length&&replyToTimmy&&!directlyMentioned&&await tryAdminAction(ctx,text,{semantic:true}))return;
                 if(!attachments.length&&replyToTimmy&&!directlyMentioned&&await tryAdminIntent(ctx,text))return;
                 if(!attachments.length && (directlyMentioned||replyToTimmy) && await tryMusicRequest(ctx,text))return;
