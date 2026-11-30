@@ -19,6 +19,12 @@ const aliasOf=name=>String(name||'').toLowerCase().replace(/^tm_/,'');
 const sober = /\b(?:sin emojis?|sin emoticonos|no (?:uses? )?emojis?|depresion|suicid\w*|acoso|amenaz\w*|falleci\w*|murio|maltrato|bullying|abuso|denuncia\w*|harass\w*|grief|suicid\w*|emergencia)\b/;
 function fallbackTone(text) {
     if (/\b(?:geografia|capital de|continente)\b/.test(text)) return 'nerdgeo';
+    if (/\b(?:hola|buenas|buenos dias|buenas noches|que tal)\b/.test(text)) return 'chill';
+    if (/\b(?:jaja\w*|jeje\w*|xd|lol|meme|broma)\b/.test(text)) return 'kyare';
+    if (/\b(?:sorpresa|increible|no me lo creo)\b/.test(text)) return 'dogwhat';
+    if (/\b(?:idea|se me ocurrio)\b/.test(text)) return 'nerdidea';
+    if (/\b(?:anime|manga)\b/.test(text)) return 'boochinerd';
+    if (/\b(?:gracias|perfecto|funciono|listo)\b/.test(text)) return 'wchat';
     if (/\b(?:codigo|programar|javascript|algoritmo|por que|como funciona|que es)\b/.test(text)) return 'nerdcat';
     if (/\b(?:estudiar|tarea|libro|examen)\b/.test(text)) return 'booklove';
     if (/\b(?:ganamos|por fin gane|lo logre|victoria)\b/.test(text)) return 'wchat';
@@ -101,7 +107,7 @@ class EmojiPack {
         if (['bostezo', 'mad', 'fight', 'hmsus'].includes(name) && !playful) name = fallbackTone(input);
         if(name==='none'||(!Object.hasOwn(catalog,name)&&!this.find(name))||(clean.match(/\x60\x60\x60/g)?.length||0)%2)return clean;
         if(/<a?:\w{2,32}:\d{17,20}>/.test(clean))return clean;
-        const plain=clean.replace(/\p{RGI_Emoji}+$/v,'').trimEnd();
+        const plain=clean.replace(/(?:\p{RGI_Emoji}\s*)+$/v,'').trimEnd();
         return plain + (plain.endsWith('\x60\x60\x60')?'\n':' ') + this.resolve(name);
     }
     async importForOwner(ctx) {
