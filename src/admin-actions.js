@@ -8,7 +8,7 @@ function request(text,botId,requireAddress=true){
  if(requireAddress&&!wake||wake?.[1]&&wake[1]!==botId)return null;
  if(wake)t=t.slice(wake[0].length);
  t=t.replace(/^[¿¡]\s*/u,'').trim();
- if(/^(?:como|que|por que|cuando|donde|no|si|imagina|ejemplo|explica)\b/u.test(fold(t)))return null;
+ if(/^(?:como|que|por que|cuando|donde|no|si|imagina|ejemplo|explica)\b/u.test(fold(t))||/^(?:puedes|podrias|sabes)\s+(?:banear|expulsar|mutear|silenciar|moderar)\s*[?! .]*$/u.test(fold(t)))return null;
  const bulk=/^(?:(?:puedes|podrias)\s+)?(?:quita(?:r|le|rle|les)?|remueve(?:le|les)?|remover(?:le|les)?|retira(?:r|le|rle|les)?|elimina(?:r|le|rle|les)?)\s+(?:(?:el|un)\s+)?rol(?:e)?\s*(.*?)\s*(?:a|de)\s+todos(?:\s+los\s+miembros)?[.!?]*$/iu.exec(t);
  if(bulk)return {type:'bulk',operation:'remove',role:bulk[1].trim()};
  const assign=/^(?:da(?:r|le|les)?|asigna(?:r|le|les)?|pon(?:er|le|les)?)\s+(?:el\s+)?rol(?:e)?\s+(.+?)\s+a\s+todos(?:\s+los\s+miembros)?[.!?]*$/iu.exec(t);
@@ -20,7 +20,7 @@ function request(text,botId,requireAddress=true){
  const wl=/^(?:agrega|añade|mete|quita|retira|saca)\s+(?:a\s+)?(?:(<@!?\d{17,20}>|este usuario|esta persona|ese usuario|el usuario)\s+)?(?:a|de|en)\s+(?:la\s+)?whitelist[.!?]*$/iu.exec(t);
  if(wl)return {type:'whitelist',operation:/^(?:quita|retira|saca)/iu.test(t)?'remove':'add',target:wl[1]?.startsWith('<@')?wl[1]:null};
  const sanction=/^(banea(?:lo|la)?|expulsa(?:lo|la)?|kickea(?:lo|la)?)\s*(?:(?:a\s+)?(<@!?\d{17,20}>)\s*)?(?:motivo\s*:?\s*|por\s+)?(.*)$/iu.exec(t);
- if(sanction)return {type:/^banea/iu.test(t)?'ban':'kick',target:sanction[2]||null,reason:sanction[3].trim()};
+ if(sanction&&(sanction[2]||/^(?:banealo|baneala|expulsalo|expulsala|kickealo|kickeala)\b/u.test(fold(t))))return {type:/^banea/iu.test(t)?'ban':'kick',target:sanction[2]||null,reason:sanction[3].trim()};
  return null;
 }
 async function target(ctx,value,botId){
@@ -54,7 +54,7 @@ function candidate(text,botId,requireAddress){
  if(requireAddress&&!wake||wake?.[1]&&wake[1]!==botId)return false;
  if(wake)t=t.slice(wake[0].length);
  t=fold(t).replace(/^[¿¡]\s*/u,'');
- if(/^(?:como|que|por que|cuando|donde|no|si|imagina|ejemplo|explica|dime como)\b/u.test(t))return false;
+ if(/^(?:como|que|por que|cuando|donde|no|si|imagina|ejemplo|explica|dime como)\b/u.test(t)||/^(?:puedes|podrias|sabes)\s+(?:banear|expulsar|mutear|silenciar|moderar)\s*[?! .]*$/u.test(t))return false;
  return /^(?:(?:por favor[, ]+|puedes |podrias |quiero que |necesito que |me puedes ))*(?:mute\w*|silenci\w*|aisl\w*|timeout|untimeout|desmute\w*|ban\w*|expuls\w*|kick\w*|borr\w*|limpi\w*|elimin\w*|retir\w*|quit\w*|remov\w*|agreg\w*|anad\w*|asign\w*|dale|ponle)\b/u.test(t)&&/\b(?:mute\w*|silenci\w*|aisl\w*|timeout|untimeout|desmute\w*|ban\w*|expuls\w*|kick\w*|mensajes|rol(?:e|es)?|whitelist)\b/u.test(t);
 }
 const declaration={name:'admin_action',description:'Proponer una sola acción administrativa solicitada; no ejecutar.',parameters:{type:'OBJECT',properties:{
