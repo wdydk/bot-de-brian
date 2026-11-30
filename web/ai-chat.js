@@ -51,7 +51,7 @@
      const review=message('assistant',draft.summary);
      const yes=el('button','twai-action','Confirmar y ejecutar'),no=el('button','twai-action','Cancelar');yes.type=no.type='button';review.append(document.createElement('br'),yes,no);
      no.addEventListener('click',()=>{yes.disabled=no.disabled=true;review.append(el('p','','Cancelado.'));});
-     yes.addEventListener('click',async()=>{if(actionBusy)return;yes.disabled=no.disabled=true;actionBusy=true;try{const result=await actionRequest({op:'confirm',token:draft.token},opts.csrf);const done=message('assistant',result.answer);if(result.url&&/^https:\/\/discord\.com\/channels\/\d+\/\d+\/\d+$/.test(result.url)){const link=el('a','twai-action','Ver panel en Discord');link.href=result.url;done.append(document.createElement('br'),link);}}catch(e){message('assistant',e.message);}finally{actionBusy=false;}});
+     yes.addEventListener('click',async()=>{if(actionBusy)return;yes.disabled=no.disabled=true;actionBusy=true;try{const result=await actionRequest({op:'confirm',token:draft.token},opts.csrf);const done=message('assistant',result.answer);if(result.url&&/^https:\/\/discord\.com\/channels\/\d+\/\d+(?:\/\d+)?$/.test(result.url)){const link=el('a','twai-action','Abrir en Discord');link.href=result.url;done.append(document.createElement('br'),link);}}catch(e){message('assistant',e.message);}finally{actionBusy=false;}});
     }catch(e){message('assistant',e.message);}finally{actionBusy=false;preview.disabled=false;log.scrollTop=log.scrollHeight;}
    });
   }catch(e){m.textContent=e.message;}finally{actionBusy=false;log.scrollTop=log.scrollHeight;}
