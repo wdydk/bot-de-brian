@@ -42,13 +42,18 @@ test('revalidation refuses unrelated administrators and protected role ordering'
  await assert.rejects(inspect({...ctx,user:{id:other.id}},plan,cfg),/Admin/);
  assert.equal(calls.length,0);
 });
-test('owner designates Admin; only designated Admin can edit lower hierarchy, never Admin or whitelist',async()=>{
+test('owner designates Admin; only designated Admin can edit lower hierarchy, and whitelist, never Admin',async()=>{
  const {guild,actor,other,boss,cfg,store}=fixture();
  assert.equal(canConfigure(boss,guild,cfg),true);assert.equal(canConfigure(actor,guild,cfg),true);assert.equal(canConfigure(other,guild,cfg),false);
  await savePolicy({store,guild,member:actor,next:{staff:role1,mod:role2,minutes:20},expected:0});
  assert.equal(policyOf(cfg).staff,role1);assert.equal(policyOf(cfg).minutes,20);
  await assert.rejects(savePolicy({store,guild,member:actor,next:{admin:role2}}),/Solo el dueño/);
- await assert.rejects(savePolicy({store,guild,member:actor,next:{whitelist:[normal]}}),/Solo el dueño/);
+ await savePolicy({store,guild,member:actor,next:{whitelist:[normal,normal]}});
+ assert.deepEqual(policyOf(cfg).whitelist,[normal]);
+ await assert.rejects(savePolicy({store,guild,member:other,next:{whitelist:[]}}),/Solo el dueño/);
+ await savePolicy({store,guild,member:actor,next:{whitelist:[]}});
+ assert.deepEqual(policyOf(cfg).whitelist,[]);
+ await assert.rejects(savePolicy({store,guild,member:actor,next:{whitelist:['invalid']}}),/Whitelist/);
  actor.roles.cache.clear();assert.equal(canConfigure(actor,guild,cfg),false);
 });
 test('Gemini returns validated proposal only, and frees active counter',async()=>{
