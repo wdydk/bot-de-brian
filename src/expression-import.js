@@ -38,12 +38,12 @@ function validate(type,bytes){
 }
 async function create(ctx,cfg,type,name,emoji,log){
  if(!safeName(type,name))throw new UserError(type==='emoji'?'Nombre de emoji: 2–32 letras, números o guiones bajos.':'Nombre de sticker: 2–30 caracteres.');
- await requireConfiguredAdmin(ctx,cfg);
+ await requireConfiguredAdmin(ctx,typeof cfg==='function'?cfg():cfg);
  const me=await ctx.guild.members.fetchMe({force:true});
  const permission=P.CreateGuildExpressions??P.ManageGuildExpressions;
  if(!permission||!me.permissions.has(permission))throw new UserError('Timmy necesita Crear expresiones del servidor.');
  const bytes=await source(ctx,type,emoji);validate(type,bytes);
- await requireConfiguredAdmin(ctx,cfg);
+ await requireConfiguredAdmin(ctx,typeof cfg==='function'?cfg():cfg);
  const reason='Timmy: expresión solicitada por '+ctx.user.id;
  const result=type==='emoji'?await ctx.guild.emojis.create({attachment:bytes,name,reason}):await ctx.guild.stickers.create({file:bytes,name,tags:'smile',description:'Importado con Timmy Max',reason});
  await log(ctx.guild,type==='emoji'?'Emoji creado':'Sticker creado',{actor:ctx.user,channel:ctx.channel,detail:result.name+' · '+result.id});
