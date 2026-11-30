@@ -42,6 +42,7 @@ const { lavalinkInfo, formatLavalinkInfo } = require('./src/lavalink-info');
 const { MusicSelectionError, parseVoiceInput, supportsSpotifyPlayback, musicLinkInChannel } = require('./src/music-selection');
 const { musicContextKey, spotifyQuery, musicIntent } = require('./src/music-context');
 const { Assistant, casualModeRequest } = require('./src/ai');
+const {createSensei}=require('./src/sensei');
 const { isMusicCandidateV2, routeLocal, safeProposal, MusicApprovals } = require('./src/ai-music-actions');
 const { Tickets } = require('./src/tickets');
 const { Studio } = require('./src/studio');
@@ -70,6 +71,8 @@ function buildBot({ store, client, ai } = {}) {
     });
     ai ||= new Assistant();
     const emojis = new EmojiPack(client);
+    const sensei=createSensei();
+    ai.emojiGuide=()=>emojis.guide();
     const banPrompts = new ExpiringCache(120000, 1000);
     const channelCreations = new Serial();
     const staffBuilds=new ExpiringCache(120000,1000);
@@ -485,6 +488,7 @@ function buildBot({ store, client, ai } = {}) {
                 autoModInfo(cfg)
             ].join('\n');
         }
+        await emojis.refreshIfStale().catch(()=>{});
         let generated;
         try { generated = await ai.ask(chat, ctx.user.id, text, knowledge, false, capabilities, attachments); }
         catch (error) {
@@ -1307,6 +1311,9 @@ function buildBot({ store, client, ai } = {}) {
                 const matches = cfg.reactions.filter(r => r.emoji !== savedReaction && message.content.toLocaleLowerCase('es').includes(r.trigger)).slice(0, 3);
                 if (matches.length) reactionCooldown.set(`${message.guild.id}:${message.author.id}`, true);
                 for (const rule of matches) await message.react(emojis.resolve(rule.emoji, true)).catch(() => {});
+            }
+            if(cfg.ai&&!ticket&&!verificationTicket&&!message.channel.isThread?.()&&!message.attachments?.size){
+                if(await sensei.respond(message,emojis,{replyToTimmy}))return;
             }
             if (directlyMentioned || replyToTimmy || ticket?.guildId === message.guild.id && ticket.aiActive && (ticket.ownerId === message.author.id || ticket.category==='tsb-challenge'&&ticket.invitedAt&&ticket.targetId===message.author.id)) {
                 const text = message.content.replace(mention, '').trim();
