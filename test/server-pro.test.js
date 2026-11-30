@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const {PermissionsBitField,ChannelType,Collection,AuditLogEvent}=require('discord.js');
 const {P}=require('../src/permissions');
-const {snapshot,diff,activitySummary,permissionReport,recordActivity,restoreMissing}=require('../src/server-pro');
+const {snapshot,diff,activitySummary,permissionReport,recordActivity,restoreMissing,designPlan}=require('../src/server-pro');
 const {SecurityExpansion}=require('../src/security-expansion');
 const admin=require('../src/admin-actions');
 const id=n=>String(410000000000000000n+BigInt(n));
@@ -64,4 +64,10 @@ test('new natural commands keep destructive actions confirmed and informational 
  assert.equal(a.command,'lock');assert.equal(a.confirm,true);
  const b=await admin.resolve(ctx,admin.request('Timmy pon el modo lento a 10 segundos','123',true),'123');
  assert.deepEqual(b.args,['10']);assert.equal(b.confirm,true);
+});
+
+test('server design templates stay in the existing six-action validated builder',()=>{
+ const {validate}=require('../src/admin-intent');
+ for(const key of ['community','competitive','support']){const p=validate(designPlan(key));assert.equal(p.kind,'plan');assert.ok(p.actions.length<=6);}
+ assert.throws(()=>designPlan('unknown'),/Elige/);
 });
