@@ -1160,9 +1160,11 @@ function buildBot({ store, client, ai } = {}) {
     add('audiotest', 'Prueba la voz con un tono suave', '>audiotest [lavalink]', { ...musicOptions, adminOnly: true, params:[textParam('motor','audius o lavalink',false)] }, async (ctx,args) => {
         await music.test(ctx,args[0]); await ctx.reply('Prueba enviada. Si no la oyes, revisa >musicdiag.');
     });
-    add('musicdiag', 'Diagnóstico de audio y conexión privada Lavalink', '>musicdiag', { ...musicOptions, adminOnly: true, private: true, aliases: ['lavalinkdiag'] }, async ctx => {
+    add('musicdiag', 'Diagnóstico de audio, catálogo y conexión privada Lavalink', '>musicdiag [título o enlace Spotify]', { ...musicOptions, adminOnly: true, private: true, aliases: ['lavalinkdiag'] }, async (ctx,args=[]) => {
         const info = await lavalinkInfo();
-        return privateReply(ctx, { embeds: [embed('Diagnóstico de audio', music.diagnostic(ctx.guild)), embed('Diagnóstico Lavalink', formatLavalinkInfo(info))] });
+        const embeds=[embed('Diagnóstico de audio', music.diagnostic(ctx.guild)), embed('Diagnóstico Lavalink', formatLavalinkInfo(info))];
+        if(args.length)embeds.push(embed('Prueba de catálogo (sin audio)',await music.catalogProbe(args.join(' ').slice(0,300))));
+        return privateReply(ctx, { embeds });
     });
 
     const serverSubcommands=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole']);

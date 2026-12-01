@@ -634,6 +634,19 @@ class Music {
         if(action==='loop'&&!['off','song','queue'].includes(value))throw new UserError('Modo de repetición inválido.');
         return this.action(ctx,action,value);
     }
+    async catalogProbe(query) {
+        try {
+            const {raw,ref,audius}=parseVoiceInput(query,{allowLocal:false});
+            if(audius||ref&&ref.type!=='track')return 'Usa un título con artista o un enlace completo de una canción Spotify.';
+            const track=await this.lookupRecording({raw,ref});
+            if(!track)return 'El catálogo no devolvió una coincidencia completa. No se intentó reproducir.';
+            const clean=value=>String(value||'').replace(/[\r\n<>]/g,' ').slice(0,150);
+            return 'Ficha encontrada: '+clean(track.title)+' · '+clean(track.artist)+'\nMotor del catálogo: '+(this.lavaCatalog?'LavaSrc':'Audius')+'\nResultado de búsqueda únicamente; no confirma reproducción de audio.';
+        }catch(error){
+            if(error instanceof MusicSelectionError)return 'No se confirmó una versión única o compatible. Prueba un título con artista o el enlace completo de Spotify.';
+            return 'No se pudo consultar el catálogo. Revisa la configuración y los registros de Lavalink/Audius. No se inició audio.';
+        }
+    }
     diagnostic(guild) {
         const s = this.sessions.get(guild.id),diag=this.safety.snapshot(guild.id);
         return [
