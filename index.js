@@ -1556,6 +1556,10 @@ function buildBot({ store, client, ai } = {}) {
             if (await community.handle(interaction) || await verification.handle(interaction)) return;
             if (await handleSetup(interaction)) return;
             if (await studio.handle(interaction)) return;
+            if (interaction.isButton() && /^tm:tsbtournament:[a-f0-9-]{36}$/u.test(interaction.customId)) {
+                await interaction.deferReply({flags:MessageFlags.Ephemeral});
+                return await competitive.run(await makeContext(interaction,true),['torneo','unir',interaction.customId.split(':')[2]]);
+            }
             if (await competitiveTickets.handle(interaction)) return;
             if (await tickets.handle(interaction)) return;
             if (interaction.isButton() && interaction.customId.startsWith('tm:role:')) {

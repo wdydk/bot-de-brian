@@ -647,6 +647,7 @@ class Music {
             `Volumen: ${Math.round((s?.volume ?? .65) * 100)}%`,
             `Silenciado por servidor: ${Boolean(guild.members.me?.voice.serverMute)}`,
             `Pistas pendientes: ${s?.queue.length || 0}`,
+            'Pista actual: '+String(s?.current?.track?.title||'ninguna').replace(/[\r\n]/g,' ').slice(0,150),
 
             `Último error: ${diag.last||'ninguno'}`,
             `Detalle de disponibilidad: ${diag.lastDetail||'—'}`,
