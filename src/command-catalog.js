@@ -13,8 +13,8 @@ const directoryReplies = new Set(['help','ticket','sorteos','cumple','rc','priva
 const publicTsb = ['help', 'top', 'vs', 'leave', 'join', 'torneo'];
 
 const tournamentPublic=['ver','unir','salir'];
-const tournamentStaff=['crear','iniciar','resultado','cancelar'];
-const tournamentUsage=manager=>'>tsb torneo ver ; >tsb torneo unir ; >tsb torneo salir'+(manager?' ; >tsb torneo crear <nombre> ; >tsb torneo iniciar ; >tsb torneo resultado <partida> <A-B> ; >tsb torneo cancelar CONFIRMAR':'');
+const tournamentStaff=['crear','iniciar','resultado','match','quitar','cancelar'];
+const tournamentUsage=manager=>'>tsb torneo ver ; >tsb torneo unir ; >tsb torneo salir'+(manager?' ; >tsb torneo crear "nombre" 2-15 "premio" ; >tsb torneo iniciar ; >tsb torneo match @A vs @B winner=@B [10-0] ; >tsb torneo resultado <partida> <A-B> ; >tsb torneo quitar @jugador ; >tsb torneo cancelar CONFIRMAR':'');
 function competitiveEntries(actions, tournamentManager=false) {
     return [
         {name:'profile', usage:'>profile [@usuario]', description:'Crea o consulta un perfil competitivo de Roblox.', category:'TSB'},
@@ -79,7 +79,7 @@ function catalog({definitions,slashDefinitions,ctx,cfg,ticket,canShow,canConfigu
         if (referee) for (const name of ['add','remove','score','phase','syncroles']) allowedTsb.add(name);
         if (isAdmin(ctx.member,ctx.guild)) allowedTsb.add('publish');
         if (owner) for (const name of ['reset','clearboard','deletematch']) allowedTsb.add(name);
-        entries.push(...competitiveEntries(allowedTsb,Boolean(referee)));
+        entries.push(...competitiveEntries(allowedTsb,Boolean(referee||isAdmin(ctx.member,ctx.guild)||require('./tournaments').canManage(ctx.member,ctx.guild,cfg))));
         if (referee) add('phase','>phase 1 low weak @usuario','Asignar fase, nivel y fuerza (árbitros)');
     }
     // Dispatcher names (including inaccessible commands and aliases) take precedence over custom replies.

@@ -18,9 +18,10 @@ async function avatarData(url,fetcher=globalThis.fetch){
         return Buffer.concat(chunks).toString('base64');
     }catch{return null;}
 }
-function renderPNG(data){
+function renderPNG(data,kind='score'){
+    const script=kind==='tournament'?'tournament-card.py':'score-card.py';
     return new Promise((resolve,reject)=>{
-        const child=spawn(process.env.SCORE_PYTHON||'/usr/bin/python3',[path.join(__dirname,'score-card.py')],{stdio:['pipe','pipe','pipe']});
+        const child=spawn(process.env.SCORE_PYTHON||'/usr/bin/python3',[path.join(__dirname,script)],{stdio:['pipe','pipe','pipe']});
         const chunks=[];let bytes=0,done=false;
         const finish=(error,value)=>{if(done)return;done=true;clearTimeout(timer);error?reject(error):resolve(value);};
         const timer=setTimeout(()=>{child.kill('SIGKILL');finish(new Error('Score card timed out'));},8000);
