@@ -42,7 +42,8 @@ function validate(raw,{builder=false}={}){
         if(a.type==='edit_role_permissions')return editor.validateEdit(a,selector);
         if(a.type==='reuse_channel'&&builder){
             if(!/^\d{17,20}$/u.test(a.channel))throw new UserError('Selecciona un canal exacto.');
-            return {type:a.type,channel:a.channel};
+            if(![ChannelType.GuildText,ChannelType.GuildVoice,ChannelType.GuildCategory].includes(a.expectedType)||typeof a.expectedName!=='string'||(a.expectedParent!==null&&!/^\d{17,20}$/u.test(a.expectedParent)))throw new UserError('Referencia de canal existente inválida.');
+            return {type:a.type,channel:a.channel,expectedType:a.expectedType,expectedName:a.expectedName,expectedParent:a.expectedParent};
         }
         if(a.type==='rename_channel'){
             if(raw.actions.length!==1||!/^\d{17,20}$/u.test(a.channel))throw new UserError('Selecciona un canal exacto para renombrar.');
@@ -101,10 +102,11 @@ async function inspect(ctx,plan,cfg){
         if(a.type==='reuse_channel'){
             const ch=find(channels,a.channel,'canal');
             if(!ch.permissionsFor(actor)?.has(P.ViewChannel)||!ch.permissionsFor(me)?.has(P.ViewChannel))throw new UserError('No tengo acceso al canal existente.');
+            if(ch.type!==a.expectedType||ch.name!==a.expectedName||(ch.parentId||null)!==a.expectedParent)throw new UserError('El canal existente cambió de nombre, tipo o categoría. Solicita una vista previa nueva.');
             const everyone=ch.permissionsFor(guild.roles.everyone);
             const snapshot=JSON.stringify({name:ch.name,parent:ch.parentId||null,permissions:String(everyone?.bitfield??''),overwrites:[...ch.permissionOverwrites.cache.values()].map(o=>[o.id,String(o.allow.bitfield),String(o.deny.bitfield)]).sort()});
             if(a.snapshot!==undefined&&a.snapshot!==snapshot)throw new UserError('Los permisos del canal existente cambiaron. Solicita una vista previa nueva.');
-            a.snapshot=snapshot;a.summary='@everyone: '+(everyone?.has(P.ViewChannel)?'visible':'no visible')+' · '+(everyone?.has(P.SendMessages)?'puede enviar':'sin envío')+' · '+ch.permissionOverwrites.cache.size+' sobrescrituras. Se conservan los permisos actuales; no se certifica que coincidan con la plantilla.';
+            a.snapshot=snapshot;a.summary=(ch.parentId?'Categoría actual: <#'+ch.parentId+'>':'Sin categoría')+' · @everyone: '+(everyone?.has(P.ViewChannel)?'visible':'no visible')+' · '+(everyone?.has(P.SendMessages)?'puede enviar':'sin envío')+' · '+ch.permissionOverwrites.cache.size+' sobrescrituras. Se conservan los permisos actuales; no se certifica que coincidan con la plantilla.';
         }else if(a.type==='rename_channel'){
             const ch=find(channels,a.channel,'canal');
             if(![ChannelType.GuildText,ChannelType.GuildVoice,ChannelType.GuildCategory,ChannelType.GuildAnnouncement,ChannelType.GuildForum,ChannelType.GuildStageVoice,ChannelType.GuildMedia].includes(ch.type)||!ch.permissionsFor(actor)?.has([P.ViewChannel,P.ManageChannels])||!ch.permissionsFor(me)?.has([P.ViewChannel,P.ManageChannels]))throw new UserError('Tú y Timmy necesitáis acceso y Gestionar canales en el destino.');

@@ -159,17 +159,22 @@ class Competitive{
         return this.serial.run(ctx.guild.id,async()=>{
             let s=state(this.store.guild(ctx.guild.id));
             const action=(args[0]||'help').toLowerCase(), rest=args.slice(1);
-            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave | >tsb torneo ver\nEn ticket de reto: >tsb invite (añade al rival registrado). Árbitros: >tsb swap [marcador solicitante-rival] para revisar puestos de una prueba.\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb score\nÁrbitros: >tsb syncroles @usuario. Admins: >tsb publish y /setup. Dueño: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
+            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave | >tsb torneo ver | unir | salir\nÁrbitros: >tsb torneo crear <nombre> | iniciar | resultado <partida> <A-B> | cancelar CONFIRMAR\nEn ticket de reto: >tsb invite (añade al rival registrado). Árbitros: >tsb swap [marcador solicitante-rival] para revisar puestos de una prueba.\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb score\nÁrbitros: >tsb syncroles @usuario. Admins: >tsb publish y /setup. Dueño: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
             if(!s.enabled&&action!=='leave')throw new UserError('Activa TSB Competitive en /setup.');
             if(action==='torneo'){
                 const sub=(rest[0]||'ver').toLowerCase(),cfg=this.store.guild(ctx.guild.id),current=cfg.tsbTournament;
+                if(current?.channelId&&sub!=='crear'&&ctx.channel.id!==current.channelId)throw new UserError('Usa el canal original del torneo: <#'+current.channelId+'>.');
                 if(sub==='ver')return ctx.reply(tournaments.panel(current));
                 if(ctx.source?.isButton?.()&&rest[1]!==current?.id)throw new UserError('Este botón pertenece a un torneo anterior.');
                 if(!['unir','salir','crear','iniciar','resultado','cancelar'].includes(sub))throw new UserError(tournaments.usage);
                 const managing=!['unir','salir'].includes(sub);
                 if(managing)await this.referee(ctx,s);
+                if(sub==='iniciar'&&current?.status==='registration'&&current.players.length===8){
+                    for(const uid of current.players){const member=await ctx.guild.members.fetch({user:uid,force:true}).catch(()=>null);if(!member||member.user?.bot)throw new UserError('Un inscrito ya no es miembro del servidor. Cancela el torneo y abre nuevas inscripciones.');}
+                }
                 const verified=uid=>Boolean(this.verified(s).players[uid]);
                 const next=tournaments.transition(current,sub,{uid:ctx.user.id,verified,referee:managing,args:rest.slice(1)});
+                if(sub==='crear')next.channelId=ctx.channel.id;
                 const history=sub==='crear'&&current?[...(cfg.tsbTournamentHistory||[]),current].slice(-10):cfg.tsbTournamentHistory||[];
                 this.store.patchGuild(ctx.guild.id,{tsbTournament:next,tsbTournamentHistory:history});
                 if(ctx.source?.isButton?.()){
@@ -177,9 +182,10 @@ class Competitive{
                     return ctx.reply('Inscripción guardada: '+next.players.length+'/8.');
                 }
                 const payload=tournaments.panel(next);
+                const origin=require('./web').publicOrigin();if(origin&&s.channelId)payload.content+='\nCuadro web: '+origin+'/servers/'+ctx.guild.id+'/tsb';
                 if(sub==='iniciar'||sub==='resultado'&&next.rounds.length>current.rounds.length){
                     const users=[...new Set(next.rounds.at(-1).flatMap(m=>[m.a,m.b]).filter(Boolean))];
-                    payload.content+='\nNuevo cruce: '+users.map(id=>'<@'+id+'>').join(' ');payload.allowedMentions={parse:[],users};
+                    payload.content+='\nNuevos cruces:\n'+next.rounds.at(-1).filter(m=>m.a&&m.b).map(m=>'<@'+m.a+'> vs <@'+m.b+'>').join('\n');payload.allowedMentions={parse:[],users};
                 }
                 return ctx.reply(payload);
             }

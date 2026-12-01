@@ -46,3 +46,14 @@ test('generated recommendations check comma aliases, the guild prefix, and bold 
  for(const command of [',p','!play','**/play**'])assert.equal(validateAnswer(command,c),command);
  c.prefixes=['$','>',',']; assert.match(validateAnswer('Usa `$inventado`',c),/No puedo confirmar/);
 });
+
+test('tournament commands are documented and validated according to referee access',()=>{
+ const {helpEntries}=require('../src/command-help');
+ const member=make(),ref=make({referee:true});
+ const usage=c=>helpEntries(c).find(e=>e.name==='tsb torneo').usage;
+ assert.match(usage(member),/>tsb torneo unir/);assert.doesNotMatch(usage(member),/crear/);
+ assert.match(usage(ref),/>tsb torneo resultado/);
+ assert.equal(validateAnswer('>tsb torneo crear Copa',ref),'>tsb torneo crear Copa');
+ assert.match(validateAnswer('>tsb torneo crear Copa',member),/No puedo confirmar/);
+ assert.match(validateAnswer('>tsb torneo inventado',ref),/No puedo confirmar/);
+});

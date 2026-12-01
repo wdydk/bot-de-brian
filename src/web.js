@@ -22,6 +22,9 @@ const {createWebAI,WebAIError}=require('./web-ai');
 const {publicCatalog,indexCommands}=require('./command-catalog');
 const {helpEntries}=require('./command-help');
 const {commandDirectory}=require('./command-directory');
+const {lavalinkInfo,formatLavalinkInfo}=require('./lavalink-info');
+const {bracket}=require('./tournaments');
+const {staffQueues}=require('./staff-queues');
 const {suggestion,createGuidedActions}=require('./web-ai-actions');
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const random = () => randomBytes(32).toString('base64url');
@@ -95,9 +98,9 @@ function inviteURL(env, guildId) {
     url.search = new URLSearchParams({ client_id: env.DISCORD_CLIENT_ID, scope: 'bot applications.commands', permissions: permissions.toString(), integration_type: '0', ...(id(guildId) ? { guild_id: guildId, disable_guild_select: 'true' } : {}) }).toString();
     return url.toString();
 }
-function landing(configured, client, canInvite, session) {
+function landing(configured, client, canInvite, session, demo) {
     const stats = publicStats(client);
-    return layout('Comunidad', homeContent(configured, canInvite, stats), session, configured);
+    return layout('Comunidad', homeContent(configured, canInvite, stats, demo), session, configured);
 }
 function overview(guild, cfg, store, client) {
     const modules = [
@@ -112,8 +115,10 @@ function overview(guild, cfg, store, client) {
     const open = store ? Object.values(store.data.tickets || {}).filter(t => t.guildId === guild.id && !t.closedAt && t.status !== 'closed').length : null;
     const pending = Object.values(cfg.verificationTickets || {}).filter(t=>t && !t.closedAt && ['pendiente','aprobando'].includes(t.status)).length;
     const panel = '/servers/' + escape(guild.id) + '/panel';
-    const metric = (label, value) => '<div class="tm-metric"><span>'+label+'</span><strong>'+countText(value)+'</strong></div>';
-    return '<section class="tm-overview" aria-label="Resumen del servidor"><div class="tm-overview-head"><div><span class="eyebrow">RESUMEN / TIMMY MAX</span><h1>'+escape(guild.name)+'</h1><p>'+countText(guild.memberCount)+' miembros · '+(client?.isReady() ? 'Timmy conectado' : 'Estado no disponible')+'</p></div><div class="tm-actions"><a class="button" href="https://discord.com/channels/'+escape(guild.id)+'">Abrir en Discord</a><a class="button primary" href="'+panel+'">Configurar servidor</a></div></div><div class="tm-metrics">'+metric('Miembros',guild.memberCount)+metric('Tickets registrados abiertos',open)+metric('Verificaciones pendientes',pending)+ '<div class="tm-metric"><span>Módulos configurados</span><strong>'+active+'<small> / '+modules.length+'</small></strong></div></div><div class="tm-module-status"><h2>Estado de módulos</h2>'+modules.map(([label,enabled,section])=>'<div class="tm-module-row"><span>'+label+'</span><span class="tm-module-state">'+(enabled?'Configurado':'Por configurar')+'</span>'+(section?'<a href="'+panel+'?seccion='+section+'">Abrir →</a>':'<a href="/guia">Guía →</a>')+'</div>').join('')+'</div></section>';
+    const queues=staffQueues(guild.id,cfg,store?.data?.tickets||{});
+    const metric = (label, value, anchor, rows=[]) => '<'+(anchor?'a href="'+(rows[0]?'https://discord.com/channels/'+guild.id+'/'+rows[0].id:'#'+anchor)+'"':'div')+' class="tm-metric"><span>'+label+'</span><strong>'+countText(value)+'</strong>'+(anchor&&rows.length?'<small>Atender más antiguo →</small>':'')+'</'+(anchor?'a':'div')+'>';
+    const queueView=(title,key,rows)=>'<section id="'+key+'" class="tm-staff-queue"><h2>'+title+'</h2>'+(rows.length?'<ol>'+rows.slice(0,30).map((r,i)=>'<li><a href="https://discord.com/channels/'+guild.id+'/'+r.id+'">'+(i===0?'Atender más antiguo':'Abrir ticket')+' · '+escape(r.id)+'</a></li>').join('')+'</ol>':'<p>Sin solicitudes pendientes registradas.</p>')+'</section>';
+    return '<section class="tm-overview" aria-label="Resumen del servidor"><div class="tm-overview-head"><div><span class="eyebrow">RESUMEN / TIMMY MAX</span><h1>'+escape(guild.name)+'</h1><p>'+countText(guild.memberCount)+' miembros · '+(client?.isReady() ? 'Timmy conectado' : 'Estado no disponible')+'</p></div><div class="tm-actions"><a class="button" href="https://discord.com/channels/'+escape(guild.id)+'">Abrir en Discord</a><a class="button primary" href="'+panel+'">Configurar servidor</a></div></div><div class="tm-metrics">'+metric('Miembros',guild.memberCount)+metric('Tickets registrados abiertos',open,'tickets-pendientes',queues.tickets)+metric('Verificaciones pendientes',pending,'verificaciones-pendientes',queues.verifications)+ '<div class="tm-metric"><span>Módulos configurados</span><strong>'+active+'<small> / '+modules.length+'</small></strong></div></div><div class="tm-module-status"><h2>Estado de módulos</h2>'+modules.map(([label,enabled,section])=>'<div class="tm-module-row"><span>'+label+'</span><span class="tm-module-state">'+(enabled?'Configurado':'Por configurar')+'</span>'+(section?'<a href="'+panel+'?seccion='+section+'">Abrir →</a>':'<a href="/guia">Guía →</a>')+'</div>').join('')+'</div>'+queueView('Tickets registrados abiertos','tickets-pendientes',queues.tickets)+queueView('Verificaciones pendientes','verificaciones-pendientes',queues.verifications)+'</section>';
 }
 function serversPage(guilds, session, client, canInvite) {
     const cards = guilds.map(g => {
@@ -445,6 +450,11 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                 const member=await guild.members.fetch({user:session.user.id,force:true}).catch(()=>null);
                 const channel=await guild.channels.fetch(s.channelId).catch(()=>null);
                 if(!member||!channel?.permissionsFor(member)?.has(P.ViewChannel))throw new WebError(403,'No tienes acceso al canal de clasificación.');
+                const tournament=cfg.tsbTournament;
+                const tournamentChannel=tournament?.channelId&&await guild.channels.fetch(tournament.channelId).catch(()=>null);
+                const tournamentVisible=!tournament||(tournament.channelId?Boolean(tournamentChannel?.permissionsFor(member)?.has(P.ViewChannel)):isAdmin(member,guild));
+                const tournamentHTML=tournamentVisible?bracket(tournament,s.players,escape):'<section class="tm-tournament"><h2>Torneos TSB</h2><p>No tienes acceso al cuadro del torneo.</p></section>';
+                if(url.searchParams.get('cuadro')==='1')return reply(res,200,tournamentHTML);
                 const entries=tsbStandings(s).filter(([uid,p])=>roblox?.linked(uid)?.roblox===p.roblox&&p.roblox);
                 const avatars=roblox?await roblox.avatars(entries.map(([,p])=>p.roblox)):new Map();
                 const slots=new Map(entries.map(([uid,p])=>[p.position,[uid,p]]));
@@ -454,7 +464,7 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                     const [uid,p]=entry,avatar=avatars.get(p.roblox);
                     return '<tr><td>#'+(i+1)+'</td><td>'+(avatar?'<img class="tsb-avatar" src="'+escape(avatar)+'" width="48" height="48" alt="" loading="lazy">':'')+'<a href="https://www.roblox.com/users/'+escape(p.roblox)+'/profile" rel="noopener noreferrer">'+escape(p.displayName||p.username)+'</a><br><small>'+escape(p.username)+' · '+escape(guild.members.cache.get(uid)?.displayName||'Miembro')+'</small></td><td>'+escape(tsbPhase(p))+'</td><td>'+escape(p.host||'Sin elegir')+'<br>'+escape(tsbFlag(p.country))+'</td><td>'+escape(p.status||'Disponible')+'</td><td>'+escape(p.wins)+'V / '+escape(p.losses)+'D</td></tr>';
                 }).join('');
-                return reply(res,200,layout('TSB Competitive','<section class="plain"><span class="eyebrow">TIMMY MAX / COMPETITIVE</span><h1>'+escape(guild.name)+' · Top 10</h1><p>Phase 0 es la máxima · '+entries.length+' puestos ocupados · Puestos asignados por árbitros</p><div class="tsb-table-wrap"><table class="tsb-table"><thead><tr><th>Top</th><th>Jugador</th><th>Rank</th><th>Host / País</th><th>State</th><th>V/D</th></tr></thead><tbody>'+table+'</tbody></table></div><p>En Discord usa <code>&gt;profile</code> para crear y verificar tu perfil. Un árbitro decide el rango y el puesto.</p></section>',session,configured));
+                return reply(res,200,layout('TSB Competitive','<section class="plain"><span class="eyebrow">TIMMY MAX / COMPETITIVE</span><h1>'+escape(guild.name)+' · Top 10</h1><p>Phase 0 es la máxima · '+entries.length+' puestos ocupados · Puestos asignados por árbitros</p><div class="tsb-table-wrap"><table class="tsb-table"><thead><tr><th>Top</th><th>Jugador</th><th>Rank</th><th>Host / País</th><th>State</th><th>V/D</th></tr></thead><tbody>'+table+'</tbody></table></div><p>En Discord usa <code>&gt;profile</code> para crear y verificar tu perfil. Un árbitro decide el rango y el puesto.</p>'+ '<div data-tournament-live>'+tournamentHTML+'</div></section>',session,configured));
             }
             const publicGuild=route.match(/^\/community\/(\d{17,20})$/)?.[1];
             if(publicGuild){
@@ -476,7 +486,7 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                 if (!target) throw new WebError(503, 'La invitación de Timmy no está configurada.');
                 return redirect(res,target);
             }
-            if (route === '/') return reply(res, 200, landing(configured, client, Boolean(inviteURL(env)), session?.expires > Date.now() ? session : null));
+            if (route === '/') return reply(res, 200, landing(configured, client, Boolean(inviteURL(env)), session?.expires > Date.now() ? session : null,url.searchParams.get('demo')));
             if (route === '/guia') return reply(res, 200, layout('Guía rápida', guideContent(), session, configured));
             if (route === '/privacy' || route === '/terms') return reply(res, 200, layout(route === '/privacy' ? 'Política de privacidad' : 'Condiciones del servicio', legalPage(route), session, configured));
             if (route === '/owner' || route === '/owner/') {
@@ -536,9 +546,10 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                         if(!file)throw new WebError(404,'Portada no disponible.');
                         res.writeHead(200,{'Content-Type':'image/jpeg'});fs.createReadStream(file).on('error',()=>res.destroy()).pipe(res);return;
                     }
+                    const lavalinkStatus=section==='music'&&music?formatLavalinkInfo(await lavalinkInfo({env}),env):null;
                     const musicOwner=section==='music'&&Boolean(music?.legacyLocal&&music?.library?.managed)&&await isBotOwner(client,session.user.id);
                     res.setHeader('Referrer-Policy', 'same-origin');
-                    return reply(res,200,layout(tabs[section],settingsView({guild,cfg:store.guild(guild.id),section,session,url,rewards,music,musicOwner,security,communityExpansion}),session));
+                    return reply(res,200,layout(tabs[section],settingsView({guild,cfg:store.guild(guild.id),section,session,url,rewards,music,musicOwner,security,communityExpansion,lavalinkStatus}),session));
                 }
                 return reply(res, 200, serverPage(guild, store.guild(guild.id), definitions, session, store, client, privateRoutes));
             }

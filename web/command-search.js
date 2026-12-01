@@ -106,6 +106,7 @@ if (typeof document !== 'undefined') {
             copy.dataset.copy = result.best?.usage || '';
             if (updateUrl) {
                 const url = new URL(location.href);
+                url.searchParams.delete('cmd');url.hash='';
                 for (const [key,value] of [['q',q],['categoria',category.value]]) {
                     if (value) url.searchParams.set(key,value);
                     else url.searchParams.delete(key);

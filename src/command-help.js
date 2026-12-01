@@ -1,6 +1,6 @@
 'use strict';
 const {rank, question} = require('../web/command-search');
-const {tsbActions} = require('./command-catalog');
+const {tsbActions,tournamentUsage} = require('./command-catalog');
 
 const hints = {
     play:'poner pongo pon reproduce reproducir escuchar musica cancion canciones tema play music song',
@@ -14,6 +14,7 @@ const hints = {
     greroll:'elegir otro ganador sorteo repetir', gend:'terminar finalizar cerrar sorteo',
     robloxlink:'vincular vinculo enlazar cuenta roblox verificar',
     translate:'traducir traduzco traduccion idioma', profile:'perfil competitivo tsb roblox',
+    'tsb torneo':'torneos torneo copa bracket eliminacion inscripcion inscribir crear iniciar campeonato competitivo',
     'tsb top':'veo consultar tabla ranking clasificacion puestos posiciones top tsb',
     'tsb swap':'cambio cambiar intercambio intercambiar mover puesto puestos posicion posiciones top ganar gano 10 0 marcador',
     'tsb score':'registrar anotar resultado marcador estadisticas partida'
@@ -51,7 +52,7 @@ function helpEntries(catalog) {
     for (const d of new Set(catalog.prefix.values())) {
         if (d.name !== 'tsb') { add(d); continue; }
         for (const action of catalog.allowedTsb) {
-            add({name:'tsb '+action, usage:tsbActions[action], description:tsbDescriptions[action], category:'TSB'});
+            add({name:'tsb '+action, usage:action==='torneo'?tournamentUsage(d.tournamentManager):tsbActions[action], description:tsbDescriptions[action], category:'TSB'});
         }
     }
     return entries;

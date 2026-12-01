@@ -2,10 +2,11 @@
 const {rank} = require('./command-help');
 
 function commandDirectory(entries, params, escape) {
-    const query = (params.get('q') || '').trim().slice(0,160);
+    const exact=entries.find(e=>e.name===params.get('cmd'));
+    const query = (exact? '>'+exact.name : params.get('q') || '').trim().slice(0,160);
     const categories = [...new Set(entries.map(d => d.category))].sort((a,b) => a.localeCompare(b,'es'));
-    const category = categories.includes(params.get('categoria')) ? params.get('categoria') : '';
-    const {items, best, advice} = rank(entries, query, category);
+    const category = !exact&&categories.includes(params.get('categoria')) ? params.get('categoria') : '';
+    const {items, best, advice} = exact?{items:[exact],best:exact,advice:null}:rank(entries, query, category);
     const visible = new Set(items);
     const ordered = [...items, ...entries.filter(d => !visible.has(d))];
     function card(d) {
@@ -18,6 +19,7 @@ function commandDirectory(entries, params, escape) {
             '<div class="command-name"><span class="category">'+escape(d.category)+'</span><h3>'+escape('>'+d.name)+'</h3></div>'+
             '<div class="command-body"><p>'+escape(d.description)+'</p></div>'+
             '<button type="button" class="copy command-copy" data-copy="'+escape(d.usage)+'" aria-label="Copiar uso de '+escape(d.name)+'">Copiar</button>'+
+            '<a class="quiet tm-share-command" href="/commands?cmd='+encodeURIComponent(d.name)+'#'+escape(heading)+'" data-share-command>Compartir este comando</a>'+
             '<details class="command-details"><summary>Uso y alias</summary><div class="tm-dir-syntax"><code>'+escape(d.usage)+'</code>'+
             (d.example ? '<p>Ejemplo</p><code>'+escape(d.example)+'</code>' : '')+
             (d.aliases.length ? '<p>Alias de prefijo: '+escape(d.aliases.map(a=>'>'+a).join(', '))+'</p>' : '')+

@@ -461,3 +461,29 @@ if('serviceWorker' in navigator && window.isSecureContext)navigator.serviceWorke
  toggle.addEventListener('click',()=>set(top.dataset.navOpen!=='true'));nav.addEventListener('click',e=>{if(e.target.closest('a'))set(false);});top.addEventListener('keydown',e=>{if(e.key==='Escape'&&top.dataset.navOpen==='true'){set(false);toggle.focus();}});
  set(false);
 })();
+
+for(const link of document.querySelectorAll('[data-share-command]'))link.addEventListener('click',async event=>{
+    if(event.ctrlKey||event.metaKey||event.shiftKey||!navigator.clipboard?.writeText)return;
+    event.preventDefault();
+    const toast=document.getElementById('toast');
+    try{await navigator.clipboard.writeText(link.href);toast.textContent='Enlace del comando copiado.';}
+    catch{location.assign(link.href);return;}
+    clearTimeout(toastTimer);toast.hidden=false;toastTimer=setTimeout(()=>{toast.hidden=true;},3500);
+});
+
+const tournamentLive=document.querySelector('[data-tournament-live]');
+if(tournamentLive){
+    let refreshing=false;
+    setInterval(async()=>{
+        if(document.hidden||refreshing)return;refreshing=true;
+        try{
+            const url=new URL(location.href);url.searchParams.set('cuadro','1');
+            const res=await fetch(url,{credentials:'same-origin',cache:'no-store',redirect:'error'});
+            if(!res.ok){if([401,403,404].includes(res.status))tournamentLive.textContent='Cuadro no disponible. Actualiza la página.';return;}
+            const doc=new DOMParser().parseFromString(await res.text(),'text/html');
+            const next=doc.querySelector('.tm-tournament');
+            if(next)tournamentLive.replaceChildren(next);
+        }catch{ /* A transient failure does not remove the existing bracket. */ }
+        finally{refreshing=false;}
+    },15000);
+}
