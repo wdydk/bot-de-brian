@@ -5,7 +5,7 @@ function commandDirectory(entries, params, escape) {
     const exact=entries.find(e=>e.name===params.get('cmd'));
     const query = (exact? '>'+exact.name : params.get('q') || '').trim().slice(0,160);
     const categories = [...new Set(entries.map(d => d.category))].sort((a,b) => a.localeCompare(b,'es'));
-    const category = categories.includes(params.get('categoria')) ? params.get('categoria') : '';
+    const category = !exact&&categories.includes(params.get('categoria')) ? params.get('categoria') : '';
     const {items, best, advice} = exact?{items:[exact],best:exact,advice:null}:rank(entries, query, category);
     const visible = new Set(items);
     const ordered = [...items, ...entries.filter(d => !visible.has(d))];

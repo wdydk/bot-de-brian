@@ -387,6 +387,7 @@ class Music {
             if(!track.test&&!track.local&&!track.audiusId){console.warn('[MUSIC] EXTERNAL_TRACK_DISABLED');continue;}
             const current = { track, token: randomUUID(), children: [], bytes: 0, lastByte: Date.now(), stopped: false };
             s.current = current;
+            this.recordPlayback(s,track,'starting');
             try {
                 await entersState(s.connection, VoiceConnectionStatus.Ready, 15000);
                 if (current.stopped) return;

@@ -163,6 +163,7 @@ class Competitive{
             if(!s.enabled&&action!=='leave')throw new UserError('Activa TSB Competitive en /setup.');
             if(action==='torneo'){
                 const sub=(rest[0]||'ver').toLowerCase(),cfg=this.store.guild(ctx.guild.id),current=cfg.tsbTournament;
+                if(current?.channelId&&sub!=='crear'&&ctx.channel.id!==current.channelId)throw new UserError('Usa el canal original del torneo: <#'+current.channelId+'>.');
                 if(sub==='ver')return ctx.reply(tournaments.panel(current));
                 if(ctx.source?.isButton?.()&&rest[1]!==current?.id)throw new UserError('Este botón pertenece a un torneo anterior.');
                 if(!['unir','salir','crear','iniciar','resultado','cancelar'].includes(sub))throw new UserError(tournaments.usage);
@@ -173,6 +174,7 @@ class Competitive{
                 }
                 const verified=uid=>Boolean(this.verified(s).players[uid]);
                 const next=tournaments.transition(current,sub,{uid:ctx.user.id,verified,referee:managing,args:rest.slice(1)});
+                if(sub==='crear')next.channelId=ctx.channel.id;
                 const history=sub==='crear'&&current?[...(cfg.tsbTournamentHistory||[]),current].slice(-10):cfg.tsbTournamentHistory||[];
                 this.store.patchGuild(ctx.guild.id,{tsbTournament:next,tsbTournamentHistory:history});
                 if(ctx.source?.isButton?.()){
@@ -183,7 +185,7 @@ class Competitive{
                 const origin=require('./web').publicOrigin();if(origin&&s.channelId)payload.content+='\nCuadro web: '+origin+'/servers/'+ctx.guild.id+'/tsb';
                 if(sub==='iniciar'||sub==='resultado'&&next.rounds.length>current.rounds.length){
                     const users=[...new Set(next.rounds.at(-1).flatMap(m=>[m.a,m.b]).filter(Boolean))];
-                    payload.content+='\nNuevo cruce: '+users.map(id=>'<@'+id+'>').join(' ');payload.allowedMentions={parse:[],users};
+                    payload.content+='\nNuevos cruces:\n'+next.rounds.at(-1).filter(m=>m.a&&m.b).map(m=>'<@'+m.a+'> vs <@'+m.b+'>').join('\n');payload.allowedMentions={parse:[],users};
                 }
                 return ctx.reply(payload);
             }

@@ -20,7 +20,11 @@ async function inspect(guild,member,cfg,data,req){
  if(cfg.ticketPanelChannel&&cfg.ticketPanelChannel!==channel.id&&cfg.ticketPanelMessage)throw new UserError('Ya hay un panel de soporte en otro canal. No crearé un segundo panel.');
  if((cfg.supportRole!==role.id||cfg.ticketCategory!==category.id)&&Object.values(data.tickets||{}).some(t=>t.guildId===guild.id&&!t.competitive&&!t.closedAt&&t.status!=='closed'))throw new UserError('Cierra los tickets existentes antes de cambiar el rol o la categoría de soporte.');
  const everyone=channel.permissionsFor(guild.roles.everyone);
- const plan={role:role.id,channel:channel.id,category:category.id,before:JSON.stringify([cfg.supportRole,cfg.ticketCategory,cfg.ticketPanelChannel,cfg.ticketPanelMessage]),access:everyone?.has([P.ViewChannel,P.ReadMessageHistory])?'@everyone puede ver y leer el panel':'Solo quienes ya tienen acceso al canal pueden ver el panel'};
+ const roles=await guild.roles.fetch();
+ const canOpen=[...roles.values()].filter(r=>r.id!==guild.id&&!r.managed&&channel.permissionsFor(r)?.has([P.ViewChannel,P.ReadMessageHistory])).map(r=>r.id).sort();
+ const fingerprint=ch=>[ch.name,ch.parentId||null,[...ch.permissionOverwrites.cache.values()].map(o=>[o.id,String(o.allow.bitfield),String(o.deny.bitfield)]).sort()];
+ const permissionState=JSON.stringify([fingerprint(channel),fingerprint(category),[...roles.values()].map(r=>[r.id,String(r.permissions.bitfield)]).sort()]);
+ const plan={role:role.id,channel:channel.id,category:category.id,before:JSON.stringify([cfg.supportRole,cfg.ticketCategory,cfg.ticketPanelChannel,cfg.ticketPanelMessage]),permissionState,access:everyone?.has([P.ViewChannel,P.ReadMessageHistory])?'@everyone puede ver y leer el panel; cualquier miembro con acceso efectivo puede solicitar soporte':'Roles que por sí solos pueden ver y leer el panel: '+(canOpen.slice(0,12).map(id=>'<@&'+id+'>').join(', ')||'ninguno detectado')+(canOpen.length>12?' y otros '+(canOpen.length-12):'')+'. Permisos individuales y combinaciones de roles pueden variar'};
  return plan;
 }
 function summary(p){return 'Reutilizar <#'+p.channel+'> como panel de soporte.\n'+p.access+'.\nTickets privados en <#'+p.category+'>: el solicitante, <@&'+p.role+'> y Timmy tendrán acceso. Dueño y administradores de Discord conservan acceso; otros roles con acceso efectivo deben revisarse. No se cambia el canal existente ni sus permisos. El equipo con Gestionar canales puede gestionar tickets que pueda ver.';}
