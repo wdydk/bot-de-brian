@@ -159,7 +159,7 @@ class Competitive{
         return this.serial.run(ctx.guild.id,async()=>{
             let s=state(this.store.guild(ctx.guild.id));
             const action=(args[0]||'help').toLowerCase(), rest=args.slice(1);
-            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave | >tsb torneo ver | unir | salir\nStaff/Mod/Admin/Árbitros: >tsb torneo crear "nombre" 2-15 "premio" | iniciar | match @A vs @B winner=@B [A-B] | resultado <partida> <A-B> | cancelar CONFIRMAR\nEn ticket de reto: >tsb invite (añade al rival registrado). Árbitros: >tsb swap [marcador solicitante-rival] para revisar puestos de una prueba.\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb score\nÁrbitros: >tsb syncroles @usuario. Admins: >tsb publish y /setup. Dueño: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
+            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave | >tsb torneo ver | unir | salir\nStaff/Mod/Admin/Árbitros: >tsb torneo crear "nombre" 2-15 "premio" | iniciar | match @A vs @B winner=@B [10-0] | resultado <partida> <A-B> | cancelar CONFIRMAR\nEn ticket de reto: >tsb invite (añade al rival registrado). Árbitros: >tsb swap [marcador solicitante-rival] para revisar puestos de una prueba.\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb score\nÁrbitros: >tsb syncroles @usuario. Admins: >tsb publish y /setup. Dueño: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
             if(!s.enabled&&action!=='leave')throw new UserError('Activa TSB Competitive en /setup.');
             if(action==='torneo'){
                 const sub=(rest[0]||'ver').toLowerCase(),cfg=this.store.guild(ctx.guild.id),current=cfg.tsbTournament;
@@ -167,7 +167,7 @@ class Competitive{
                 const isButton=Boolean(ctx.source?.isButton?.());
                 if(current?.channelId&&sub!=='crear'&&ctx.channel.id!==current.channelId)throw new UserError('Usa el canal original del torneo: <#'+current.channelId+'>.');
                 if(isButton&&(rest[1]!==current?.id||current.messageId&&ctx.source.message.id!==current.messageId))throw new UserError('Este botón pertenece a un panel anterior.');
-                if(!['ver','unir','salir','crear','iniciar','resultado','match','cancelar'].includes(sub))throw new UserError(tournaments.usage);
+                if(!['ver','unir','salir','crear','iniciar','resultado','match','quitar','cancelar'].includes(sub))throw new UserError(tournaments.usage);
                 const managing=!['ver','unir','salir'].includes(sub);
                 const actor=await ctx.guild.members.fetch({user:ctx.user.id,force:true});
                 if(managing&&!tournaments.canManage(actor,ctx.guild,cfg))throw new UserError('Solo Staff, Mod, Admin, árbitro configurado o dueño pueden gestionar torneos.');
@@ -181,7 +181,7 @@ class Competitive{
                 }
                 if(sub==='unir'&&actor.user?.bot)throw new UserError('Los bots no pueden inscribirse.');
                 if(sub==='iniciar'&&current?.status==='registration'&&current.players.length===tournaments.capacity(current)){
-                    for(const uid of current.players){const member=await ctx.guild.members.fetch({user:uid,force:true}).catch(()=>null);if(!member||member.user?.bot)throw new UserError('Un inscrito ya no pertenece al servidor. Retira al jugador antes de iniciar o cancela el torneo.');}
+                    for(const uid of current.players){const member=await ctx.guild.members.fetch({user:uid,force:true}).catch(()=>null);if(!member||member.user?.bot)throw new UserError('Un inscrito ya no pertenece al servidor. Usa >tsb torneo quitar @jugador antes de iniciar o cancela el torneo.');}
                 }
                 const verified=uid=>Boolean(this.verified(s).players[uid]);
                 const next=tournaments.transition(current,sub,{uid:ctx.user.id,verified,referee:managing,args:rest.slice(1)});

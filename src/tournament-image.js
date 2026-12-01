@@ -3,7 +3,7 @@ const {renderPNG,avatarData}=require('./score-image');
 const {panel,capacity}=require('./tournaments');
 const {ExpiringCache,UserError}=require('./core');
 const {P}=require('./permissions');
-const avatars=new ExpiringCache(5*60000,2000);
+const avatars=new ExpiringCache(5*60000,256);
 async function identities(guild,t,profiles){
  const output={};
  // Bounded batches avoid a burst of Discord REST calls and CDN downloads.

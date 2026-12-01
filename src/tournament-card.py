@@ -16,7 +16,7 @@ def render(data):
     reg=not rounds
     size=2**math.ceil(math.log2(cap)); levels=int(math.log2(size))
     W=1100 if reg else max(1100, 280*(levels+1)+60)
-    H=232+math.ceil(cap/3)*116 if reg else 232+size*61
+    H=232+math.ceil(cap/3)*116 if reg else 262+size*61
     im=Image.new("RGB",(W,H),"#12172b");d=ImageDraw.Draw(im)
     for y in range(H):
         a=y/H;d.line((0,y,W,y),fill=(18+int(7*a),23+int(7*a),43+int(9*a)))
@@ -60,7 +60,7 @@ def render(data):
             card(x,y,w,h,uid,f"PLAZA {i+1:02d}  ·  "+("INSCRITO" if uid else "DISPONIBLE"))
     else:
         # Each column is the participants of that round; the final column is the champion.
-        w=228; step=(W-60-w)//levels; top=220; dy=61; h=48
+        w=228; step=(W-60-w)//levels; top=250; dy=61; h=48
         cols=[]
         for k in range(levels+1):
             count=size//(2**k)
@@ -82,7 +82,10 @@ def render(data):
                 elif k<len(rounds):
                     m=rounds[k][i//2];uid=m["a"] if i%2==0 else m.get("b")
                     if m.get("winner"):
-                        if uid==m["winner"]:accent="#6be3ae";desc="AVANZA"+(" · "+m["score"] if m.get("score") else "")
+                        if uid==m["winner"]:
+                            accent="#6be3ae";score=m.get("score")
+                            if score and score!="BYE" and uid==m.get("b"):score="-".join(reversed(score.split("-")))
+                            desc="AVANZA"+(" · "+("Pase libre" if score=="BYE" else score) if score else "")
                         elif uid:accent="#b56b84";desc="Eliminado"
                         else:desc="Pase libre"
                     else:desc=f"Partida {i//2+1}"

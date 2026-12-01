@@ -2,7 +2,7 @@
 const {UserError}=require('./core');
 const {randomUUID}=require('node:crypto');
 const fail=msg=>{throw new UserError(msg);};
-const usage='>tsb torneo ver | unir | salir · Staff/Mod/Admin/Árbitro: crear "nombre" 2-15 "premio", iniciar, match @A vs @B winner=@B [marcador A-B], resultado <partida> <A-B>, cancelar CONFIRMAR';
+const usage='>tsb torneo ver | unir | salir · Staff/Mod/Admin/Árbitro: crear "nombre" 2-15 "premio", iniciar, match @A vs @B winner=@B [marcador ganador-perdedor], resultado <partida> <A-B>, quitar @jugador, cancelar CONFIRMAR';
 const capacity=t=>t?.capacity??8;
 const userId=x=>/^<@!?(\d{17,20})>$/u.exec(x||'')?.[1];
 function parseCreate(args){
@@ -20,6 +20,7 @@ function transition(current,action,{uid,verified,referee,args=[]}){
  if(!t)fail('Todavía no hay torneo.');
  if(action==='unir'||action==='salir'){if(t.status!=='registration')fail('Inscripción cerrada.');if(action==='unir'){if(!verified(uid))fail('Crea tu perfil TSB con >profile y verifica Roblox primero.');if(t.players.includes(uid))fail('Ya estás inscrito.');if(t.players.length>=capacity(t))fail('Torneo lleno.');t.players.push(uid);}else{if(!t.players.includes(uid))fail('No estás inscrito.');t.players=t.players.filter(x=>x!==uid);}return t;}
  if(!referee)fail('Solo el equipo autorizado puede gestionar el torneo.');
+ if(action==='quitar'){const target=userId(args[0]);if(t.status!=='registration'||args.length!==1||!target||!t.players.includes(target))fail('Uso: >tsb torneo quitar @jugador inscrito, antes de iniciar.');t.players=t.players.filter(x=>x!==target);return t;}
  if(action==='iniciar'){if(args.length)fail('Uso: >tsb torneo iniciar.');if(t.status!=='registration'||t.players.length!==capacity(t))fail('Necesitas exactamente '+capacity(t)+' inscritos y un torneo abierto.');if(t.players.some(x=>!verified(x)))fail('Hay perfiles sin verificar; deben salir antes de iniciar.');const size=2**Math.ceil(Math.log2(t.players.length)),slots=[];for(let i=0;i<size/2;i++)slots.push(t.players[i],t.players[size-1-i]||null);t.rounds=[pair(slots)];t.status='running';advance(t);return t;}
  if(action==='resultado'||action==='match'){
   if(t.status!=='running')fail('No hay ronda activa.');
@@ -38,9 +39,9 @@ function transition(current,action,{uid,verified,referee,args=[]}){
    if(!m)fail('Esos jugadores no tienen un cruce en la ronda actual.');
    if(tail.length===2){
     const s=/^(\d{1,2})-(\d{1,2})$/u.exec(tail[1]);if(!s||Number(s[1])===Number(s[2]))fail('Marcador inválido o empate.');
-    // The score follows the two mentioned players, not winner-first.
-    if((Number(s[1])>Number(s[2])?a:b)!==winner)fail('El marcador debe coincidir con el ganador: primero @A, después @B.');
-    score=(m.a===a?[Number(s[1]),Number(s[2])]:[Number(s[2]),Number(s[1])]).join('-');
+    // match uses winner-loser order; persistence keeps A-B order.
+    if(Number(s[1])<Number(s[2]))fail('En match escribe primero los puntos del ganador y luego los del perdedor, por ejemplo 10-0.');
+    score=(m.a===winner?[Number(s[1]),Number(s[2])]:[Number(s[2]),Number(s[1])]).join('-');
    }
   }
   if(!m||m.winner||!m.b)fail('Elige una partida pendiente de la ronda actual.');

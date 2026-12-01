@@ -37,7 +37,7 @@ test('all capacities 2 through 15: every real matchup recorded exactly once, no 
   while(t.status==='running'){
    const m=t.rounds.at(-1).find(x=>!x.winner);
    assert.ok(m?.a&&m.b);games++;
-   t=transition(t,'match',{uid,verified,referee,args:['<@'+m.a+'>','vs','<@'+m.b+'>','winner=<@'+m.b+'>','0-10']});
+   t=transition(t,'match',{uid,verified,referee,args:['<@'+m.a+'>','vs','<@'+m.b+'>','winner=<@'+m.b+'>','10-0']});
   }
   assert.equal(games,n-1);assert.ok(players.includes(t.winner));
  }
@@ -48,9 +48,9 @@ test('optional score and reversed pair order are safe; rejects mismatched winner
  for(const p of [a,b])t=transition(t,'unir',{uid:p,verified,referee:false});
  t=transition(t,'iniciar',{uid,verified,referee});
  const args=['<@'+b+'>','vs','<@'+a+'>','winner=','<@'+a+'>'];
- assert.throws(()=>transition(t,'match',{uid,verified,referee,args:[...args,'10-0']}),/ganador/);
+ assert.throws(()=>transition(t,'match',{uid,verified,referee,args:[...args,'0-10']}),/ganador/);
  const done=transition(t,'match',{uid,verified,referee,args});assert.equal(done.winner,a);assert.equal(done.rounds[0][0].score,null);
- const scored=transition(t,'match',{uid,verified,referee,args:[...args,'0-10']});assert.equal(scored.rounds[0][0].score,'10-0');
+ const scored=transition(t,'match',{uid,verified,referee,args:[...args,'10-0']});assert.equal(scored.rounds[0][0].score,'10-0');
 });
 test('limits, authorization and missing profiles are enforced',()=>{
  const uid='ref',verified=()=>false,referee=true;
@@ -58,4 +58,13 @@ test('limits, authorization and missing profiles are enforced',()=>{
  const t=transition(null,'crear',{uid,verified,referee,args:['Copa','15']});
  assert.throws(()=>transition(t,'unir',{uid:'x',verified,referee:false}),/>profile/);
  assert.throws(()=>transition(t,'iniciar',{uid,verified,referee:false}),/autorizado/);
+});
+
+test('staff can remove departed entrant before start, but cannot remove after start',()=>{
+ const uid='ref',verified=()=>true,referee=true,p='100000000000000001',q='100000000000000002';
+ let t=transition(null,'crear',{uid,verified,referee,args:['Copa','2']});
+ for(const id of [p,q])t=transition(t,'unir',{uid:id,verified,referee:false});
+ assert.throws(()=>transition(t,'quitar',{uid:p,verified,referee:false,args:['<@'+q+'>']}));
+ assert.deepEqual(transition(t,'quitar',{uid,verified,referee,args:['<@'+q+'>']}).players,[p]);
+ t=transition(t,'iniciar',{uid,verified,referee});assert.throws(()=>transition(t,'quitar',{uid,verified,referee,args:['<@'+q+'>']}));
 });

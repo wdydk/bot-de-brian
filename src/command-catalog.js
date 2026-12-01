@@ -13,8 +13,8 @@ const directoryReplies = new Set(['help','ticket','sorteos','cumple','rc','priva
 const publicTsb = ['help', 'top', 'vs', 'leave', 'join', 'torneo'];
 
 const tournamentPublic=['ver','unir','salir'];
-const tournamentStaff=['crear','iniciar','resultado','match','cancelar'];
-const tournamentUsage=manager=>'>tsb torneo ver ; >tsb torneo unir ; >tsb torneo salir'+(manager?' ; >tsb torneo crear "nombre" 2-15 "premio" ; >tsb torneo iniciar ; >tsb torneo match @A vs @B winner=@B [A-B] ; >tsb torneo resultado <partida> <A-B> ; >tsb torneo cancelar CONFIRMAR':'');
+const tournamentStaff=['crear','iniciar','resultado','match','quitar','cancelar'];
+const tournamentUsage=manager=>'>tsb torneo ver ; >tsb torneo unir ; >tsb torneo salir'+(manager?' ; >tsb torneo crear "nombre" 2-15 "premio" ; >tsb torneo iniciar ; >tsb torneo match @A vs @B winner=@B [10-0] ; >tsb torneo resultado <partida> <A-B> ; >tsb torneo quitar @jugador ; >tsb torneo cancelar CONFIRMAR':'');
 function competitiveEntries(actions, tournamentManager=false) {
     return [
         {name:'profile', usage:'>profile [@usuario]', description:'Crea o consulta un perfil competitivo de Roblox.', category:'TSB'},
