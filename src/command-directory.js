@@ -18,6 +18,7 @@ function commandDirectory(entries, params, escape) {
             '<div class="command-name"><span class="category">'+escape(d.category)+'</span><h3>'+escape('>'+d.name)+'</h3></div>'+
             '<div class="command-body"><p>'+escape(d.description)+'</p></div>'+
             '<button type="button" class="copy command-copy" data-copy="'+escape(d.usage)+'" aria-label="Copiar uso de '+escape(d.name)+'">Copiar</button>'+
+            '<a class="tm-command-share" href="/commands?q='+encodeURIComponent('>'+d.name)+'#'+encodeURIComponent(heading)+'" data-share-command>Compartir este comando</a>'+
             '<details class="command-details"><summary>Uso y alias</summary><div class="tm-dir-syntax"><code>'+escape(d.usage)+'</code>'+
             (d.example ? '<p>Ejemplo</p><code>'+escape(d.example)+'</code>' : '')+
             (d.aliases.length ? '<p>Alias de prefijo: '+escape(d.aliases.map(a=>'>'+a).join(', '))+'</p>' : '')+

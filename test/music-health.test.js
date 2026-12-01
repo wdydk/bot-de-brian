@@ -1,0 +1,3 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');const {publicMusicStatus}=require('../src/lavalink-info');
+test('distinguishes metadata from playback',()=>{const env={MUSIC_CATALOG:'lavasrc'};assert.equal(publicMusicStatus({status:'network'},env).status,'unavailable');assert.equal(publicMusicStatus({status:'ok',sources:['http'],plugins:[]},env).status,'catalog-missing');assert.equal(publicMusicStatus({status:'ok',sources:['spotify'],plugins:['lavasrc-plugin 4']},env).status,'catalog-present');assert.match(publicMusicStatus({status:'ok',sources:['spotify'],plugins:['lavasrc']},env).message,/sin verificar/);});

@@ -89,6 +89,15 @@ class Tickets {
         }
         return Buffer.from(body.join('\n'), 'utf8');
     }
+    async existingFor(guild,member){
+        for(const [channelId,ticket] of Object.entries(this.store.data.tickets||{})){
+            if(ticket.competitive||ticket.guildId!==guild.id||ticket.ownerId!==member.id||ticket.closedAt||ticket.status==='closed')continue;
+            const channel=await guild.channels.fetch(channelId).catch(e=>{if(e.code===10003)return null;throw e;});
+            if(!channel)continue;
+            return {channel,canView:Boolean(channel.permissionsFor(member)?.has([P.ViewChannel,P.ReadMessageHistory]))};
+        }
+        return null;
+    }
     async open(interaction, category) {
         const guild = interaction.guild;
         const cfg = this.store.guild(guild.id);
@@ -106,7 +115,7 @@ class Tickets {
                     if (error.code === 10003) return null;
                     throw error;
                 });
-                if (exists) throw new UserError(`Ya tienes un ticket: <#${channelId}>.`);
+                if (exists) { const member=await guild.members.fetch(interaction.user.id); if(!exists.permissionsFor(member)?.has([P.ViewChannel,P.ReadMessageHistory]))throw new UserError('Ya tienes un ticket pero no puedes verlo. Pide al staff que revise tus permisos.'); return interaction.editReply({content:`Ya tienes un ticket: <#${channelId}>. Continúa allí; no se creó otro.`,allowedMentions:{parse:[]}}); }
                 delete this.store.data.tickets[channelId];
             }
             const me = await guild.members.fetchMe();
