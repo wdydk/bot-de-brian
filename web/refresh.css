@@ -419,3 +419,6 @@ textarea:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
     .tm-dir-card .command-name { min-width: 0; }
     .tm-dir-card h3 { overflow-wrap: anywhere; }
 }
+
+.tm-metric-link{color:inherit;text-decoration:none;display:block}.tm-metric-link:hover,.tm-metric-link:focus-visible,.tm-command-share:focus-visible{outline:2px solid currentColor;outline-offset:3px}.tm-command-share{display:inline-block;margin:.5rem 0;font-size:.88rem}.tm-tournament{margin-top:2rem}.tm-round{padding:1rem;margin:.75rem 0;border:1px solid currentColor;border-radius:12px}.tm-round li{padding:.35rem 0}#tm-ticket-details,#tm-verification-details{margin:1rem 0;scroll-margin-top:5rem}.tm-try-cta{font-weight:700}
+@media(max-width:640px){.tm-cover .cover-actions{display:grid;grid-template-columns:1fr 1fr;gap:.65rem}.tm-cover .cover-actions .button{min-height:44px;text-align:center;justify-content:center}.tm-cover .cover-actions .primary,.tm-cover .cover-actions .tm-try-cta{grid-column:1/-1}.tm-command-share{min-height:44px;display:inline-flex;align-items:center}}

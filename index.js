@@ -1090,6 +1090,8 @@ function buildBot({ store, client, ai } = {}) {
     });
     add('ticket', 'Indica dónde abrir tu ticket', '>ticket', { category: 'Tickets', private: true, aliases: ['tickets'] }, async ctx => {
         const c = store.guild(ctx.guild.id);
+        const existing=await tickets.existingFor(ctx.guild,ctx.member);
+        if(existing)return ctx.reply(existing.canView?'Continúa en tu ticket abierto: <#'+existing.channel.id+'>.':'Ya tienes un ticket abierto, pero no tienes permiso para verlo. Contacta al staff.');
         if (!c.ticketPanelChannel || !c.ticketPanelMessage) return ctx.reply('El equipo todavía no ha publicado el panel de soporte de este servidor. Pídeles que lo configuren.');
         const channel = await ctx.guild.channels.fetch(c.ticketPanelChannel).catch(() => null);
         if (!channel?.permissionsFor(ctx.member)?.has([P.ViewChannel, P.ReadMessageHistory])) throw new UserError('El panel de soporte no está disponible para ti. Contacta al equipo del servidor.');
