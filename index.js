@@ -13,6 +13,7 @@ const { parseAdminBuild, executeAdminBuild } = require('./src/admin-build');
 const {parseStaffBundle,parseStaffPreset,inspect:inspectStaffBundle,executeStaffBundle}=require('./src/admin-staff-bundle');
 const adminIntent=require('./src/admin-intent');
 const serverBuilder=require('./src/server-builder');
+const supportPlan=require('./src/support-plan');
 const channelDialogue=require('./src/channel-dialogue');
 const channelPrivacy=require('./src/bulk-channel-privacy');
 const adminConversation=require('./src/admin-conversation');
@@ -322,11 +323,16 @@ function buildBot({ store, client, ai } = {}) {
         return channelDialog.route(ctx,cfg,text,options,(context,raw)=>previewAdminPlan(context,adminIntent.validate(raw)));
     }
     async function tryServerBuilder(ctx,text,options={}){
-        const request=serverBuilder.request(text,options);
-        if(!request||!ctx.guild)return false;
+        const support=supportPlan.request(text,options),request=serverBuilder.request(text,options);
+        if((!request&&!support)||!ctx.guild)return false;
         const cfg=store.guild(ctx.guild.id);
         if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
-        await requireConfiguredAdmin(ctx,cfg);
+        const actor=await requireConfiguredAdmin(ctx,cfg);
+        if(support){
+            const plan=await supportPlan.inspect(ctx.guild,actor,cfg,store.data,support),token=randomUUID();
+            adminPlans.set(token,{guildId:ctx.guild.id,userId:ctx.user.id,channelId:ctx.channel.id,support:plan});
+            await ctx.reply({embeds:[embed('Timmy · Plan de soporte',supportPlan.summary(plan))],components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:adminplan:'+token+':confirm').setLabel('Confirmar soporte').setStyle(ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:adminplan:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))],allowedMentions:{parse:[]}});return true;
+        }
         const inventory={roles:[...(await ctx.guild.roles.fetch()).values()],channels:[...(await ctx.guild.channels.fetch()).values()].filter(Boolean)};
         const plan=adminIntent.validate(serverBuilder.build(request,inventory),{builder:true});
         await previewAdminPlan(ctx,plan);return true;
@@ -1346,7 +1352,7 @@ function buildBot({ store, client, ai } = {}) {
             if (!message.attachments?.size) {
                 const options={botId:client.user?.id,requireAddress:true};
                 if(message.guild&&channelPrivacy.request(message.content,options)&&await tryBulkPrivacy(await makeContext(message),message.content,options))return;
-                if(message.guild&&serverBuilder.request(message.content,options)&&await tryServerBuilder(await makeContext(message),message.content,options))return;
+                if(message.guild&&(serverBuilder.request(message.content,options)||supportPlan.request(message.content,options))&&await tryServerBuilder(await makeContext(message),message.content,options))return;
                 if(message.guild&&channelDialogue.parse(message.content,options)&&await tryChannelDialogue(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await guided.route(await makeContext(message),message.content))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await tryAdminConversation(await makeContext(message),message.content,options))return;
@@ -1476,6 +1482,7 @@ function buildBot({ store, client, ai } = {}) {
                 return await channelCreations.run(ctx.guild.id,async()=>{
                     const cfg=store.guild(ctx.guild.id);
                     if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('Usa un canal normal con IA habilitada.');
+                    if(job.support){const member=await requireConfiguredAdmin(ctx,cfg);const result=await supportPlan.apply({guild:ctx.guild,member,store,tickets,plan:job.support});await log(ctx.guild,'Panel de soporte configurado por IA',{actor:ctx.user,channel:ctx.channel}).catch(()=>{});return ctx.reply(result);}
                     const result=await adminIntent.execute(ctx,job.plan,cfg);
                     if(result.roleResults?.length===1)adminContext.recent.set(adminContext.key(ctx),result.roleResults[0]);
                     else if(result.roleResults?.length>1)adminContext.recent.delete(adminContext.key(ctx));

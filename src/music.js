@@ -118,7 +118,7 @@ function toneBuffer(seconds = 3) {
 class Music {
     constructor(client, store) {
         this.client = client; this.store = store;
-        this.sessions = new Map(); this.serial = new Serial();
+        this.sessions = new Map(); this.serial = new Serial(); this.lastPlayback = new Map();
         this.searches = new Set(); this.catalog = new MusicCatalog(store);
         this.safety=new MusicSafety();this.library=new AudioLibrary(store.directory);
         this.trackCache = new TrackCache();
@@ -242,10 +242,12 @@ class Music {
             if(!track.lavaEncoded)continue;
             const current={track,token:randomUUID(),children:[],stopped:false,bytes:0,lastByte:Date.now()};
             s.current=current;
+            this.recordPlayback(s,track,'starting');
             try{
                 await s.connection.play(track,current.token,s.volume);
                 if(current.failure)throw current.failure;
                 s.player.state.status='playing';
+                this.recordPlayback(s,track,'started');
                 if(track.lavaTest){current.watchdog=setTimeout(()=>this._scheduleFinish(s,current.token,'end'),15000);current.watchdog.unref();}
                 if(track.lavaTest)await s.text.send({content:'🔊 Lavalink inició el tono de prueba de 5 segundos. Confirma si lo escuchaste.',allowedMentions:{parse:[]}}).catch(()=>{});
                 else try{current.panel=await s.text.send(playerPayload(s,current));}catch{}
@@ -325,6 +327,7 @@ class Music {
         this.serial.run(s.guildId, () => this._finish(s, token, reason, error)).catch(e => console.warn('[MUSIC FINISH]', e.name));
     }
     async reportFailure(s,error,track){
+        this.recordPlayback(s,track,'failed');
         if(error?.code==='MUSIC_LOOKUP_BUSY'){
             console.warn('[MUSIC LOOKUP] BUSY');
             await s.text.send({content:'❌ '+error.message,allowedMentions:{parse:[]}}).catch(()=>{});
@@ -432,6 +435,7 @@ class Music {
                 if (current.failure) throw current.failure;
                 if (!current.bytes) throw new Error('No se recibieron bytes de audio');
                 if(!track.test)this.safety.success(s.guildId);
+                this.recordPlayback(s,track,'started');
                 current.watchdog = setInterval(() => {
                     if (s.player.state.status === AudioPlayerStatus.Playing && Date.now() - current.lastByte > 25000) {
                         fail(new Error('La fuente de audio dejó de enviar datos'));
@@ -617,9 +621,22 @@ class Music {
             if (action === 'resume') { const changed = s.player.unpause(); if (changed) s.current.lastByte = Date.now(); await this.refreshPanel(s); return changed ? 'Música reanudada.' : 'No se pudo reanudar en el estado actual.'; }
         });
     }
+    recordPlayback(s,track,status){
+        if(!track||track.test||track.lavaTest)return;
+        this.lastPlayback ||= new Map();
+        const previous=this.lastPlayback.get(s.guildId);
+        const title=String(track.title||'Pista').replace(/[\r\n<>]/g,' ').slice(0,150);
+        this.lastPlayback.delete(s.guildId);
+        this.lastPlayback.set(s.guildId,{title,backend:s.backend==='lavalink'?'Lavalink':'Discord Voice',status,started:status==='started'||status==='failed'&&previous?.title===title&&previous.started===true,at:Date.now()});
+        if(this.lastPlayback.size>2000)this.lastPlayback.delete(this.lastPlayback.keys().next().value);
+    }
+    playbackStatus(guild){
+        const s=this.sessions.get(guild.id),last=this.lastPlayback?.get(guild.id);
+        return {catalog:this.lavaCatalog?'LavaSrc':'Audius',backend:s?.backend==='lavalink'?'Lavalink':s?'Discord Voice':'sin sesión',last:last||null};
+    }
     snapshot(guild){
         const s=this.sessions.get(guild.id),diag=this.safety.snapshot(guild.id);
-        return {active:Boolean(s),voice:s?.connection.state.status||'—',player:s?.player.state.status||'idle',volume:Math.round((s?.volume??.65)*100),current:s?.current?.track.title||null,queue:(s?.queue||[]).slice(0,50).map(t=>String(t.title||'Pista').slice(0,150)),total:s?.queue.length||0,diag,library:this.library.list().map(({id,title,rights,artist,cover,managed,duration,spotifyUrl})=>({id,title,rights,artist,cover,managed,duration,spotifyUrl})),spotify:this.catalog.ready(),youtubeApi:Boolean(this.catalog.env.YOUTUBE_API_KEY)};
+        return {...this.playbackStatus(guild),active:Boolean(s),voice:s?.connection.state.status||'—',player:s?.player.state.status||'idle',volume:Math.round((s?.volume??.65)*100),current:s?.current?.track.title||null,queue:(s?.queue||[]).slice(0,50).map(t=>String(t.title||'Pista').slice(0,150)),total:s?.queue.length||0,diag,library:this.library.list().map(({id,title,rights,artist,cover,managed,duration,spotifyUrl})=>({id,title,rights,artist,cover,managed,duration,spotifyUrl})),spotify:this.catalog.ready(),youtubeApi:Boolean(this.catalog.env.YOUTUBE_API_KEY)};
     }
     async webAction(ctx,action,value){
         // All web controls require an already active voice session and current DJ/access checks.
@@ -648,10 +665,11 @@ class Music {
         }
     }
     diagnostic(guild) {
-        const s = this.sessions.get(guild.id),diag=this.safety.snapshot(guild.id);
+        const s = this.sessions.get(guild.id),diag=this.safety.snapshot(guild.id),status=this.playbackStatus(guild);
         return [
             'Spotify API: ' + (this.catalog.ready() ? 'configurada' : 'pendiente'),
-            'Catálogo para >play: ' + (this.lavaCatalog ? 'LavaSrc' : 'Audius'),
+            'Catálogo para >play: ' + status.catalog,
+            'Último intento de audio (esta instancia): '+(status.last?status.last.title+' · '+({started:'inicio confirmado por motor',starting:'iniciando',failed:'error de audio'}[status.last.status])+(status.last.status==='failed'&&status.last.started?' tras iniciar':''):'sin registro'),
             'Motor de voz: '+(s?.backend==='lavalink'?'Lavalink':s?'Discord Voice':'sin sesión') + (this.legacyLocal ? ' · compatibilidad local' : ' · sin biblioteca local'),
             `Sesión: ${s ? 'activa' : 'no conectada'}`,
             `Conexión: ${s?.connection.state.status || '—'}`,

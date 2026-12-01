@@ -461,3 +461,12 @@ if('serviceWorker' in navigator && window.isSecureContext)navigator.serviceWorke
  toggle.addEventListener('click',()=>set(top.dataset.navOpen!=='true'));nav.addEventListener('click',e=>{if(e.target.closest('a'))set(false);});top.addEventListener('keydown',e=>{if(e.key==='Escape'&&top.dataset.navOpen==='true'){set(false);toggle.focus();}});
  set(false);
 })();
+
+for(const link of document.querySelectorAll('[data-share-command]'))link.addEventListener('click',async event=>{
+    if(event.ctrlKey||event.metaKey||event.shiftKey||!navigator.clipboard?.writeText)return;
+    event.preventDefault();
+    const toast=document.getElementById('toast');
+    try{await navigator.clipboard.writeText(link.href);toast.textContent='Enlace del comando copiado.';}
+    catch{location.assign(link.href);return;}
+    clearTimeout(toastTimer);toast.hidden=false;toastTimer=setTimeout(()=>{toast.hidden=true;},3500);
+});

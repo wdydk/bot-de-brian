@@ -180,6 +180,7 @@ class Competitive{
                     return ctx.reply('Inscripción guardada: '+next.players.length+'/8.');
                 }
                 const payload=tournaments.panel(next);
+                const origin=require('./web').publicOrigin();if(origin&&s.channelId)payload.content+='\nCuadro web: '+origin+'/servers/'+ctx.guild.id+'/tsb';
                 if(sub==='iniciar'||sub==='resultado'&&next.rounds.length>current.rounds.length){
                     const users=[...new Set(next.rounds.at(-1).flatMap(m=>[m.a,m.b]).filter(Boolean))];
                     payload.content+='\nNuevo cruce: '+users.map(id=>'<@'+id+'>').join(' ');payload.allowedMentions={parse:[],users};

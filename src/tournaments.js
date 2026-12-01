@@ -18,4 +18,9 @@ function transition(current,action,{uid,verified,referee,args=[]}){
 const labels={registration:'Inscripción abierta',running:'En curso',finished:'Finalizado',cancelled:'Cancelado'};
 function summary(t){if(!t)return 'No hay torneo. '+usage;const lines=[t.name+' · '+labels[t.status],t.players.length+'/8 inscritos'];if(t.status==='registration')lines.push(...t.players.map(id=>'<@'+id+'>'));for(const [r,round] of t.rounds.entries())lines.push('Ronda '+(r+1),...round.map((m,i)=>(i+1)+'. <@'+m.a+'>'+(m.b?' vs <@'+m.b+'>':' · pase libre')+(m.score?' · '+m.score:'')));if(t.winner)lines.push('Campeón: <@'+t.winner+'>');return lines.join('\n').slice(0,1900);}
 function panel(t){return {content:summary(t),allowedMentions:{parse:[]},components:t?.status==='registration'&&t.players.length<8?[{type:1,components:[{type:2,style:3,label:'Inscribirme',custom_id:'tm:tsbtournament:'+t.id}]}]:[]};}
-module.exports={transition,summary,usage,panel};
+function bracket(t,players,esc){
+ if(!t)return '<section class="tm-tournament"><h2>Torneos TSB</h2><p>No hay torneo registrado.</p></section>';
+ const name=id=>esc(players[id]?.displayName||players[id]?.username||'Jugador');
+ return '<section class="tm-tournament"><h2>Torneo: '+esc(t.name)+'</h2><p>'+esc(labels[t.status]||'Desconocido')+' · '+t.players.length+'/8 inscritos</p><p>Inscripción: <code>&gt;tsb torneo unir</code> · <a href="">Actualizar cuadro</a></p>'+(t.winner?'<p><strong>Campeón: '+name(t.winner)+'</strong></p>':'')+'<div class="tm-tournament-rounds">'+t.rounds.map((r,i)=>'<section class="tm-tournament-round"><h3>'+esc(['Cuartos','Semifinal','Final'][i]||'Ronda '+(i+1))+'</h3><ol>'+r.map(m=>'<li>'+name(m.a)+' vs '+(m.b?name(m.b):'Pase libre')+' · '+esc(m.score||'Pendiente')+(m.winner?' · Ganador: '+name(m.winner):'')+'</li>').join('')+'</ol></section>').join('')+'</div></section>';
+}
+module.exports={transition,summary,usage,panel,bracket};
