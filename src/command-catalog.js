@@ -12,10 +12,13 @@ const tsbActions={
 const directoryReplies = new Set(['help','ticket','sorteos','cumple','rc','privacy','forget','emojis','spotify']);
 const publicTsb = ['help', 'top', 'vs', 'leave', 'join', 'torneo'];
 
-function competitiveEntries(actions) {
+const tournamentPublic=['ver','unir','salir'];
+const tournamentStaff=['crear','iniciar','resultado','cancelar'];
+const tournamentUsage=manager=>'>tsb torneo ver ; >tsb torneo unir ; >tsb torneo salir'+(manager?' ; >tsb torneo crear <nombre> ; >tsb torneo iniciar ; >tsb torneo resultado <partida> <A-B> ; >tsb torneo cancelar CONFIRMAR':'');
+function competitiveEntries(actions, tournamentManager=false) {
     return [
         {name:'profile', usage:'>profile [@usuario]', description:'Crea o consulta un perfil competitivo de Roblox.', category:'TSB'},
-        {name:'tsb', usage:[...actions].map(action => tsbActions[action]).join(' ; '), description:'The Strongest Battlegrounds competitivo.', category:'TSB'}
+        {name:'tsb', usage:[...actions].map(action => action==='torneo'?tournamentUsage(tournamentManager):tsbActions[action]).join(' ; '), tournamentManager, description:'The Strongest Battlegrounds competitivo.', category:'TSB'}
     ];
 }
 
@@ -76,7 +79,7 @@ function catalog({definitions,slashDefinitions,ctx,cfg,ticket,canShow,canConfigu
         if (referee) for (const name of ['add','remove','score','phase','syncroles']) allowedTsb.add(name);
         if (isAdmin(ctx.member,ctx.guild)) allowedTsb.add('publish');
         if (owner) for (const name of ['reset','clearboard','deletematch']) allowedTsb.add(name);
-        entries.push(...competitiveEntries(allowedTsb));
+        entries.push(...competitiveEntries(allowedTsb,Boolean(referee)));
         if (referee) add('phase','>phase 1 low weak @usuario','Asignar fase, nivel y fuerza (árbitros)');
     }
     // Dispatcher names (including inaccessible commands and aliases) take precedence over custom replies.
@@ -123,6 +126,7 @@ function validateAnswer(answer,c,{webPaths=[]}={}){
   if(!e){invalid.push({root,marker,sub});continue;}
   if(e.name==='serverpro'&&sub&&(!Object.hasOwn(serverActions,sub)||(sub==='backup'&&(!c.owner||(next&&!['create','list','export','preview','restore'].includes(next))))||(sub==='design'&&next&&!['community','competitive','support'].includes(next))))invalid.push({root,marker,sub});
   if(e.name==='tsb'&&sub&&!c.allowedTsb.has(sub))invalid.push({root,marker,sub});
+  if(e.name==='tsb'&&sub==='torneo'&&next&&![...tournamentPublic,...(e.tournamentManager?tournamentStaff:[])].includes(next))invalid.push({root,marker,sub});
  }
  if(!invalid.length)return answer;
  // Only deterministic, explicitly documented repairs; no fuzzy executable guesses.
@@ -131,4 +135,4 @@ function validateAnswer(answer,c,{webPaths=[]}={}){
  }
  return 'No puedo confirmar la sintaxis o el acceso de todos los comandos de esa respuesta. Usa `>help` para consultar los comandos disponibles para ti. Si me dices qué función buscas, puedo ayudarte con el comando documentado.';
 }
-module.exports={catalog,publicCatalog,indexCommands,guide,validateAnswer,tsbActions};
+module.exports={catalog,publicCatalog,indexCommands,guide,validateAnswer,tsbActions,tournamentUsage};

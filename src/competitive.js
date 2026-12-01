@@ -159,7 +159,7 @@ class Competitive{
         return this.serial.run(ctx.guild.id,async()=>{
             let s=state(this.store.guild(ctx.guild.id));
             const action=(args[0]||'help').toLowerCase(), rest=args.slice(1);
-            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave | >tsb torneo ver\nEn ticket de reto: >tsb invite (añade al rival registrado). Árbitros: >tsb swap [marcador solicitante-rival] para revisar puestos de una prueba.\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb score\nÁrbitros: >tsb syncroles @usuario. Admins: >tsb publish y /setup. Dueño: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
+            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave | >tsb torneo ver | unir | salir\nÁrbitros: >tsb torneo crear <nombre> | iniciar | resultado <partida> <A-B> | cancelar CONFIRMAR\nEn ticket de reto: >tsb invite (añade al rival registrado). Árbitros: >tsb swap [marcador solicitante-rival] para revisar puestos de una prueba.\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb score\nÁrbitros: >tsb syncroles @usuario. Admins: >tsb publish y /setup. Dueño: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
             if(!s.enabled&&action!=='leave')throw new UserError('Activa TSB Competitive en /setup.');
             if(action==='torneo'){
                 const sub=(rest[0]||'ver').toLowerCase(),cfg=this.store.guild(ctx.guild.id),current=cfg.tsbTournament;
@@ -168,6 +168,9 @@ class Competitive{
                 if(!['unir','salir','crear','iniciar','resultado','cancelar'].includes(sub))throw new UserError(tournaments.usage);
                 const managing=!['unir','salir'].includes(sub);
                 if(managing)await this.referee(ctx,s);
+                if(sub==='iniciar'&&current?.status==='registration'&&current.players.length===8){
+                    for(const uid of current.players){const member=await ctx.guild.members.fetch({user:uid,force:true}).catch(()=>null);if(!member||member.user?.bot)throw new UserError('Un inscrito ya no es miembro del servidor. Cancela el torneo y abre nuevas inscripciones.');}
+                }
                 const verified=uid=>Boolean(this.verified(s).players[uid]);
                 const next=tournaments.transition(current,sub,{uid:ctx.user.id,verified,referee:managing,args:rest.slice(1)});
                 const history=sub==='crear'&&current?[...(cfg.tsbTournamentHistory||[]),current].slice(-10):cfg.tsbTournamentHistory||[];

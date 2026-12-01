@@ -56,12 +56,19 @@ function build(spec,inventory={roles:[],channels:[]}){
   for(const i of phases)actions.push(role(unique('Phase '+i,usedRoles),'member',[0xf59e0b,0xef4444,0x8b5cf6,0x3b82f6,0x22c55e,0x94a3b8][i]));
  }
  const a=(n,p)=>access(roleNames[n],p),team=['Staff','Moderator','Admin'],staff=team.map(n=>a(n,write)),ref=spec.theme==='competitive'?[a('Referee',write),...team.map(n=>a(n,write))]:staff;
+ const selected=new Set();
  const existing=(name,type,parent)=>{
   if(!spec.reuse)return null;
-  const matches=inventory.channels.filter(c=>fold(c.name)===fold(name));
+  // A text channel and a voice channel can legitimately share the same name.
+  const matches=inventory.channels.filter(c=>c.type===type&&fold(c.name)===fold(name)&&!selected.has(c.id));
   if(!matches.length)return null;
-  if(matches.length!==1||matches[0].type!==type||(matches[0].parentId||null)!==(parent||null))throw new UserError('Canal existente ambiguo o en otra categoría: '+name+'. Selecciona un canal exacto antes de continuar.');
-  const found=matches[0];actions.push({type:'reuse_channel',channel:found.id});return found.id;
+  const preferred=type===ChannelType.GuildCategory||/^\d{17,20}$/u.test(parent||'')?matches.filter(c=>(c.parentId||null)===(parent||null)):[];
+  const candidates=preferred.length?preferred:matches;
+  if(candidates.length!==1)throw new UserError('Canal existente ambiguo: '+name+'. Coinciden '+candidates.map(c=>'<#'+c.id+'>').join(', ')+'. Indica cuál conservar o renombra el duplicado antes de repetir.');
+  const found=candidates[0];selected.add(found.id);
+  // Keep in its current category even when the template proposes a different one.
+  actions.push({type:'reuse_channel',channel:found.id,expectedType:type,expectedName:found.name,expectedParent:found.parentId||null});
+  return found.id;
  };
  const category=(n,privateAccess=null)=>{
   const reused=existing(cat(n),ChannelType.GuildCategory,null);if(reused)return reused;
@@ -69,7 +76,7 @@ function build(spec,inventory={roles:[],channels:[]}){
   actions.push({type:'create_channel',name,channelType:'category',visibility:privateAccess?'private':'public',access:privateAccess||[],category:null,topic:''});return name;
  };
  const channel=(n,parent,group,opts={})=>{
-  const reused=existing(ch(n,group),opts.voice?ChannelType.GuildVoice:ChannelType.GuildText,/^\d{17,20}$/u.test(parent)?parent:null);if(reused){if(!/^\d{17,20}$/u.test(parent))throw new UserError('No reutilizo un canal fuera de su categoría prevista.');return;}
+  const reused=existing(ch(n,group),opts.voice?ChannelType.GuildVoice:ChannelType.GuildText,parent);if(reused)return;
   const name=unique(ch(n,group),usedChannels);
   actions.push({type:'create_channel',name,channelType:opts.voice?'voice':'text',visibility:opts.access?'private':opts.readonly?'readonly':'public',access:opts.access||[],category:parent,topic:opts.voice?'':(opts.topic||'')});
  };
