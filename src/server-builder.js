@@ -14,7 +14,7 @@ function request(text,options={}){
   // Do not mistake a request for a single channel/role in a server for a whole server.
   if(/\b(?:crea\w*|haz\w*|configura\w*)\s+(?:un\s+|una\s+|el\s+|la\s+)?(?:canal|rol|categoria)\b[^\n]*\b(?:en|del|de mi)\s+(?:mi\s+|el\s+|este\s+)?(?:servidor|server)\b/u.test(f))return null;
   if(!/\b(?:servidor|server)\s+(?:competitiv\w*|de\b|gaming|community|comunitari\w*|profesional|completo|con\b|minimalista|aesthetic|nuevo)/u.test(f)&&!/\b(?:estructura|plantilla)\s+(?:del?|para)\s+(?:el\s+)?(?:servidor|server)/u.test(f))return null;
-  return {kind:'server',theme:/\b(?:soporte|support)\b/u.test(f)&&!/\b(?:competitiv\w*|tsb)\b/u.test(f)?'support':/\b(?:competitiv\w*|tsb|the strongest battlegrounds)\b/u.test(f)?'competitive':'community',style:/\b(?:aesthetic|estetico|decorado|elegante|unicode|simbolos|letras bonitas)\b/u.test(f)?'aesthetic':/\b(?:gamer|gaming|emojis)\b/u.test(f)?'gaming':'minimal',text:t};
+  return {kind:'server',theme:/\b(?:soporte|support)\b/u.test(f)&&!/\b(?:competitiv\w*|tsb)\b/u.test(f)?'support':/\b(?:competitiv\w*|tsb|the strongest battlegrounds)\b/u.test(f)?'competitive':'community',reuse:/\b(?:reutiliza\w*|aprovecha\w*|sin duplicar|canales existentes)\b/u.test(f),style:/\b(?:aesthetic|estetico|decorado|elegante|unicode|simbolos|letras bonitas)\b/u.test(f)?'aesthetic':/\b(?:gamer|gaming|emojis)\b/u.test(f)?'gaming':'minimal',text:t};
  }
  const simple=/^(?:crea(?:me)?|haz(?:me)?|(?:me )?puedes crear(?:me)?|quiero crear)\s+(?:un\s+)?rol\s+(?:(?:llamad[oa]|de nombre|que se llame)\s+)?(staff|mod|moderador|referee|arbitro|member|miembro|admin|administrador|helper|support|soporte)[.!]?$/u.exec(f);
  if(simple){const key=simple[1];return {kind:'role',name:({staff:'Staff',mod:'Mod',moderador:'Moderador',referee:'Referee',arbitro:'Árbitro',member:'Member',miembro:'Miembro',admin:'Admin',administrador:'Administrador',helper:'Helper',support:'Support',soporte:'Soporte'})[key],preset:key};}
@@ -56,11 +56,20 @@ function build(spec,inventory={roles:[],channels:[]}){
   for(const i of phases)actions.push(role(unique('Phase '+i,usedRoles),'member',[0xf59e0b,0xef4444,0x8b5cf6,0x3b82f6,0x22c55e,0x94a3b8][i]));
  }
  const a=(n,p)=>access(roleNames[n],p),team=['Staff','Moderator','Admin'],staff=team.map(n=>a(n,write)),ref=spec.theme==='competitive'?[a('Referee',write),...team.map(n=>a(n,write))]:staff;
+ const existing=(name,type,parent)=>{
+  if(!spec.reuse)return null;
+  const matches=inventory.channels.filter(c=>fold(c.name)===fold(name));
+  if(!matches.length)return null;
+  if(matches.length!==1||matches[0].type!==type||(matches[0].parentId||null)!==(parent||null))throw new UserError('Canal existente ambiguo o en otra categoría: '+name+'. Selecciona un canal exacto antes de continuar.');
+  const found=matches[0];actions.push({type:'reuse_channel',channel:found.id});return found.id;
+ };
  const category=(n,privateAccess=null)=>{
+  const reused=existing(cat(n),ChannelType.GuildCategory,null);if(reused)return reused;
   const name=unique(cat(n),usedChannels);
   actions.push({type:'create_channel',name,channelType:'category',visibility:privateAccess?'private':'public',access:privateAccess||[],category:null,topic:''});return name;
  };
  const channel=(n,parent,group,opts={})=>{
+  const reused=existing(ch(n,group),opts.voice?ChannelType.GuildVoice:ChannelType.GuildText,/^\d{17,20}$/u.test(parent)?parent:null);if(reused){if(!/^\d{17,20}$/u.test(parent))throw new UserError('No reutilizo un canal fuera de su categoría prevista.');return;}
   const name=unique(ch(n,group),usedChannels);
   actions.push({type:'create_channel',name,channelType:opts.voice?'voice':'text',visibility:opts.access?'private':opts.readonly?'readonly':'public',access:opts.access||[],category:parent,topic:opts.voice?'':(opts.topic||'')});
  };

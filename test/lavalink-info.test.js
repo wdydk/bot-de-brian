@@ -17,3 +17,10 @@ test('missing, invalid, unauthorized and unreachable configuration are safe',asy
  assert.equal((await lavalinkInfo({env,request:async()=>new Response(null,{status:401})})).status,'auth');
  assert.equal((await lavalinkInfo({env,request:async()=>{throw Error('secret-test');}})).status,'network');
 });
+
+test('reports missing and advertised Spotify catalog without claiming playback',()=>{
+ const {publicMusicStatus}=require('../src/lavalink-info');const env={MUSIC_CATALOG:'lavasrc'};
+ assert.equal(publicMusicStatus({status:'ok',sources:['http'],plugins:[]},env).status,'catalog-missing');
+ assert.equal(publicMusicStatus({status:'ok',sources:['spotify'],plugins:['lavasrc-plugin 4']},env).status,'catalog-present');
+ assert.equal(publicMusicStatus({status:'network'},env).status,'unavailable');
+});
