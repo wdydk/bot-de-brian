@@ -159,35 +159,57 @@ class Competitive{
         return this.serial.run(ctx.guild.id,async()=>{
             let s=state(this.store.guild(ctx.guild.id));
             const action=(args[0]||'help').toLowerCase(), rest=args.slice(1);
-            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave | >tsb torneo ver | unir | salir\nÁrbitros: >tsb torneo crear <nombre> | iniciar | resultado <partida> <A-B> | cancelar CONFIRMAR\nEn ticket de reto: >tsb invite (añade al rival registrado). Árbitros: >tsb swap [marcador solicitante-rival] para revisar puestos de una prueba.\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb score\nÁrbitros: >tsb syncroles @usuario. Admins: >tsb publish y /setup. Dueño: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
+            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave | >tsb torneo ver | unir | salir\nStaff/Mod/Admin/Árbitros: >tsb torneo crear "nombre" 2-15 "premio" | iniciar | match @A vs @B winner=@B [A-B] | resultado <partida> <A-B> | cancelar CONFIRMAR\nEn ticket de reto: >tsb invite (añade al rival registrado). Árbitros: >tsb swap [marcador solicitante-rival] para revisar puestos de una prueba.\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb score\nÁrbitros: >tsb syncroles @usuario. Admins: >tsb publish y /setup. Dueño: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
             if(!s.enabled&&action!=='leave')throw new UserError('Activa TSB Competitive en /setup.');
             if(action==='torneo'){
                 const sub=(rest[0]||'ver').toLowerCase(),cfg=this.store.guild(ctx.guild.id),current=cfg.tsbTournament;
+                const {imagePayload,publishBoard,ensureBoardAccess}=require('./tournament-image');
+                const isButton=Boolean(ctx.source?.isButton?.());
                 if(current?.channelId&&sub!=='crear'&&ctx.channel.id!==current.channelId)throw new UserError('Usa el canal original del torneo: <#'+current.channelId+'>.');
-                if(sub==='ver')return ctx.reply(tournaments.panel(current));
-                if(ctx.source?.isButton?.()&&rest[1]!==current?.id)throw new UserError('Este botón pertenece a un torneo anterior.');
-                if(!['unir','salir','crear','iniciar','resultado','cancelar'].includes(sub))throw new UserError(tournaments.usage);
-                const managing=!['unir','salir'].includes(sub);
-                if(managing)await this.referee(ctx,s);
-                if(sub==='iniciar'&&current?.status==='registration'&&current.players.length===8){
-                    for(const uid of current.players){const member=await ctx.guild.members.fetch({user:uid,force:true}).catch(()=>null);if(!member||member.user?.bot)throw new UserError('Un inscrito ya no es miembro del servidor. Cancela el torneo y abre nuevas inscripciones.');}
+                if(isButton&&(rest[1]!==current?.id||current.messageId&&ctx.source.message.id!==current.messageId))throw new UserError('Este botón pertenece a un panel anterior.');
+                if(!['ver','unir','salir','crear','iniciar','resultado','match','cancelar'].includes(sub))throw new UserError(tournaments.usage);
+                const managing=!['ver','unir','salir'].includes(sub);
+                const actor=await ctx.guild.members.fetch({user:ctx.user.id,force:true});
+                if(managing&&!tournaments.canManage(actor,ctx.guild,cfg))throw new UserError('Solo Staff, Mod, Admin, árbitro configurado o dueño pueden gestionar torneos.');
+                if(sub==='ver'&&!current)return ctx.reply(tournaments.panel(null));
+                await ensureBoardAccess(ctx);
+                if(sub==='ver'){
+                    const next={...current,channelId:current.channelId||ctx.channel.id};
+                    const msg=await publishBoard(ctx,next,await imagePayload(ctx,next,s.players));
+                    if(next.messageId!==msg.id||!current.channelId)this.store.patchGuild(ctx.guild.id,{tsbTournament:{...next,messageId:msg.id}});
+                    return ctx.reply({content:'Tablero actualizado: <'+msg.url+'>',allowedMentions:{parse:[]}});
+                }
+                if(sub==='unir'&&actor.user?.bot)throw new UserError('Los bots no pueden inscribirse.');
+                if(sub==='iniciar'&&current?.status==='registration'&&current.players.length===tournaments.capacity(current)){
+                    for(const uid of current.players){const member=await ctx.guild.members.fetch({user:uid,force:true}).catch(()=>null);if(!member||member.user?.bot)throw new UserError('Un inscrito ya no pertenece al servidor. Retira al jugador antes de iniciar o cancela el torneo.');}
                 }
                 const verified=uid=>Boolean(this.verified(s).players[uid]);
                 const next=tournaments.transition(current,sub,{uid:ctx.user.id,verified,referee:managing,args:rest.slice(1)});
+                next.channelId=next.channelId||ctx.channel.id;
                 if(sub==='crear')next.channelId=ctx.channel.id;
                 const history=sub==='crear'&&current?[...(cfg.tsbTournamentHistory||[]),current].slice(-10):cfg.tsbTournamentHistory||[];
+                // Render before persistence; no invisible registration if PNG generation fails.
+                const payload=await imagePayload(ctx,next,s.players);
+                if(sub==='crear'){
+                    const msg=await publishBoard(ctx,next,payload);
+                    try{this.store.patchGuild(ctx.guild.id,{tsbTournament:{...next,messageId:msg.id},tsbTournamentHistory:history});}
+                    catch(error){await msg.delete().catch(()=>{});throw error;}
+                    return;
+                }
                 this.store.patchGuild(ctx.guild.id,{tsbTournament:next,tsbTournamentHistory:history});
-                if(ctx.source?.isButton?.()){
-                    await ctx.source.message.edit(tournaments.panel(next)).catch(()=>{});
-                    return ctx.reply('Inscripción guardada: '+next.players.length+'/8.');
+                let msg;try{
+                    msg=await publishBoard(ctx,next,payload);
+                    if(next.messageId!==msg.id)this.store.patchGuild(ctx.guild.id,{tsbTournament:{...next,messageId:msg.id}});
+                }catch(error){
+                    return ctx.reply('Cambio guardado, pero no pude actualizar la imagen. Usa >tsb torneo ver para reparar el panel.');
                 }
-                const payload=tournaments.panel(next);
-                const origin=require('./web').publicOrigin();if(origin&&s.channelId)payload.content+='\nCuadro web: '+origin+'/servers/'+ctx.guild.id+'/tsb';
-                if(sub==='iniciar'||sub==='resultado'&&next.rounds.length>current.rounds.length){
-                    const users=[...new Set(next.rounds.at(-1).flatMap(m=>[m.a,m.b]).filter(Boolean))];
-                    payload.content+='\nNuevos cruces:\n'+next.rounds.at(-1).filter(m=>m.a&&m.b).map(m=>'<@'+m.a+'> vs <@'+m.b+'>').join('\n');payload.allowedMentions={parse:[],users};
+                if(sub==='iniciar'||['resultado','match'].includes(sub)&&next.rounds.length>current.rounds.length){
+                    const pending=next.rounds.at(-1).filter(m=>m.a&&m.b&&!m.winner);
+                    const users=[...new Set(pending.flatMap(m=>[m.a,m.b]))];
+                    if(users.length)await ctx.channel.send({content:'Nuevos cruces:\n'+pending.map(m=>'<@'+m.a+'> vs <@'+m.b+'>').join('\n'),allowedMentions:{parse:[],users}});
                 }
-                return ctx.reply(payload);
+                const text=sub==='unir'?'Inscripción guardada: '+next.players.length+'/'+tournaments.capacity(next)+'.':sub==='salir'?'Inscripción retirada.':next.status==='finished'?'Campeón: <@'+next.winner+'>.':'Tablero actualizado.';
+                return ctx.reply({content:text,allowedMentions:{parse:[]}});
             }
             const save=()=>this.store.patchGuild(ctx.guild.id,{tsb:s});
             const refresh=()=>this.publish(ctx,s).catch(()=>{});

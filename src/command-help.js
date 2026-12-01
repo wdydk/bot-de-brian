@@ -24,7 +24,7 @@ const examples = {
     translate:'>translate en Hola, equipo', roblox:'>roblox 1', 'tsb swap':'>tsb swap 10-0'
 };
 const tsbDescriptions = {
-    torneo:'Consulta el cuadro o inscríbete a un torneo de ocho jugadores con perfil Roblox verificado. Los árbitros crean torneos y validan los resultados.',
+    torneo:'Tablero PNG de 2 a 15 jugadores con avatar Discord, premio y eliminación directa. Necesitas perfil Roblox verificado. El equipo autorizado registra partidas con match y ganador; marcador opcional.',
     help:'Consulta la guía de TSB Competitive.', top:'Muestra los puestos del top de TSB del servidor.',
     vs:'Compara dos jugadores del competitivo.', leave:'Retira tu perfil del competitivo.',
     join:'Explica cómo crear tu perfil para competir.', invite:'Invita al rival a un ticket de reto.',
