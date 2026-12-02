@@ -69,3 +69,14 @@ test('nested tournament slash paths are role-filtered and validated',()=>{
  const manager=indexCommands([{...publicEntry,tournamentManager:true}],[definition],new Set(['torneo']));
  assert.equal(validateAnswer('/tsb torneo crear',manager),'/tsb torneo crear');
 });
+
+test('existing nested access commands stay in the help catalog',()=>{
+ const {indexCommands}=require('../src/command-catalog');
+ const def={name:'access',options:[{type:2,name:'fakepermissions',options:[{type:1,name:'add',description:'Add'}]}]};
+ const entries=[{name:'access',usage:'>access fakepermissions add',description:'Access'}];
+ const admin=indexCommands(entries,[def]);
+ assert.equal(admin.slash.get('access fakepermissions add').key,'access');
+ assert.equal(validateAnswer('/access fakepermissions add',admin),'/access fakepermissions add');
+ assert.match(validateAnswer('/access fakepermissions inventado',admin),/No puedo confirmar/);
+ assert.match(validateAnswer('/access fakepermissions add',indexCommands([],[def])),/No puedo confirmar/);
+});

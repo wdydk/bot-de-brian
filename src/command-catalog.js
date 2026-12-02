@@ -46,6 +46,8 @@ function indexCommands(entries, slashDefinitions, allowedTsb = new Set(), owner 
                 for(const sub of group.options||[]){
                     if(tournamentPublic.includes(sub.name)||manager&&tournamentStaff.includes(sub.name))addSlash('tsb torneo '+sub.name,'tsb torneo',sub);
                 }
+            } else if(def.name!=='tsb'&&prefix.has(def.name)) {
+                for(const sub of group.options||[])if(sub.type===1)addSlash(def.name+' '+group.name+' '+sub.name,def.name,sub);
             }
         }
         for (const sub of subs) {
@@ -131,8 +133,8 @@ function validateAnswer(answer,c,{webPaths=[]}={}){
    const afterRoot=answer.slice(match.index+match[1].length+marker.length+root.length);
    if(webPaths.length && afterRoot.startsWith('/')){invalid.push({root,marker,sub});continue;}
    if(webPaths.includes('/'+root) || c.slash.has(root))continue;
+   if(sub&&next&&c.slash.has(root+' '+sub+' '+next))continue;
    if(root==='tsb'&&sub==='torneo'){
-    if(next&&c.slash.has(root+' '+sub+' '+next))continue;
     invalid.push({root,marker,sub});continue;
    }
    if(sub&&c.slash.has(root+' '+sub))continue;

@@ -26,7 +26,8 @@ const TimmyCommandSearch = (() => {
             const part = parts[refIndex], marker = marks.find(m => part.startsWith(m));
             const root = part.slice(marker.length).match(/^[a-z0-9][a-z0-9_-]*/)[0];
             const sub = parts[refIndex+1]?.match(/^[a-z0-9][a-z0-9_-]*/)?.[0];
-            const phrase = sub ? root+' '+sub : root;
+            const third = marker==='/' ? parts[refIndex+2]?.match(/^[a-z0-9][a-z0-9_-]*/)?.[0] : undefined;
+            const phrase = [root,sub,third].filter(Boolean).join(' ');
             if (phrase === 'tsb' && marker !== '/') {
                 const help = scope.find(e => e.name === 'tsb help');
                 if (help) return {items:[help], best:help, explicit:true};
