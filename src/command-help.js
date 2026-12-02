@@ -3,6 +3,8 @@ const {rank, question} = require('../web/command-search');
 const {tsbActions,tournamentUsage} = require('./command-catalog');
 
 const hints = {
+    gif:'convertir convierte hacer haz animar animacion gif imagen foto video shake zoom giro vibracion',
+    media:'convertir comprimir mp4 sticker fondo transparente imagen video multimedia',
     play:'poner pongo pon reproduce reproducir escuchar musica cancion canciones tema play music song',
     volume:'subir bajo bajar subo volumen sonido volume loudness',
     queue:'cola lista proximas siguientes canciones canciones pendientes',
