@@ -2,9 +2,10 @@
 const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
 const {spawn}=require('node:child_process');
 const {UserError,ExpiringCache}=require('./core');
+const {avatarData}=require('./score-image');
 const MAX_INPUT=12*1024*1024,MAX_OUTPUT=7*1024*1024,MAX_STICKER=512*1024;
 const effects={normal:'Normal',shake:'Vibración',zoom:'Zoom',rotate:'Rotación',bounce:'Rebote',flash:'Parpadeo suave',reverse:'Reversa'};
-const operations={gif:'Convertir a GIF',mp4:'Convertir a MP4',sticker:'Sticker PNG',compress:'Comprimir',background:'Quitar fondo uniforme'};
+const operations={gif:'Convertir a GIF',mp4:'Convertir a MP4',sticker:'Sticker PNG',compress:'Comprimir',background:'Quitar fondo uniforme',speechbubble:'Globo de diálogo transparente'};
 const fail=s=>{throw new UserError(s);};
 const choice=(name,description,values,required=false)=>({type:3,name,description,required,choices:Object.entries(values).map(([value,name])=>({name,value}))});
 const options=[{type:11,name:'archivo',description:'Adjunta una imagen o un video',required:true},choice('efecto','Efecto del GIF',effects),{type:4,name:'segundos',description:'Duración máxima (1–10 segundos)',required:false,min_value:1,max_value:10}];
@@ -18,6 +19,7 @@ function request(text,botId,{addressRequired=true}={}){
  s=s.replace(mention||/^$^/u,'').replace(named,'').replace(/^(?:por favor\s+|porfa\s+|puedes\s+|podrias\s+)/u,'').trim();
  if(/\b(?:como|no|nunca|si|despues|explica|ensename|tutorial|precio|cuanto|enlace)\b/u.test(s))return null;
  let action,effect='normal';
+ if(/^(?:haz(?:lo|la)?|pon(?:le)?|crea|agrega)\b.*\b(?:speechbubble|globo de dialogo)\b/u.test(s))return {action:'speechbubble'};
  if(/^(?:haz(?:lo|la|me)?|convierte(?:lo|la)?|pasa(?:lo|la)?|crea|transforma(?:lo|la)?|quiero)\b.*\bgif\b/u.test(s))action='gif';
  else if(/^(?:haz(?:lo|la)?|convierte(?:lo|la)?|pasa(?:lo|la)?|transforma(?:lo|la)?)\b.*\bmp4\b/u.test(s))action='mp4';
  else if(/^(?:haz(?:lo|la|me)?|convierte(?:lo|la)?|crea)\b.*\bsticker\b/u.test(s))action='sticker';
@@ -44,7 +46,7 @@ function validate(input){
  if(seconds!==undefined&&(!Number.isInteger(seconds)||seconds<1||seconds>10))fail('La duración debe ser de 1 a 10 segundos.');
  if(action!=='gif'&&effect!=='normal')fail('Los efectos están disponibles al crear GIF.');
  if(!['auto','white','black','green','blue'].includes(background)||action!=='background'&&background!=='auto')fail('Elige un color de fondo válido solo para quitar fondo.');
- if(seconds!==undefined&&['sticker','background'].includes(action))fail('Esta operación genera una imagen estática y no utiliza duración.');
+ if(seconds!==undefined&&['sticker','background','speechbubble'].includes(action))fail('Esta operación genera una imagen estática y no utiliza duración.');
  return {action,effect,seconds,background};
 }
 function magic(b){
@@ -123,7 +125,8 @@ async function convert(buffer,input){
   const source=path.join(temp,'input.'+type.ext);await fs.writeFile(source,buffer);
   const meta=await inspect(type,source);
   if(req.action==='background'&&!type.still)fail('Quitar fondo requiere una imagen estática.');
-  const format=req.action==='compress'?(type.still?'webp':type.ext==='gif'?'gif':'mp4'):req.action==='background'?'png':req.action;
+  if(req.action==='speechbubble'&&!type.still&&type.ext!=='gif')fail('Speechbubble requiere una imagen PNG, JPG, WebP o GIF.');
+  const format=req.action==='compress'?(type.still?'webp':type.ext==='gif'?'gif':'mp4'):['background','speechbubble'].includes(req.action)?'png':req.action;
   const seconds=req.seconds??(type.still?3:Number.isFinite(meta.duration)&&meta.duration>0?Math.min(10,Math.max(1,Math.ceil(meta.duration))):3);
   const ext=format==='sticker'?'png':format,output=path.join(temp,'output.'+ext),cap=format==='sticker'?MAX_STICKER:MAX_OUTPUT;
   const common=['-hide_banner','-loglevel','error','-nostdin','-y','-max_alloc','67108864','-threads','1','-filter_threads','1','-filter_complex_threads','1',...inputArgs(type,source)];
@@ -131,8 +134,8 @@ async function convert(buffer,input){
    // Decode only the first frame to a bounded image before the Pillow operation.
    const flat=path.join(temp,'flat.png');
    await run(ffmpeg(),[...common,'-map','0:v:0','-vf','scale=1024:1024:force_original_aspect_ratio=decrease','-frames:v','1','-an','-threads','1',flat]);
-   try{await run(process.env.SCORE_PYTHON||'/usr/bin/python3',[path.join(__dirname,'media-background.py'),flat,output,req.background],{timeout:8000});}
-   catch{fail('No detecté un fondo uniforme. El recorte de fondos complejos requiere otro modelo.');}
+   try{await run(process.env.SCORE_PYTHON||'/usr/bin/python3',req.action==='speechbubble'?[path.join(__dirname,'media-memes.py'),'speechbubble',flat,output]:[path.join(__dirname,'media-background.py'),flat,output,req.background],{timeout:8000});}
+   catch{fail(req.action==='speechbubble'?'No pude crear el globo transparente.':'No detecté un fondo uniforme. El recorte de fondos complejos requiere otro modelo.');}
   }else{
    const vf=filters(type,req,format,seconds),args=[...common];
    if(format==='gif')args.push('-filter_complex','[0:v:0]'+vf+',split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer[v]','-map','[v]','-an','-loop','0','-t',String(seconds));
@@ -163,11 +166,49 @@ async function sourceAttachment(ctx){
  return files[0];
 }
 function parseArgs(name,args){
+ if(name==='speechbubble'){if(args.length)fail('Usa >speechbubble respondiendo a una imagen o adjúntala.');return {action:'speechbubble'};}
  if(name==='gif'){if(args.length>2)fail('Uso: >gif [efecto] [segundos], adjunta o responde a un archivo.');return {action:'gif',effect:args[0]||'normal',seconds:args[1]};}
- if(args.length>4)fail('Uso: >media gif|mp4|sticker|compress|background [efecto] [segundos].');
+ if(args.length>4)fail('Uso: >media gif|mp4|sticker|compress|background|speechbubble [efecto] [segundos].');
  const [action,effect,seconds,background]=args;
  if(action==='background')return {action,background:effect||'auto'};
  return {action,effect,seconds,background};
+}
+async function quoteSource(ctx,args){
+ if(!ctx.guild||!ctx.channel.permissionsFor?.(ctx.member)?.has(['ViewChannel','ReadMessageHistory']))fail('Necesitas acceso al historial de este canal.');
+ let ref;
+ if(ctx.isSlash){
+  const id=ctx.source.options.get('mensaje')?.value;
+  if(!/^\d{17,20}$/u.test(id||''))fail('Indica el ID de un mensaje de este canal.');
+  ref=await ctx.channel.messages.fetch(id).catch(()=>null);
+ }else{
+  if(args.length||!ctx.source.reference?.messageId)fail('Responde al mensaje original con >mt, sin escribir texto adicional.');
+  ref=await ctx.source.fetchReference().catch(()=>null);
+ }
+ if(!ref||ref.channelId!==ctx.channel.id||!ref.author||ref.webhookId)fail('Solo puedes convertir un mensaje original de este canal.');
+ const text=String(ref.cleanContent??ref.content??'').trim();
+ if(!text||text.length>500)fail('El mensaje original debe tener entre 1 y 500 caracteres de texto.');
+ const member=await ctx.guild.members.fetch(ref.author.id).catch(()=>null);
+ if(!member)fail('El autor ya no pertenece al servidor.');
+ const author=String(member.displayName||ref.author.globalName||ref.author.username||'').trim();
+ const url=member.displayAvatarURL?.({size:1024,extension:'png',forceStatic:true})||ref.author.displayAvatarURL?.({size:1024,extension:'png',forceStatic:true});
+ if(!author||author.length>100||!url)fail('No pude obtener el apodo o avatar del autor.');
+ return {text,author,url};
+}
+async function quoteImage({text,author,url}){
+ const encoded=await avatarData(url);
+ if(!encoded)fail('No pude descargar el avatar del autor.');
+ const buffer=Buffer.from(encoded,'base64'),type=magic(buffer);
+ if(!type?.still)fail('No pude leer el avatar del autor.');
+ const temp=await fs.mkdtemp(path.join(os.tmpdir(),'timmy-quote-'));
+ try{
+  const src=path.join(temp,'avatar.'+type.ext),dst=path.join(temp,'quote.png'),meta=path.join(temp,'quote.json');
+  await fs.writeFile(src,buffer);await inspect(type,src);
+  await fs.writeFile(meta,JSON.stringify({text,author}));
+  await run(process.env.SCORE_PYTHON||'/usr/bin/python3',[path.join(__dirname,'media-memes.py'),'mt',src,dst,meta],{timeout:8000});
+  const stat=await fs.stat(dst);if(stat.size>MAX_OUTPUT)fail('El meme supera el tamaño permitido.');
+  const result=await fs.readFile(dst);if(magic(result)?.ext!=='png')fail('No pude crear el meme.');
+  return result;
+ }finally{await fs.rm(temp,{recursive:true,force:true});}
 }
 class MediaCenter{
  constructor(){this.active=0;this.rate=new ExpiringCache(15000,5000);}
@@ -182,10 +223,16 @@ class MediaCenter{
    return await ctx.reply({content:req.action==='sticker'?'Listo · PNG de 320 × 320 para subir como sticker.':'Listo · '+operations[req.action],files:[{attachment:result.buffer,name:result.name}],allowedMentions:{parse:[]}});
   }finally{this.active--;}
  }
+ async meme(ctx,args){
+  if(this.rate.get(ctx.user.id)||this.active>=1)fail('El centro multimedia está ocupado. Inténtalo en unos segundos.');
+  this.active++;this.rate.set(ctx.user.id,true);
+  try{const source=await quoteSource(ctx,args);const buffer=await quoteImage(source);return await ctx.reply({files:[{attachment:buffer,name:'timmy-mt.png',description:('Cita de '+source.author+': '+source.text).slice(0,900)}],allowedMentions:{parse:[]}});}
+  finally{this.active--;}
+ }
  async command(ctx,name,args){
-  const req=ctx.isSlash?{action:name==='gif'?'gif':ctx.source.options.get('accion')?.value,effect:ctx.source.options.get('efecto')?.value,seconds:ctx.source.options.get('segundos')?.value,background:ctx.source.options.get('fondo')?.value}:parseArgs(name,args);
+  const req=ctx.isSlash?{action:['gif','speechbubble'].includes(name)?name:ctx.source.options.get('accion')?.value,effect:ctx.source.options.get('efecto')?.value,seconds:ctx.source.options.get('segundos')?.value,background:ctx.source.options.get('fondo')?.value}:parseArgs(name,args);
   if(!req.action)fail('Selecciona una acción multimedia.');
   return this.run(ctx,req);
  }
 }
-module.exports={MediaCenter,request,validate,magic,download,convert,filters,options,mediaOptions,MAX_INPUT,MAX_OUTPUT};
+module.exports={MediaCenter,request,validate,magic,download,convert,filters,options,mediaOptions,quoteSource,quoteImage,MAX_INPUT,MAX_OUTPUT};
