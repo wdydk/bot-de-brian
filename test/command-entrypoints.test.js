@@ -46,7 +46,7 @@ function fixture(t) {
     t.mock.method(Date,'now',()=>now);
     t.mock.method(globalThis,'fetch',async input=>{
         const url=String(input);
-        if(url===imageUrl)return new Response(imageBytes);
+        if(url===imageUrl||url===avatar)return new Response(imageBytes);
         if(url==='https://users.roblox.com/v1/users/42')return Response.json({id:42,name:'Test',displayName:'Test'});
         if(url==='https://friends.roblox.com/v1/users/42/friends/count')return Response.json({count:3});
         throw Error('Unexpected HTTP request in command test');
@@ -56,10 +56,11 @@ function fixture(t) {
         user:{id:BOT}, ws:{ping:12}, guilds:{cache:new Collection([[G,guild]]),fetch:async()=>guild},
         application:{fetch:async()=>({owner:{id:OWNER}})},fetchInvite:async()=>({guild}),destroy:noop
     });
+    guild.client=client;
     function send(value) {
         const data=typeof value==='string'?{content:value}:value;
         replies.push(JSON.parse(JSON.stringify(data)));
-        const m={id:String(510000000000000000n+BigInt(++sequence)),author:client.user,edit:send,delete:noop};
+        const m={id:String(510000000000000000n+BigInt(++sequence)),author:client.user,url:'https://discord.com/channels/'+G+'/'+CHANNEL+'/'+(510000000000000000n+BigInt(sequence)),edit:send,delete:noop,react:noop};
         messages.set(m.id,m);
         return Promise.resolve(m);
     }
@@ -124,7 +125,14 @@ function fixture(t) {
         now+=45000;
         replies.length=0;
         if(surface==='slash'){
-            if(name==='djrole'&&values[0]==='off')values=[undefined,'off'];
+            const override={
+                autorole:[undefined,'off'],logs:[undefined,'off'],djrole:[undefined,'off'],
+                customcmd:['text','saludo','Hola'],vc:['limit',undefined,3],
+                embedai:['Haz un anuncio',CHANNEL],embed:[undefined,values[0]],
+                rolebutton:[ROLE,'Prueba'],lockdownall:['lock','CONFIRMAR',undefined,ANNOUNCEMENTS],
+                socialreply:values[0]?.split(' '),knowledge:['add','reglas','Reglas del servidor']
+            };
+            if(Object.hasOwn(override,name)&&override[name])values=override[name];
             const options={
                 get(key){const i=definition.params.findIndex(p=>p.name===key);if(i<0||values[i]===undefined)return null;
                     return {value:definition.params[i].type===4?Number(values[i]):values[i]};},
@@ -155,7 +163,18 @@ function fixture(t) {
         client.emit('messageDelete',old);
         client.emit('messageUpdate',old,{...old,content:'Texto editado'});
     }
-    return {app,store,invoke,publishDraw,deletedAndEditedMessages};
+    async function nativeCall(name,values={},who=OWNER,sub=null,group=null,board=null){
+        now+=45000;replies.length=0;
+        const actor=members.get(who);
+        const opts={get:k=>values[k]===undefined?null:{value:values[k]},getString:k=>values[k]??null,getInteger:k=>values[k]??null,getUser:k=>members.get(values[k])?.user,getSubcommand:()=>sub,getSubcommandGroup:()=>group};
+        const interaction={guild,guildId:G,channel:text,channelId:CHANNEL,user:actor.user,member:actor,commandName:name,options:opts,
+            customId:board?'tm:tsbtournament:'+store.guild(G).tsbTournament.id:undefined,message:board?messages.get(board):undefined,
+            isButton:()=>Boolean(board),isChatInputCommand:()=>!board,reply:send,editReply:send,followUp:send,
+            async deferReply(o){this.deferred=true;this.ephemeral=Boolean(o.flags);}};
+        await client.listeners('interactionCreate')[0](interaction);
+        return [...replies];
+    }
+    return {app,store,invoke,publishDraw,deletedAndEditedMessages,nativeCall,member,messages};
 }
 
 test('a single shared link reaches the play handler once in the music channel', async t => {
@@ -334,4 +353,48 @@ test('Discord conversation keeps welcome channel through privacy reply and prepa
  const i={guild:g,guildId:G,channel:ch,channelId:CHANNEL,user:actor.user,member:actor,customId,isButton:()=>true,isChatInputCommand:()=>false,async deferReply(){this.deferred=true;this.ephemeral=true;},editReply:async p=>results.push(p),followUp:async p=>results.push(p),message:{edit:noop}};
  await app.client.listeners('interactionCreate')[0](i);assert.deepEqual(writes,['✦・bienvenida']);
  assert.ok(results.some(x=>x.content?.includes('renombrado')));
+});
+
+test('native slash configuration saves role, text and action fields, and blocks unauthorized writes',async t=>{
+ const {store,nativeCall}=fixture(t);
+ let out=await nativeCall('autorole',{rol:ROLE});assert.match(out.at(-1).content,/Autorrol actualizado/);assert.equal(store.guild(G).autorole,ROLE);
+ out=await nativeCall('autorole',{rol:ROLE,estado:'off'});assert.match(out.at(-1).content,/Selecciona/);assert.equal(store.guild(G).autorole,ROLE);
+ out=await nativeCall('automod',{estado:'off'},OTHER);assert.match(out.at(-1).content,/permiso|administrador/i);
+ await nativeCall('automod',{estado:'off'});assert.equal(store.guild(G).automod,false);
+ out=await nativeCall('autoreact',{accion:'add',frase:'hola mundo',emoji:'✨'});assert.match(out.at(-1).content,/Reacciones actualizadas/);assert.equal(store.guild(G).reactions[0].trigger,'hola mundo');
+ out=await nativeCall('color',{valor:'#a2d67c'});assert.equal(out.at(-1).embeds[0].description,'#A2D67C');
+ await nativeCall('autorole',{estado:'off'});assert.equal(store.guild(G).autorole,null);
+});
+test('native tournament route renders, enrolls through button, updates one board and announces champion',async t=>{
+ const {app,store,nativeCall,member,messages}=fixture(t);
+ const REF='210000000000000004';
+ const referee=member(REF,10,false);referee.roles.cache.set(ROLE,{id:ROLE});
+ const {Roblox}=require('../src/roblox-integration'),r=new Roblox(store);
+ try{
+   r.db().prepare('INSERT INTO links VALUES(?,?,?)').run(OWNER,'42',Date.now());
+   r.db().prepare('INSERT INTO links VALUES(?,?,?)').run(OTHER,'43',Date.now());
+ }finally{r.close();}
+ store.guild(G).tsb={enabled:true,refereeRole:ROLE,players:{
+  [OWNER]:{roblox:'42',username:'A',phase:1,tier:'low',wins:0,losses:0},
+  [OTHER]:{roblox:'43',username:'B',phase:2,tier:'mid',wins:0,losses:0}},matches:[]};
+ const current=()=>store.guild(G).tsbTournament;
+ const call=(sub,values={},who=OWNER,board=null)=>nativeCall('tsb',values,who,sub,'torneo',board);
+ const err=(out,re)=>assert.match(out.at(-1).content,re);
+ err(await call('crear',{nombre:'Copa',jugadores:2},OTHER),/Solo Staff/);
+ const created=await call('crear',{nombre:'Copa 2026',jugadores:2,premio:'1000 Robux'});
+ assert.match(created.at(-1).content,/Torneo creado/);
+ const png=created.find(p=>p.files?.length).files[0];assert.match(png.name,/tsb-torneo/);assert.deepEqual(png.attachment.data.slice(0,8),[137,80,78,71,13,10,26,10]);
+ const board=current().messageId, original=messages.get(board), edits=[];
+ original.edit=async payload=>{edits.push(payload);return original;};
+ err(await call('unir',{},REF,board),/perfil/);
+ await call('unir',{},OWNER,board);assert.equal(current().players.length,1);
+ err(await call('unir',{},OWNER,board),/inscrito/);
+ await call('unir',{},OTHER,board);assert.equal(current().players.length,2);
+ assert.equal(edits.at(-1).components.length,0);assert.equal(current().messageId,board);
+ await call('iniciar',{},REF);assert.equal(current().status,'running');
+ err(await call('match',{jugador_a:OWNER,jugador_b:OTHER,ganador:OTHER,resultado:'10-0'},OWNER),/Otro miembro/);
+ const out=await call('match',{jugador_a:OWNER,jugador_b:OTHER,ganador:OTHER,resultado:'10-0'},REF);
+ assert.equal(current().status,'finished');assert.equal(current().winner,OTHER);assert.equal(current().rounds[0][0].score,'0-10');
+ assert.match(out.at(-1).content,/Campeón/);assert.equal(current().messageId,board);
+ assert.ok(edits.length>=4);assert.equal(edits.at(-1).files[0].attachment.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
 });

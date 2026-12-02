@@ -113,7 +113,7 @@ function catalog({definitions,slashDefinitions,ctx,cfg,ticket,canShow,canConfigu
     verified.prefixes = [...new Set([cfg?.prefix, process.env.PREFIX, '>', ','].filter(Boolean))];
     return verified;
 }
-function slashOptions(options=[]){return options.map(o=>' '+o.name+':'+(o.required?'<'+o.description+'>':'['+o.description+']')).join('');}
+function slashOptions(options=[]){return options.map(o=>{const kind={6:'usuario',7:'canal',8:'rol',4:'entero',5:'sí/no',11:'archivo'}[o.type];const detail=o.choices?o.choices.map(c=>c.value).join('|'):kind||o.description;return ' '+o.name+':'+(o.required?'<'+detail+'>':'['+detail+']');}).join('');}
 function guide(c){return GUIDE+(c.prefixes ? '\nPrefijos activos en este contexto: '+c.prefixes.join(' · ')+'. Los ejemplos con > también funcionan.' : '')+'\nCATÁLOGO VERIFICADO (sintaxis de prefijo y slash; las etiquetas de argumentos son descriptivas):\n'+c.lines.join('\n');}
 // Check emitted command references, including Markdown and plain text. URLs and
 // Discord mentions do not match the left boundary. Never execute generated text.

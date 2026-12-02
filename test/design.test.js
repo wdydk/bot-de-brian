@@ -110,7 +110,7 @@ test('entrada real de prefijo y slash conserva saltos, comillas y variables',asy
  assert.deepEqual(parseTemplate(greetings(bot.store.guild(A),'welcome')[0].text),parseTemplate(source));
  const other=context({guildId:B});const replies=[];
  const slash={guild:other.guild,guildId:B,channel:other.channel,user:other.user,commandName:'embed',
-  isButton:()=>false,isChatInputCommand:()=>true,options:{get:name=>name==='opciones'?{value:source}:null},
+  isButton:()=>false,isChatInputCommand:()=>true,options:{get:name=>name==='plantilla'?{value:source}:null},
   deferReply:async()=>{slash.deferred=true;slash.ephemeral=true;},editReply:async p=>replies.push(p),followUp:async p=>replies.push(p)};
  await bot.client.listeners('interactionCreate')[0](slash);
  assert.equal(replies.length,2);assert.match(replies[1].embeds[0].description,/Primera línea\n"Bienvenido"/);

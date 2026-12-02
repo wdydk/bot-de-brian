@@ -36,6 +36,7 @@ const { Protection } = require('./src/protection');
 const { communitySetup } = require('./src/community-setup');
 const { topicOf, communityAnswer, accessLabel } = require('./src/community-help');
 const { installSetup } = require('./src/setup');
+const {nativeParams,nativeArgs}=require('./src/native-slash');
 const { BulkRoles } = require('./src/bulk-roles');
 const { moderationTopic, banAdvice, autoModInfo } = require('./src/moderation');
 const { installAccess, accessArguments, guardCommunityRole, guardEarnedRole, guardSelfAssignable } = require('./src/delegation');
@@ -152,7 +153,7 @@ function buildBot({ store, client, ai } = {}) {
         const def = { name, description, usage, guild: options.guild !== false,
             permission: options.permission, adminOnly: Boolean(options.adminOnly || options.category === 'Configuración'),
             private: Boolean(options.private), raw: Boolean(options.raw), handler, category: options.category || 'Utilidades',
-            params: options.params || [], aliases: options.aliases || [] };
+            params: nativeParams(name,options.params || []), aliases: options.aliases || [] };
         definitions.push(def); commands.set(name, def);
         for (const alias of def.aliases) aliases.set(alias, name);
     }
@@ -645,6 +646,15 @@ function buildBot({ store, client, ai } = {}) {
     add('userinfo', 'Consulta un miembro', '>userinfo [@usuario]', { aliases: ['ui', 'whois'], params: [userParam('usuario', false)] }, async (ctx, args) => {
         const m = await getMember(ctx, args[0] || ctx.user.id);
         await ctx.reply({ embeds: [embed(m.user.username, `ID: ${m.id}\nCuenta: <t:${Math.floor(m.user.createdTimestamp / 1000)}:R>\nIngreso: ${m.joinedTimestamp ? `<t:${Math.floor(m.joinedTimestamp / 1000)}:R>` : '—'}\nRoles: ${m.roles.cache.filter(r => r.id !== ctx.guild.id).map(r => `<@&${r.id}>`).slice(0, 20).join(' ') || 'Ninguno'}`).setThumbnail(m.user.displayAvatarURL())] });
+    });
+    add('color','Consulta un color aleatorio, de usuario, rol o hexadecimal','>color [@usuario | @rol | #hex]',{category:'Utilidades'},async(ctx,args)=>{
+        const input=args[0];let value=randomInt(0x1000000),label='Color aleatorio';
+        if(args.length>1)throw new UserError('Elige solo un color, usuario o rol.');
+        if(input?.startsWith('<@&')){const role=await getRole(ctx,input);value=role.color||0;label='Color de '+role.name;}
+        else if(input?.startsWith('<@')){const member=await getMember(ctx,input);value=member.displayColor||0;label='Color de '+member.displayName;}
+        else if(input){if(!/^#?[0-9a-f]{6}$/i.test(input))throw new UserError('Indica un color hexadecimal de 6 dígitos, un usuario o un rol.');value=parseInt(input.replace('#',''),16);label='Color personalizado';}
+        const hex='#'+value.toString(16).padStart(6,'0').toUpperCase();
+        return ctx.reply({embeds:[new EmbedBuilder().setColor(value).setTitle(label).setDescription(hex)],allowedMentions:{parse:[]}});
     });
     add('serverinfo', 'Consulta el servidor', '>serverinfo', { aliases: ['si'] }, async ctx => {
         const g = ctx.guild;
@@ -1603,7 +1613,7 @@ function buildBot({ store, client, ai } = {}) {
             }
             if (!interaction.isChatInputCommand()) return;
             if(interaction.commandName==='tsb'){
-                if(!interaction.guild||interaction.channel?.isThread?.())throw new UserError('Usa /tsb score en un canal normal del servidor.');
+                if(!interaction.guild||interaction.channel?.isThread?.())throw new UserError('Usa /tsb en un canal de texto normal del servidor.');
                 const sub=interaction.options.getSubcommand();
                 if(interaction.options.getSubcommandGroup(false)==='torneo'){
                     if(!tournamentSubcommands.some(s=>s.name===sub))throw new UserError('Subcomando de torneo no disponible.');
@@ -1614,7 +1624,7 @@ function buildBot({ store, client, ai } = {}) {
                     if(sub==='match')args=[mention('jugador_a'),'vs',mention('jugador_b'),'winner='+mention('ganador'),...(o.getString('resultado')?[o.getString('resultado')]:[])];
                     if(sub==='quitar')args=[mention('jugador')];
                     if(sub==='cancelar')args=[o.getString('confirmacion',true)];
-                    await interaction.deferReply({});
+                    await interaction.deferReply({flags:MessageFlags.Ephemeral});
                     const ctx=await makeContext(interaction,true);
                     return await competitive.run(ctx,['torneo',sub,...args]);
                 }
@@ -1632,13 +1642,10 @@ function buildBot({ store, client, ai } = {}) {
             const askTopic = d.name === 'ask' && topicOf(String(interaction.options.get('pregunta')?.value || ''));
             const privateAnswer = d.private || askTopic === 'personal-role' || askTopic === 'giveaways';
             await interaction.deferReply(privateAnswer ? { flags: MessageFlags.Ephemeral } : {});
-            const args = [];
-            if (d.name === 'djrole') {
-                const rol=interaction.options.get('rol')?.value, estado=interaction.options.get('estado')?.value;
-                if(Boolean(rol)===Boolean(estado)||estado&&estado!=='off')throw new UserError('Selecciona un rol DJ o Desactivar, no ambos.');
-                args.push(String(rol||estado));
-            } else if (d.name === 'access') args.push(...accessArguments(interaction.options));
-            else for (const p of d.params) {
+            const native=nativeArgs(d.name,interaction.options);
+            const args=native||[];
+            if (native===null&&d.name === 'access') args.push(...accessArguments(interaction.options));
+            else if(native===null) for (const p of d.params) {
                 const value = interaction.options.get(p.name)?.value;
                 if (value !== undefined && value !== null) {
                     if (p.name === 'opciones') args.push(...tokenize(String(value)));
@@ -1646,7 +1653,7 @@ function buildBot({ store, client, ai } = {}) {
                 }
             }
             const ctx = await makeContext(interaction, true);
-            if (d.raw) ctx.rawArgs = interaction.options.get('opciones')?.value || '';
+            if (d.raw) ctx.rawArgs = native!==null?args.join(' '):interaction.options.get('opciones')?.value || '';
             if (d.name === 'ask') ctx.rawArgs = interaction.options.get('pregunta')?.value || '';
             await execute(ctx, d.name, args);
         } catch (error) { await reportError(interaction, error, true); }
@@ -1753,13 +1760,14 @@ function buildBot({ store, client, ai } = {}) {
         client.user.setPresence({ activities: [{ name: '/help • Timmymax.com', type: ActivityType.Listening }], status: 'online' });
         if (process.env.REGISTER_SLASH !== 'false') {
             try {
-                await client.application.commands.set(slashDefinitions());
+                const slash=slashDefinitions();
+                const globalRegistered=await client.application.commands.set(slash);
                 if (process.env.GUILD_ID) {
                     const guild = await client.guilds.fetch(process.env.GUILD_ID);
-                    const local = slashDefinitions().map(({ contexts, integration_types, ...d }) => d);
+                    const local = slash.map(({ contexts, integration_types, ...d }) => d);
                     await guild.commands.set(local);
                 }
-                console.log(`✅ ${definitions.length} comandos / registrados.`);
+                console.log(`✅ ${globalRegistered.size ?? slash.length}/${slash.length} comandos / registrados (incluye /tsb torneo y selectores nativos).`);
             } catch (error) { console.error('[SLASH] Revisa GUILD_ID e invitación con applications.commands:', error.message); }
         }
         officialRuntime.start();

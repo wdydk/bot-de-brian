@@ -69,6 +69,26 @@ test('menú slash completo con permisos por acción y nombres válidos', async t
             if (optional) assert.ok(!option.required);
         }
     }
+    function validateOptions(options,path){
+        assert.ok(options.length<=25,path);
+        assert.equal(new Set(options.map(o=>o.name)).size,options.length,path);
+        let optional=false;
+        for(const o of options){
+            const label=path+' '+o.name;
+            assert.notEqual(o.name,'opciones',label);
+            assert.match(o.name,/^[a-z0-9_-]{1,32}$/);
+            assert.ok(o.description.length>0&&o.description.length<=100,label);
+            if(o.type===1||o.type===2){validateOptions(o.options||[],label);continue;}
+            if(!o.required)optional=true;
+            if(optional)assert.equal(Boolean(o.required),false,label);
+            if(o.choices){assert.ok([3,4,10].includes(o.type)&&o.choices.length<=25,label);}
+            if(o.channel_types)assert.equal(o.type,7,label);
+        }
+    }
+    for(const d of defs)validateOptions(d.options,'/'+d.name);
+    for(const [name,field,type] of [['autorole','rol',8],['autoreact','frase',3],['automod','estado',3],['welcome','canal',7],['color','usuario',6],['color','rol',8]]){
+        assert.equal(defs.find(d=>d.name===name).options.find(o=>o.name===field).type,type,name);
+    }
     assert.equal(defs.find(d => d.name === 'ban').default_member_permissions, P.Administrator.toString());
     assert.equal(defs.find(d => d.name === 'snipe').default_member_permissions, null);
     assert.ok(defs.find(d => d.name === 'ask').contexts.includes(1));
