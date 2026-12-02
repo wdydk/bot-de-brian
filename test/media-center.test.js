@@ -18,7 +18,7 @@ test('media natural language is explicit, handles slang and does not intercept u
  assert.equal(request('Timmy, haz un rol staff',bot),null);
  assert.throws(()=>validate({action:'gif',seconds:11}),/1 a 10/);
  assert.throws(()=>validate({action:'mp4',effect:'shake'}),/efectos/);
- assert.equal(options[0].type,11);assert.equal(mediaOptions[0].choices.length,5);
+ assert.equal(options[0].type,11);assert.equal(mediaOptions[0].choices.length,6);
 });
 test('attachment download rejects arbitrary hosts, redirects and oversized bodies',async()=>{
  const url='https://cdn.discordapp.com/attachments/123456789012345678/123456789012345679/test.png';

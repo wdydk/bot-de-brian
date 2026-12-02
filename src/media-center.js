@@ -168,7 +168,7 @@ async function sourceAttachment(ctx){
 function parseArgs(name,args){
  if(name==='speechbubble'){if(args.length)fail('Usa >speechbubble respondiendo a una imagen o adjúntala.');return {action:'speechbubble'};}
  if(name==='gif'){if(args.length>2)fail('Uso: >gif [efecto] [segundos], adjunta o responde a un archivo.');return {action:'gif',effect:args[0]||'normal',seconds:args[1]};}
- if(args.length>4)fail('Uso: >media gif|mp4|sticker|compress|background [efecto] [segundos].');
+ if(args.length>4)fail('Uso: >media gif|mp4|sticker|compress|background|speechbubble [efecto] [segundos].');
  const [action,effect,seconds,background]=args;
  if(action==='background')return {action,background:effect||'auto'};
  return {action,effect,seconds,background};
