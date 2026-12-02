@@ -110,3 +110,10 @@ test('web chat answers documented questions locally and checks generated command
     reply='Consulta /guia o usa /ask';
     assert.equal(await web.ask('c','Hola'),reply); assert.equal(calls,2);
 });
+
+test('flat TSB root resolves to the right help entry without inventing subcommands',t=>{
+ const app=bot(t),list=helpEntries(publicCatalog(app.definitions,app.slashDefinitions()));
+ assert.equal(rank(list,'/tsb accion:torneo').best?.name,'tsb torneo');
+ assert.equal(rank(list,'/tsb accion:score').best,null);
+ assert.equal(rank(list,'/tsb top').best?.name,'tsb top');
+});

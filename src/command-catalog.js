@@ -138,10 +138,10 @@ function validateAnswer(answer,c,{webPaths=[]}={}){
    const afterRoot=answer.slice(match.index+match[1].length+marker.length+root.length);
    if(webPaths.length && afterRoot.startsWith('/')){invalid.push({root,marker,sub});continue;}
    if(root==='tsb'&&c.slash.has(root)){
-    if(sub&&['torneo','score'].includes(sub)){invalid.push({root,marker,sub});continue;}
-    const action=afterRoot.match(/^\s+accion:(torneo|score)\b/i)?.[1]?.toLowerCase();
+    if(sub&&Object.hasOwn(tsbActions,sub)){invalid.push({root,marker,sub});continue;}
+    const action=afterRoot.match(/^\s+accion:([a-z0-9_-]+)\b/i)?.[1]?.toLowerCase();
     const op=afterRoot.match(/\boperacion:([a-z]+)\b/i)?.[1]?.toLowerCase();
-    if(action==='score'&&(!c.allowedTsb.has('score')||op)||op&&(!action||![...tournamentPublic,...(c.prefix.get('tsb')?.tournamentManager?tournamentStaff:[])].includes(op))){invalid.push({root,marker,sub});continue;}
+    if(action&&!['torneo','score'].includes(action)||action==='score'&&(!c.allowedTsb.has('score')||op)||op&&(!action||![...tournamentPublic,...(c.prefix.get('tsb')?.tournamentManager?tournamentStaff:[])].includes(op))){invalid.push({root,marker,sub});continue;}
    }
    if(webPaths.includes('/'+root) || c.slash.has(root))continue;
    if(sub&&next&&c.slash.has(root+' '+sub+' '+next))continue;
