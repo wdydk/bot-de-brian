@@ -38,12 +38,24 @@ function indexCommands(entries, slashDefinitions, allowedTsb = new Set(), owner 
     }
     for (const def of slashDefinitions) {
         const subs = (def.options || []).filter(option => option.type === 1);
-        if (!subs.length && prefix.has(def.name)) addSlash(def.name, def.name, def);
+        const groups = (def.options || []).filter(option => option.type === 2);
+        if (!subs.length && !groups.length && prefix.has(def.name)) addSlash(def.name, def.name, def);
+        for (const group of groups) {
+            if(def.name==='tsb'&&group.name==='torneo'&&allowedTsb.has('torneo')){
+                const manager=prefix.get('tsb')?.tournamentManager;
+                for(const sub of group.options||[]){
+                    if(tournamentPublic.includes(sub.name)||manager&&tournamentStaff.includes(sub.name))addSlash('tsb torneo '+sub.name,'tsb torneo',sub);
+                }
+            }
+        }
         for (const sub of subs) {
             const path = def.name+' '+sub.name;
             if (def.name === 'tsb') {
                 if (allowedTsb.has(sub.name)) addSlash(path, path, sub);
-            } else if (prefix.has(sub.name)) addSlash(path, sub.name, sub);
+            } else {
+                const key=def.name==='musica'&&sub.name==='dj'?'djrole':sub.name;
+                if(prefix.has(key))addSlash(path,key,sub);
+            }
         }
     }
     return {prefix, slash, lines, allowedTsb, owner};
@@ -119,6 +131,10 @@ function validateAnswer(answer,c,{webPaths=[]}={}){
    const afterRoot=answer.slice(match.index+match[1].length+marker.length+root.length);
    if(webPaths.length && afterRoot.startsWith('/')){invalid.push({root,marker,sub});continue;}
    if(webPaths.includes('/'+root) || c.slash.has(root))continue;
+   if(root==='tsb'&&sub==='torneo'){
+    if(next&&c.slash.has(root+' '+sub+' '+next))continue;
+    invalid.push({root,marker,sub});continue;
+   }
    if(sub&&c.slash.has(root+' '+sub))continue;
    invalid.push({root,marker,sub});continue;
   }

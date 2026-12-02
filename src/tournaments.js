@@ -6,7 +6,7 @@ const usage='>tsb torneo ver | unir | salir · Staff/Mod/Admin/Árbitro: crear "
 const capacity=t=>t?.capacity??8;
 const userId=x=>/^<@!?(\d{17,20})>$/u.exec(x||'')?.[1];
 function parseCreate(args){
- const index=args.findIndex(x=>/^\d+$/u.test(x));
+ const index=args.length===3&&/^\d+$/u.test(args[1])?1:args.findIndex(x=>/^\d+$/u.test(x));
  const name=(index<0?args:args.slice(0,index)).join(' ').trim();
  const count=index<0?8:Number(args[index]),prize=index<0?'Sin premio anunciado':args.slice(index+1).join(' ').trim()||'Sin premio anunciado';
  if(!name||name.length>80||!Number.isInteger(count)||count<2||count>15||prize.length>160)fail('Uso: >tsb torneo crear "Copa HD" 2-15 "premio". Nombre hasta 80 caracteres y premio hasta 160.');

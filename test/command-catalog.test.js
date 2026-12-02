@@ -57,3 +57,15 @@ test('tournament commands are documented and validated according to referee acce
  assert.match(validateAnswer('>tsb torneo crear Copa',member),/No puedo confirmar/);
  assert.match(validateAnswer('>tsb torneo inventado',ref),/No puedo confirmar/);
 });
+
+test('nested tournament slash paths are role-filtered and validated',()=>{
+ const definition={name:'tsb',options:[{type:2,name:'torneo',options:[{type:1,name:'ver',description:'Ver'},{type:1,name:'crear',description:'Crear'}]}]};
+ const {indexCommands}=require('../src/command-catalog');
+ const publicEntry={name:'tsb',usage:'>tsb torneo ver',description:'TSB'};
+ const member=indexCommands([publicEntry],[definition],new Set(['torneo']));
+ assert.ok(member.slash.has('tsb torneo ver'));
+ assert.ok(!member.slash.has('tsb torneo crear'));
+ assert.match(validateAnswer('/tsb torneo crear',member),/No puedo confirmar/);
+ const manager=indexCommands([{...publicEntry,tournamentManager:true}],[definition],new Set(['torneo']));
+ assert.equal(validateAnswer('/tsb torneo crear',manager),'/tsb torneo crear');
+});
