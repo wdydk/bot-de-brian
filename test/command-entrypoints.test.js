@@ -163,14 +163,15 @@ function fixture(t) {
         client.emit('messageDelete',old);
         client.emit('messageUpdate',old,{...old,content:'Texto editado'});
     }
-    async function nativeCall(name,values={},who=OWNER,sub=null,group=null,board=null){
+    async function nativeCall(name,values={},who=OWNER,sub=null,group=null,board=null,extra={}){
         now+=45000;replies.length=0;
         const actor=members.get(who);
         const opts={get:k=>values[k]===undefined?null:{value:values[k]},getString:k=>values[k]??null,getInteger:k=>values[k]??null,getUser:k=>members.get(values[k])?.user,getSubcommand:()=>sub,getSubcommandGroup:()=>group};
         const interaction={guild,guildId:G,channel:text,channelId:CHANNEL,user:actor.user,member:actor,commandName:name,options:opts,
             customId:board?'tm:tsbtournament:'+store.guild(G).tsbTournament.id:undefined,message:board?messages.get(board):undefined,
             isButton:()=>Boolean(board),isChatInputCommand:()=>!board,reply:send,editReply:send,followUp:send,
-            async deferReply(o){this.deferred=true;this.ephemeral=Boolean(o.flags);}};
+            showModal:async modal=>{replies.push({modal:modal.toJSON()});},
+            async deferReply(o){this.deferred=true;this.ephemeral=Boolean(o.flags);},...extra};
         await client.listeners('interactionCreate')[0](interaction);
         return [...replies];
     }
@@ -290,7 +291,7 @@ test('native TSB slash score accepts independent fields and enforces referee rol
         [OTHER]:{roblox:'43',username:'B',phase:2,tier:'mid',wins:0,losses:0}
     },matches:[]};
     const definition=app.slashDefinitions().find(d=>d.name==='tsb');
-    assert.deepEqual(definition.options[0].options.map(p=>[p.name,p.type,p.required]),[['jugador_a',6,true],['jugador_b',6,true],['resultado',3,true],['nota',3,false]]);
+    assert.deepEqual(definition.options.map(p=>[p.name,p.type,p.required]),[['accion',3,true],['operacion',3,false]]);
     let out=await invoke('slash','tsb',{params:[]},[OWNER,OTHER,'10-7','Buen combate']);
     assert.match(out.at(-1).content,/árbitro/);
     assert.equal(cfg.tsb.matches.length,0);
@@ -397,4 +398,31 @@ test('native tournament route renders, enrolls through button, updates one board
  assert.equal(current().status,'finished');assert.equal(current().winner,OTHER);assert.equal(current().rounds[0][0].score,'0-10');
  assert.match(out.at(-1).content,/Campeón/);assert.equal(current().messageId,board);
  assert.ok(edits.length>=4);assert.equal(edits.at(-1).files[0].attachment.subarray(0,8).toString('hex'),'89504e470d0a1a0a');
+});
+
+test('single /tsb menu shows only required native modal fields and completes a tournament',async t=>{
+ const {store,nativeCall,member}=fixture(t),REF='210000000000000004';
+ member(REF,10,false).roles.cache.set(ROLE,{id:ROLE});
+ const {Roblox}=require('../src/roblox-integration'),r=new Roblox(store);
+ try{r.db().prepare('INSERT INTO links VALUES(?,?,?)').run(OWNER,'42',Date.now());r.db().prepare('INSERT INTO links VALUES(?,?,?)').run(OTHER,'43',Date.now());}finally{r.close();}
+ store.guild(G).tsb={enabled:true,refereeRole:ROLE,players:{[OWNER]:{roblox:'42',username:'A',phase:1,tier:'low',wins:0,losses:0},[OTHER]:{roblox:'43',username:'B',phase:2,tier:'mid',wins:0,losses:0}},matches:[]};
+ const slash=(op,who=OWNER,accion='torneo')=>nativeCall('tsb',{accion,...(op?{operacion:op}:{})},who);
+ const submit=(modal,v,who=OWNER)=>nativeCall('tsb',{},who,null,null,null,{customId:modal.custom_id,isChatInputCommand:()=>false,isModalSubmit:()=>true,fields:{getTextInputValue:k=>v[k]||'',getSelectedUsers:k=>new Map([[v[k],{}]])}});
+ const out=await slash(null,OTHER);assert.deepEqual(out[0].components[0].components[0].options.map(x=>x.value),['salir','unir','ver']);
+ const managerMenu=await slash(null);const selector=managerMenu[0].components[0].components[0];
+ assert.equal(selector.options.length,9);
+ const chosen=await nativeCall('tsb',{},OWNER,null,null,null,{customId:selector.custom_id,isChatInputCommand:()=>false,isStringSelectMenu:()=>true,values:['crear']});
+ const modal=chosen[0].modal;assert.deepEqual(modal.components.map(x=>x.component.custom_id),['nombre','jugadores','premio']);
+ assert.match((await submit(modal,{nombre:'Copa',jugadores:'2'},OTHER)).at(-1).content,/pertenece/);
+ assert.match((await submit(modal,{nombre:'Copa',jugadores:'2',premio:'100 Robux'})).at(-1).content,/Torneo creado/);
+ assert.match((await submit(modal,{nombre:'Copa',jugadores:'2'})).at(-1).content,/caducó/);
+ await slash('unir',OWNER);await slash('unir',OTHER);await slash('iniciar',REF);
+ const match=(await slash('match',REF))[0].modal;
+ assert.deepEqual(match.components.map(x=>x.component.type),[5,5,5,4]);
+ await submit(match,{jugador_a:OWNER,jugador_b:OTHER,ganador:OTHER,resultado:'10-0'},REF);
+ assert.equal(store.guild(G).tsbTournament.winner,OTHER);
+ const score=(await slash(null,REF,'score'))[0].modal;
+ assert.deepEqual(score.components.map(x=>x.component.custom_id),['jugador_a','jugador_b','resultado','nota']);
+ await submit(score,{jugador_a:OWNER,jugador_b:OTHER,resultado:'10-7',nota:'Prueba'},REF);
+ assert.equal(store.guild(G).tsb.matches.length,1);
 });

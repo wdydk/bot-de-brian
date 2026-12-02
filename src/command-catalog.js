@@ -39,7 +39,12 @@ function indexCommands(entries, slashDefinitions, allowedTsb = new Set(), owner 
     for (const def of slashDefinitions) {
         const subs = (def.options || []).filter(option => option.type === 1);
         const groups = (def.options || []).filter(option => option.type === 2);
-        if (!subs.length && !groups.length && prefix.has(def.name)) addSlash(def.name, def.name, def);
+        if(def.name==='tsb'&&!subs.length&&!groups.length&&allowedTsb.has('torneo')){
+            const manager=prefix.get('tsb')?.tournamentManager;
+            const options=def.options.map(o=>({...o,choices:o.choices?.filter(c=>o.name==='accion'?(c.value!=='score'||allowedTsb.has('score')):o.name==='operacion'?(manager||tournamentPublic.includes(c.value)):true)}));
+            addSlash('tsb','tsb torneo',{...def,options});
+            lines.push('Para torneos usa /tsb accion:torneo y elige la operación; Timmy abre un formulario específico.'+(allowedTsb.has('score')?' Para 1v1 usa /tsb accion:score.':''));
+        }else if (!subs.length && !groups.length && prefix.has(def.name)) addSlash(def.name, def.name, def);
         for (const group of groups) {
             if(def.name==='tsb'&&group.name==='torneo'&&allowedTsb.has('torneo')){
                 const manager=prefix.get('tsb')?.tournamentManager;
@@ -132,6 +137,12 @@ function validateAnswer(answer,c,{webPaths=[]}={}){
   if(marker==='/'){
    const afterRoot=answer.slice(match.index+match[1].length+marker.length+root.length);
    if(webPaths.length && afterRoot.startsWith('/')){invalid.push({root,marker,sub});continue;}
+   if(root==='tsb'&&c.slash.has(root)){
+    if(sub&&Object.hasOwn(tsbActions,sub)){invalid.push({root,marker,sub});continue;}
+    const action=afterRoot.match(/^\s+accion:([a-z0-9_-]+)\b/i)?.[1]?.toLowerCase();
+    const op=afterRoot.match(/\boperacion:([a-z]+)\b/i)?.[1]?.toLowerCase();
+    if(action&&!['torneo','score'].includes(action)||action==='score'&&(!c.allowedTsb.has('score')||op)||op&&(!action||![...tournamentPublic,...(c.prefix.get('tsb')?.tournamentManager?tournamentStaff:[])].includes(op))){invalid.push({root,marker,sub});continue;}
+   }
    if(webPaths.includes('/'+root) || c.slash.has(root))continue;
    if(sub&&next&&c.slash.has(root+' '+sub+' '+next))continue;
    if(root==='tsb'&&sub==='torneo'){

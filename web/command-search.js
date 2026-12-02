@@ -32,6 +32,13 @@ const TimmyCommandSearch = (() => {
                 const help = scope.find(e => e.name === 'tsb help');
                 if (help) return {items:[help], best:help, explicit:true};
             }
+            if(marker==='/'&&root==='tsb'&&scope.some(e=>e.slash.some(s=>s.name==='tsb'))){
+                const selected=parts[refIndex+1]?.match(/^accion:(torneo|score)$/)?.[1];
+                const action=selected||(!sub?'torneo':sub);
+                const target=scope.find(e=>e.name==='tsb '+action);
+                if(target)return {items:[target],best:target,explicit:true};
+                if(sub==='accion'||['score','torneo'].includes(sub))return {items:[],best:null,explicit:true};
+            }
             const strict = scope.filter(e => matches(e, phrase, marker === '/'));
             // A known prefix spelling typed after "/" can still lead to the correct documented form.
             const found = strict.length ? strict : marker === '/' ? scope.filter(e => matches(e, phrase, false)) : [];

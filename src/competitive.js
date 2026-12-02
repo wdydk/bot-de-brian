@@ -154,15 +154,16 @@ class Competitive{
             this.store.patchGuild(ctx.guild.id,{tsb:{...s,messageId:message.id}});
         }
     }
-    async run(ctx,args){
+    async run(ctx,args,{expectedTournament=undefined}={}){
         if(!ctx.guild)throw new UserError('Usa >tsb dentro del servidor.');
         return this.serial.run(ctx.guild.id,async()=>{
             let s=state(this.store.guild(ctx.guild.id));
             const action=(args[0]||'help').toLowerCase(), rest=args.slice(1);
-            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave | >tsb torneo ver | unir | salir\nStaff/Mod/Admin/Árbitros: >tsb torneo crear "nombre" 2-15 "premio" | iniciar | match @A vs @B winner=@B [10-0] | resultado <partida> <A-B> | cancelar CONFIRMAR\nEn ticket de reto: >tsb invite (añade al rival registrado). Árbitros: >tsb swap [marcador solicitante-rival] para revisar puestos de una prueba.\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb score\nÁrbitros: >tsb syncroles @usuario. Admins: >tsb publish y /setup. Dueño: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
+            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave | >tsb torneo ver | unir | salir\nStaff/Mod/Admin/Árbitros: >tsb torneo crear "nombre" 2-15 "premio" | iniciar | match @A vs @B winner=@B [10-0] | resultado <partida> <A-B> | cancelar CONFIRMAR\nEn ticket de reto: >tsb invite (añade al rival registrado). Árbitros: >tsb swap [marcador solicitante-rival] para revisar puestos de una prueba.\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb accion:score\nÁrbitros: >tsb syncroles @usuario. Admins: >tsb publish y /setup. Dueño: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
             if(!s.enabled&&action!=='leave')throw new UserError('Activa TSB Competitive en /setup.');
             if(action==='torneo'){
                 const sub=(rest[0]||'ver').toLowerCase(),cfg=this.store.guild(ctx.guild.id),current=cfg.tsbTournament;
+                if(expectedTournament!==undefined&&(expectedTournament?.id!==(current?.id)||(['match','resultado'].includes(sub)&&expectedTournament?.round!==(current?.rounds?.length||0))))throw new UserError('El torneo o la ronda cambió mientras tenías abierto el menú. Abre /tsb de nuevo.');
                 const {imagePayload,publishBoard,ensureBoardAccess}=require('./tournament-image');
                 const isButton=Boolean(ctx.source?.isButton?.());
                 if(current?.channelId&&sub!=='crear'&&ctx.channel.id!==current.channelId)throw new UserError('Usa el canal original del torneo: <#'+current.channelId+'>.');

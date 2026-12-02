@@ -53,8 +53,10 @@ test('menú slash completo con permisos por acción y nombres válidos', async t
     assert.ok(defs.some(d => d.name === 'musicdiag'));
     const music=defs.find(d=>d.name==='musica');
     assert.equal(music.options.find(o=>o.name==='dj').options[0].type,8);
-    const tournament=defs.find(d=>d.name==='tsb').options.find(o=>o.type===2&&o.name==='torneo');
-    assert.deepEqual(tournament.options.find(o=>o.name==='crear').options.map(o=>o.name),['nombre','jugadores','premio']);
+    const tournament=defs.find(d=>d.name==='tsb').options;
+    assert.deepEqual(tournament.map(o=>o.name),['accion','operacion']);
+    assert.deepEqual(tournament[0].choices.map(c=>c.value),['torneo','score']);
+    assert.equal(tournament[1].choices.length,9);
     assert.equal(defs.find(d=>d.name==='ticketsetup').options[0].type,7);
     assert.ok(!defs.some(d=>d.name==='play'||d.name==='djrole'));
     assert.equal(defs.some(d => d.name === 'lavalinkdiag'), false);

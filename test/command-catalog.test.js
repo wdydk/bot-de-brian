@@ -80,3 +80,16 @@ test('existing nested access commands stay in the help catalog',()=>{
  assert.match(validateAnswer('/access fakepermissions inventado',admin),/No puedo confirmar/);
  assert.match(validateAnswer('/access fakepermissions add',indexCommands([],[def])),/No puedo confirmar/);
 });
+
+test('flat TSB choices respect catalog authority and reject obsolete paths',()=>{
+ const {indexCommands,validateAnswer}=require('../src/command-catalog');
+ const {slashOptions}=require('../src/tsb-menu');
+ const definition={name:'tsb',options:slashOptions};
+ const entry={name:'tsb',usage:'>tsb torneo ver',description:'TSB'};
+ const c=indexCommands([entry],[definition],new Set(['torneo']));
+ assert.equal(validateAnswer('/tsb accion:torneo operacion:unir',c),'/tsb accion:torneo operacion:unir');
+ for(const bad of ['/tsb torneo crear','/tsb accion:score','/tsb accion:torneo operacion:crear','/tsb accion:inventado','/tsb top'])assert.match(validateAnswer(bad,c),/No puedo confirmar/);
+ const a=indexCommands([{...entry,tournamentManager:true}],[definition],new Set(['torneo','score']));
+ assert.equal(validateAnswer('/tsb accion:score',a),'/tsb accion:score');
+ assert.equal(validateAnswer('/tsb accion:torneo operacion:crear',a),'/tsb accion:torneo operacion:crear');
+});
