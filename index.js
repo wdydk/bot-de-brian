@@ -1613,7 +1613,7 @@ function buildBot({ store, client, ai } = {}) {
             }
             if (!interaction.isChatInputCommand()) return;
             if(interaction.commandName==='tsb'){
-                if(!interaction.guild||interaction.channel?.isThread?.())throw new UserError('Usa /tsb score en un canal normal del servidor.');
+                if(!interaction.guild||interaction.channel?.isThread?.())throw new UserError('Usa /tsb en un canal de texto normal del servidor.');
                 const sub=interaction.options.getSubcommand();
                 if(interaction.options.getSubcommandGroup(false)==='torneo'){
                     if(!tournamentSubcommands.some(s=>s.name===sub))throw new UserError('Subcomando de torneo no disponible.');
@@ -1624,7 +1624,7 @@ function buildBot({ store, client, ai } = {}) {
                     if(sub==='match')args=[mention('jugador_a'),'vs',mention('jugador_b'),'winner='+mention('ganador'),...(o.getString('resultado')?[o.getString('resultado')]:[])];
                     if(sub==='quitar')args=[mention('jugador')];
                     if(sub==='cancelar')args=[o.getString('confirmacion',true)];
-                    await interaction.deferReply({});
+                    await interaction.deferReply({flags:MessageFlags.Ephemeral});
                     const ctx=await makeContext(interaction,true);
                     return await competitive.run(ctx,['torneo',sub,...args]);
                 }
@@ -1760,13 +1760,14 @@ function buildBot({ store, client, ai } = {}) {
         client.user.setPresence({ activities: [{ name: '/help • Timmymax.com', type: ActivityType.Listening }], status: 'online' });
         if (process.env.REGISTER_SLASH !== 'false') {
             try {
-                await client.application.commands.set(slashDefinitions());
+                const slash=slashDefinitions();
+                const globalRegistered=await client.application.commands.set(slash);
                 if (process.env.GUILD_ID) {
                     const guild = await client.guilds.fetch(process.env.GUILD_ID);
-                    const local = slashDefinitions().map(({ contexts, integration_types, ...d }) => d);
+                    const local = slash.map(({ contexts, integration_types, ...d }) => d);
                     await guild.commands.set(local);
                 }
-                console.log(`✅ ${definitions.length} comandos / registrados.`);
+                console.log(`✅ ${globalRegistered.size ?? slash.length}/${slash.length} comandos / registrados (incluye /tsb torneo y selectores nativos).`);
             } catch (error) { console.error('[SLASH] Revisa GUILD_ID e invitación con applications.commands:', error.message); }
         }
         officialRuntime.start();

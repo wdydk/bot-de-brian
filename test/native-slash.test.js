@@ -34,3 +34,5 @@ test('selectors translate exact values into the same prefix handler arguments',(
  assert.deepEqual(nativeArgs('color',get({rol:role})),['<@&'+role+'>']);
  assert.throws(()=>nativeArgs('color',get({rol:role,usuario:user})));
 });
+
+test('old cached generic fields cannot silently select a default action',()=>{assert.throws(()=>nativeArgs('embed',get({opciones:'old text'})),/menú.*antiguo/);});
