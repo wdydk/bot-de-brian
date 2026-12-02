@@ -90,6 +90,9 @@ function fixture(t) {
                 deny:new PermissionsBitField(SendMessages===false?['SendMessages']:[])});
         }},
         messages:{fetch:async ref=>typeof ref==='string'?messages.get(ref):new Collection(),edit:(id,data)=>messages.get(id).edit(data)}};
+    const quoteId='510000000000000099';
+    const originalQuote={id:quoteId,channelId:CHANNEL,author:members.get(OTHER).user,content:'ola soy yo',cleanContent:'ola soy yo',attachments:new Collection()};
+    members.get(OTHER).displayName='Pendejoyo';messages.set(quoteId,originalQuote);
     const category={id:CATEGORY,type:ChannelType.GuildCategory,guildId:G,guild};
     const voice={id:VOICE,type:ChannelType.GuildVoice,parentId:CATEGORY,guildId:G,guild,permissionsFor:m=>m.permissions,setUserLimit:noop};
     const announcements={...text,id:ANNOUNCEMENTS,name:'avisos',permissionOverwrites:{...text.permissionOverwrites,cache:new Collection()}};
@@ -126,7 +129,7 @@ function fixture(t) {
         replies.length=0;
         if(surface==='slash'){
             const override={
-                gif:[attachment.id,'normal',1],media:['sticker',attachment.id],
+                gif:[attachment.id,'normal',1],media:['sticker',attachment.id],speechbubble:[attachment.id],mt:[quoteId],
                 autorole:[undefined,'off'],logs:[undefined,'off'],djrole:[undefined,'off'],
                 customcmd:['text','saludo','Hola'],vc:['limit',undefined,3],
                 embedai:['Haz un anuncio',CHANNEL],embed:[undefined,values[0]],
@@ -137,7 +140,7 @@ function fixture(t) {
             const options={
                 get(key){const i=definition.params.findIndex(p=>p.name===key);if(i<0||values[i]===undefined)return null;
                     return {value:definition.params[i].type===4?Number(values[i]):values[i]};},
-                getSubcommandGroup:()=>name==='tsb'?null:'fakepermissions',getSubcommand:()=>name==='tsb'?'score':musicGrouped.has(name)?(name==='djrole'?'dj':name):grouped.has(name)?name:'list',getRole:()=>null,getString:key=>name==='tsb'?({resultado:values[2],nota:values[3]}[key]??null):null,getUser:key=>({id:key==='jugador_a'?values[0]:values[1]}),getAttachment:()=>['stealemoji','stealsticker','gif','media'].includes(name)?attachment:null
+                getSubcommandGroup:()=>name==='tsb'?null:'fakepermissions',getSubcommand:()=>name==='tsb'?'score':musicGrouped.has(name)?(name==='djrole'?'dj':name):grouped.has(name)?name:'list',getRole:()=>null,getString:key=>name==='tsb'?({resultado:values[2],nota:values[3]}[key]??null):null,getUser:key=>({id:key==='jugador_a'?values[0]:values[1]}),getAttachment:()=>['stealemoji','stealsticker','gif','media','speechbubble'].includes(name)?attachment:null
             };
             const interaction={guild,guildId:G,channel:text,channelId:CHANNEL,user:actor.user,member:actor,commandName:grouped.has(name)?'server':musicGrouped.has(name)?'musica':name,
                 isButton:()=>false,isChatInputCommand:()=>true,options,editReply:send,followUp:send,reply:send,
@@ -146,7 +149,7 @@ function fixture(t) {
             assert.equal(interaction.deferred,true,name);
         }else{
             const content=surface==='bare' ? raw : '>'+name+' '+(raw??values.join(' '));
-            await client.listeners('messageCreate')[0]({guild,channel:text,member:actor,author:actor.user,content,attachments:new Collection(['stealemoji','stealsticker','gif','media'].includes(name)?[[attachment.id,attachment]]:[])});
+            await client.listeners('messageCreate')[0]({guild,channel:text,member:actor,author:actor.user,content,attachments:new Collection(['stealemoji','stealsticker','gif','media','speechbubble'].includes(name)?[[attachment.id,attachment]]:[]),...(name==='mt'?{reference:{messageId:quoteId},fetchReference:async()=>originalQuote}:{})});
         }
         return replies;
     }
@@ -201,7 +204,7 @@ test('a single shared link reaches the play handler once in the music channel', 
 const grouped=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole']);
 const musicGrouped=new Set(['play','join','stop','skip','pause','resume','shuffle','volume','loop','queue','nowplaying','djrole']);
 const inputs={
-    stealemoji:['prueba'],stealsticker:['prueba'],serverpro:['check'],gif:['normal','1'],media:['sticker'],
+    stealemoji:['prueba'],stealsticker:['prueba'],serverpro:['check'],gif:['normal','1'],media:['sticker'],speechbubble:[],mt:[],
     help:['play'],official:['plan'],levelmessage:['view'],boostmessage:['view'],ask:['¿Qué es una playlist?'],
     cumple:['31/12'],giveaway:[CHANNEL,'5 horas','premio','1'],staffconfig:['list'],
     customcmd:['text saludo Hola'],dado:['6'],'8ball':['¿Jugamos?'],vc:['limit 3'],socialconfig:['on'],
@@ -435,5 +438,15 @@ test('natural language media requests intercept AI and return a real GIF, includ
   const out=await mediaMessage('<@'+BOT+'> hazlo gif we',{reference});
   const file=out.at(-1).files[0];assert.equal(file.name,'timmy-gif.gif');
   assert.match(Buffer.from(file.attachment.data).subarray(0,6).toString(),/^GIF8[79]a$/);
+ }
+});
+
+test('mt uses referenced author server nickname and avatar, not caller identity',async t=>{
+ const {app,invoke}=fixture(t);
+ for(const surface of ['prefix','slash']){
+  const out=await invoke(surface,'mt',app.commands.get('mt'),[]);
+  const f=out.at(-1).files[0];assert.equal(f.name,'timmy-mt.png');
+  assert.equal(f.description,'Cita de Pendejoyo: ola soy yo');
+  const b=Buffer.from(f.attachment.data);assert.equal(b.readUInt32BE(16),1536);assert.equal(b.readUInt32BE(20),864);
  }
 });

@@ -650,8 +650,10 @@ function buildBot({ store, client, ai } = {}) {
         const m = await getMember(ctx, args[0] || ctx.user.id);
         await ctx.reply({ embeds: [embed(m.user.username, `ID: ${m.id}\nCuenta: <t:${Math.floor(m.user.createdTimestamp / 1000)}:R>\nIngreso: ${m.joinedTimestamp ? `<t:${Math.floor(m.joinedTimestamp / 1000)}:R>` : '—'}\nRoles: ${m.roles.cache.filter(r => r.id !== ctx.guild.id).map(r => `<@&${r.id}>`).slice(0, 20).join(' ') || 'Ninguno'}`).setThumbnail(m.user.displayAvatarURL())] });
     });
+    add('speechbubble','Crea un globo de diálogo transparente sobre una imagen','>speechbubble (adjunta o responde a una imagen)',{guild:false,category:'Utilidades',params:[{type:11,name:'archivo',description:'Imagen para el globo de diálogo',required:true}]},(ctx,args)=>mediaCenter.command(ctx,'speechbubble',args));
+    add('mt','Convierte un mensaje original en un meme con avatar y apodo del autor','>mt (responde al mensaje original)',{category:'Utilidades',params:[textParam('mensaje','ID del mensaje original en este canal')]},(ctx,args)=>mediaCenter.meme(ctx,args));
     add('gif','Convierte una imagen o video a GIF con efectos','>gif [efecto] [segundos] (adjunta o responde a un archivo)',{guild:false,category:'Utilidades',params:mediaTools.options},(ctx,args)=>mediaCenter.command(ctx,'gif',args));
-    add('media','Convierte y comprime imágenes y videos, crea stickers o quita fondos uniformes','>media gif|mp4|sticker|compress|background [efecto o color] [segundos]',{guild:false,category:'Utilidades',params:mediaTools.mediaOptions},(ctx,args)=>mediaCenter.command(ctx,'media',args));
+    add('media','Convierte y comprime imágenes y videos, crea stickers o quita fondos uniformes','>media gif|mp4|sticker|compress|background|speechbubble [efecto o color] [segundos]',{guild:false,category:'Utilidades',params:mediaTools.mediaOptions},(ctx,args)=>mediaCenter.command(ctx,'media',args));
     add('color','Consulta un color aleatorio, de usuario, rol o hexadecimal','>color [@usuario | @rol | #hex]',{category:'Utilidades'},async(ctx,args)=>{
         const input=args[0];let value=randomInt(0x1000000),label='Color aleatorio';
         if(args.length>1)throw new UserError('Elige solo un color, usuario o rol.');
