@@ -24,7 +24,7 @@ const {installServerPro,recordActivity}=require('./src/server-pro');
 const { Competitive } = require('./src/competitive');
 const { CompetitiveTickets, inviteRequest } = require('./src/competitive-tickets');
 const { ProfileSetup } = require('./src/competitive-profile');
-const { parseRoleCreation, parseRoleAssignment, requireConfiguredAdmin, createRequestedRole } = require('./src/ai-role-actions');
+const { parseRoleCreation, parseRoleAssignment, requireConfiguredAdmin, createRequestedRole, resolveAssignmentRole } = require('./src/ai-role-actions');
 const { Rewards, boostTypes, installRewards } = require('./src/rewards');
 const { Birthdays } = require('./src/birthdays');
 const { BoosterRoles, instructions: roleInstructions } = require('./src/booster-roles');
@@ -408,7 +408,8 @@ function buildBot({ store, client, ai } = {}) {
             ctx.member = await requireConfiguredAdmin(ctx, cfg);
             if (plan.problem) throw new UserError(plan.problem);
             // Use the existing moderation dispatcher, permission checks, hierarchy and audit log.
-            return execute(ctx, 'role', [plan.self ? ctx.user.id : plan.targetId, plan.roleId, 'add'], {fromAsk, strictRoleAssignment:true});
+            const roleId = await resolveAssignmentRole(ctx.guild, plan);
+            return execute(ctx, 'role', [plan.self ? ctx.user.id : plan.targetId, roleId, 'add'], {fromAsk, strictRoleAssignment:true});
         });
     }
     async function tryMusicRequest(ctx,text,{fromAsk=false}={}) {
@@ -887,7 +888,7 @@ function buildBot({ store, client, ai } = {}) {
     add('logs', 'Canal de registros', '>logs #canal | off', optConfig(), async (ctx, args) => {
         await setLogChannel(ctx, args[0]); await ctx.reply('Configuración guardada.');
     });
-    add('djrole', 'Restringe controles al rol DJ', '>djrole @rol | off', optConfig(), async (ctx, args) => {
+    add('djrole', 'Restringe controles al rol DJ', '>djrole @rol | off', {...optConfig(),params:[{type:8,name:'rol',description:'Rol DJ',required:false},{type:3,name:'estado',description:'Desactivar restricción DJ',required:false,choices:[{name:'Desactivar',value:'off'}]}]}, async (ctx, args) => {
         const djRole = args[0] === 'off' ? null : (await getRole(ctx, args[0])).id;
         store.patchGuild(ctx.guild.id, { djRole }); await ctx.reply('Configuración guardada.');
     });
@@ -1080,7 +1081,7 @@ function buildBot({ store, client, ai } = {}) {
         await ctx.reply('Mensaje enviado.'); await log(ctx.guild, 'Mensaje del bot', {actor:ctx.user,channel:ctx.channel});
     });
 
-    add('ticketsetup', 'Configura categoría y rol de soporte', '>ticketsetup <id-categoría> @soporte', optConfig(P.ManageChannels), async (ctx, args) => {
+    add('ticketsetup', 'Configura categoría y rol de soporte', '>ticketsetup <id-categoría> @soporte', {...optConfig(P.ManageChannels),params:[{type:7,name:'categoria',description:'Categoría de tickets',channel_types:[ChannelType.GuildCategory],required:true},{type:8,name:'soporte',description:'Rol de soporte',required:true}]}, async (ctx, args) => {
         if (args.length < 2) throw new UserError('Uso: >ticketsetup ID_CATEGORIA @Soporte. Copia el ID del encabezado de una categoría, no el de un canal.');
         const parent = await getChannel(ctx, args[0], true); const role = await getRole(ctx, args[1]);
         if (role.id === ctx.guild.id || role.managed) throw new UserError('Usa un rol específico de soporte.');
@@ -1174,12 +1175,26 @@ function buildBot({ store, client, ai } = {}) {
     });
 
     const serverSubcommands=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole']);
+    const musicSubcommands={play:'play',join:'join',stop:'stop',skip:'skip',pause:'pause',resume:'resume',shuffle:'shuffle',volume:'volume',loop:'loop',queue:'queue',nowplaying:'nowplaying',dj:'djrole'};
+    const musicGrouped=new Set(Object.values(musicSubcommands));
+    const tournamentSubcommands=[
+        {type:1,name:'ver',description:'Consultar o actualizar el tablero'},
+        {type:1,name:'unir',description:'Inscribirte con tu perfil TSB verificado'},
+        {type:1,name:'salir',description:'Retirar tu inscripción'},
+        {type:1,name:'crear',description:'Crear un torneo (equipo autorizado)',options:[{...textParam('nombre','Nombre del torneo'),max_length:80},numParam('jugadores','Cantidad de jugadores',2,15),{...textParam('premio','Premio anunciado',false),max_length:160}]},
+        {type:1,name:'iniciar',description:'Iniciar un torneo lleno (equipo autorizado)'},
+        {type:1,name:'resultado',description:'Registrar resultado A-B por número de partida',options:[numParam('partida','Número de partida',1,8),{...textParam('resultado','Marcador en orden A-B'),max_length:5}]},
+        {type:1,name:'match',description:'Registrar ganador de un cruce',options:[userParam('jugador_a'),userParam('jugador_b'),userParam('ganador'),{...textParam('resultado','Puntos ganador-perdedor',false),max_length:5}]},
+        {type:1,name:'quitar',description:'Retirar un inscrito antes de iniciar',options:[userParam('jugador')]},
+        {type:1,name:'cancelar',description:'Cancelar el torneo activo',options:[{...textParam('confirmacion','Confirmar cancelación'),choices:[{name:'CONFIRMAR',value:'CONFIRMAR'}]}]}
+    ].map(s=>({...s,options:s.options||[]}));
     function slashDefinitions() {
-        const list=definitions.filter(d=>d.name!=='audiotest'&&!serverSubcommands.has(d.name)).map(d => ({ name: d.name, description: d.description.slice(0, 100),
+        const list=definitions.filter(d=>d.name!=='audiotest'&&!serverSubcommands.has(d.name)&&!musicGrouped.has(d.name)).map(d => ({ name: d.name, description: d.description.slice(0, 100),
             default_member_permissions: d.adminOnly ? P.Administrator.toString() : d.permission && !['snipe','editsnipe'].includes(d.name) ? d.permission.toString() : null,
             contexts: d.guild ? [0] : [0, 1], integration_types: [0], options: d.params }));
         // Keep the existing prefix diagnostic; free one slash slot for the competitive command.
-        list.push({name:'tsb',description:'The Strongest Battlegrounds competitivo',contexts:[0],integration_types:[0],default_member_permissions:null,options:[{type:1,name:'score',description:'Registrar el resultado de una partida 1v1 (árbitros)',options:[userParam('jugador_a'),userParam('jugador_b'),{...textParam('resultado','Marcador en orden A-B, ejemplo 10-7'),max_length:5},{...textParam('nota','Observaciones de la partida',false),max_length:300}]}]});
+        list.push({name:'tsb',description:'The Strongest Battlegrounds competitivo',contexts:[0],integration_types:[0],default_member_permissions:null,options:[{type:1,name:'score',description:'Registrar el resultado de una partida 1v1 (árbitros)',options:[userParam('jugador_a'),userParam('jugador_b'),{...textParam('resultado','Marcador en orden A-B, ejemplo 10-7'),max_length:5},{...textParam('nota','Observaciones de la partida',false),max_length:300}]},{type:2,name:'torneo',description:'Torneos y tableros TSB',options:tournamentSubcommands}]});
+        list.push({name:'musica',description:'Reproducción, cola y controles de música',contexts:[0],integration_types:[0],default_member_permissions:null,options:Object.entries(musicSubcommands).map(([name,key])=>{const d=commands.get(key);return {type:1,name,description:d.description.slice(0,100),options:d.params};})});
         list.push({name:'server',description:'Administración avanzada, seguridad y expresiones',contexts:[0],integration_types:[0],default_member_permissions:P.Administrator.toString(),options:definitions.filter(d=>serverSubcommands.has(d.name)).map(d=>({type:1,name:d.name,description:d.description.slice(0,100),options:d.params}))});
         return list;
     }
@@ -1589,14 +1604,28 @@ function buildBot({ store, client, ai } = {}) {
             if (!interaction.isChatInputCommand()) return;
             if(interaction.commandName==='tsb'){
                 if(!interaction.guild||interaction.channel?.isThread?.())throw new UserError('Usa /tsb score en un canal normal del servidor.');
-                if(interaction.options.getSubcommand()!=='score')throw new UserError('Subcomando TSB no disponible.');
+                const sub=interaction.options.getSubcommand();
+                if(interaction.options.getSubcommandGroup(false)==='torneo'){
+                    if(!tournamentSubcommands.some(s=>s.name===sub))throw new UserError('Subcomando de torneo no disponible.');
+                    const o=interaction.options, mention=name=>'<@'+o.getUser(name,true).id+'>';
+                    let args=[];
+                    if(sub==='crear')args=[o.getString('nombre',true),String(o.getInteger('jugadores',true)),o.getString('premio')||'Sin premio anunciado'];
+                    if(sub==='resultado')args=[String(o.getInteger('partida',true)),o.getString('resultado',true)];
+                    if(sub==='match')args=[mention('jugador_a'),'vs',mention('jugador_b'),'winner='+mention('ganador'),...(o.getString('resultado')?[o.getString('resultado')]:[])];
+                    if(sub==='quitar')args=[mention('jugador')];
+                    if(sub==='cancelar')args=[o.getString('confirmacion',true)];
+                    await interaction.deferReply({});
+                    const ctx=await makeContext(interaction,true);
+                    return await competitive.run(ctx,['torneo',sub,...args]);
+                }
+                if(sub!=='score')throw new UserError('Subcomando TSB no disponible.');
                 const a=interaction.options.getUser('jugador_a',true),b=interaction.options.getUser('jugador_b',true);
                 const score=interaction.options.getString('resultado',true),note=interaction.options.getString('nota')||'';
                 await interaction.deferReply({});
                 const ctx=await makeContext(interaction,true);
                 return await competitive.run(ctx,['score',a.id,b.id,score,note]);
             }
-            const actualName=interaction.commandName==='server'?interaction.options.getSubcommand():interaction.commandName;
+            const actualName=interaction.commandName==='server'?interaction.options.getSubcommand():interaction.commandName==='musica'?musicSubcommands[interaction.options.getSubcommand()]:interaction.commandName;
             if(interaction.commandName==='server'&&!serverSubcommands.has(actualName))throw new UserError('Subcomando de servidor no disponible.');
             const d = commands.get(actualName);
             if (!d) return interaction.reply({ content: 'Comando antiguo. Vuelve a abrir el menú / y usa /help.', flags: MessageFlags.Ephemeral });
@@ -1604,7 +1633,11 @@ function buildBot({ store, client, ai } = {}) {
             const privateAnswer = d.private || askTopic === 'personal-role' || askTopic === 'giveaways';
             await interaction.deferReply(privateAnswer ? { flags: MessageFlags.Ephemeral } : {});
             const args = [];
-            if (d.name === 'access') args.push(...accessArguments(interaction.options));
+            if (d.name === 'djrole') {
+                const rol=interaction.options.get('rol')?.value, estado=interaction.options.get('estado')?.value;
+                if(Boolean(rol)===Boolean(estado)||estado&&estado!=='off')throw new UserError('Selecciona un rol DJ o Desactivar, no ambos.');
+                args.push(String(rol||estado));
+            } else if (d.name === 'access') args.push(...accessArguments(interaction.options));
             else for (const p of d.params) {
                 const value = interaction.options.get(p.name)?.value;
                 if (value !== undefined && value !== null) {

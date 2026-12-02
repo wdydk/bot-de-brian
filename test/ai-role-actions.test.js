@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { P } = require('../src/permissions');
-const { parseRoleCreation, parseRoleAssignment, requireConfiguredAdmin, createRequestedRole } = require('../src/ai-role-actions');
+const { parseRoleCreation, parseRoleAssignment, requireConfiguredAdmin, createRequestedRole, resolveAssignmentRole } = require('../src/ai-role-actions');
 
 test('natural language creates an exact attachment-only role plan', () => {
     const plan = parseRoleCreation('<@123> hazme un role llamado perm y que tenga solo permiso de mandar imágenes', { botId: '123', requireAddress: true });
@@ -66,4 +66,20 @@ test('assignment parser accepts self and both mention orders, refuses ambiguity'
     assert.ok(parseRoleAssignment('Timmy dame el rol ' + r + ' si gano', opts).problem);
     assert.equal(parseRoleAssignment('dame el rol ' + r, opts), null);
     assert.equal(parseRoleAssignment('Timmy no me des el rol ' + r, opts), null);
+});
+
+test('AI accepts exact role names and numeric IDs without guessing the recipient', async () => {
+    const id='310000000000000001', target='210000000000000003';
+    assert.deepEqual(parseRoleAssignment('Timmy dame el rol '+id),{roleId:id,self:true});
+    assert.deepEqual(parseRoleAssignment('Timmy dale el rol Fotos a <@'+target+'>'),{roleName:'fotos',targetId:target});
+    assert.deepEqual(parseRoleAssignment('Timmy asignale a <@'+target+'> el rol "Miembros y Amigos"'),{roleName:'miembros y amigos',targetId:target});
+    assert.ok(parseRoleAssignment('Timmy dale el rol Fotos').problem);
+    assert.ok(parseRoleAssignment('Timmy dame el rol Fotos si gano').problem);
+    const list=new Map([[id,{id,name:'Fótos'}]]);
+    const guild={roles:{fetch:async()=>list}};
+    assert.equal(await resolveAssignmentRole(guild,{roleName:'fotos'}),id);
+    await assert.rejects(resolveAssignmentRole(guild,{roleName:'no existe'}),/No encontré/);
+    list.set('another',{id:'another',name:'Fotos'});
+    await assert.rejects(resolveAssignmentRole(guild,{roleName:'fotos'}),/varios roles/);
+    assert.equal(await resolveAssignmentRole(guild,{roleId:id}),id);
 });

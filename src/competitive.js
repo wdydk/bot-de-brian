@@ -194,6 +194,7 @@ class Competitive{
                     const msg=await publishBoard(ctx,next,payload);
                     try{this.store.patchGuild(ctx.guild.id,{tsbTournament:{...next,messageId:msg.id},tsbTournamentHistory:history});}
                     catch(error){await msg.delete().catch(()=>{});throw error;}
+                    if(ctx.isSlash)return ctx.reply({content:'Torneo creado. Tablero publicado en este canal.',allowedMentions:{parse:[]}});
                     return;
                 }
                 this.store.patchGuild(ctx.guild.id,{tsbTournament:next,tsbTournamentHistory:history});

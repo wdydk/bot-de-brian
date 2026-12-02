@@ -51,6 +51,12 @@ test('menú slash completo con permisos por acción y nombres válidos', async t
     const defs = app.slashDefinitions();
     assert.ok(defs.length > 40 && defs.length <= 100);
     assert.ok(defs.some(d => d.name === 'musicdiag'));
+    const music=defs.find(d=>d.name==='musica');
+    assert.equal(music.options.find(o=>o.name==='dj').options[0].type,8);
+    const tournament=defs.find(d=>d.name==='tsb').options.find(o=>o.type===2&&o.name==='torneo');
+    assert.deepEqual(tournament.options.find(o=>o.name==='crear').options.map(o=>o.name),['nombre','jugadores','premio']);
+    assert.equal(defs.find(d=>d.name==='ticketsetup').options[0].type,7);
+    assert.ok(!defs.some(d=>d.name==='play'||d.name==='djrole'));
     assert.equal(defs.some(d => d.name === 'lavalinkdiag'), false);
     assert.ok(app.definitions.find(d => d.name === 'musicdiag').aliases.includes('lavalinkdiag'));
     assert.equal(new Set(defs.map(d => d.name)).size, defs.length);

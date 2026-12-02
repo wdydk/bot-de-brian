@@ -124,12 +124,13 @@ function fixture(t) {
         now+=45000;
         replies.length=0;
         if(surface==='slash'){
+            if(name==='djrole'&&values[0]==='off')values=[undefined,'off'];
             const options={
                 get(key){const i=definition.params.findIndex(p=>p.name===key);if(i<0||values[i]===undefined)return null;
                     return {value:definition.params[i].type===4?Number(values[i]):values[i]};},
-                getSubcommandGroup:()=>'fakepermissions',getSubcommand:()=>name==='tsb'?'score':grouped.has(name)?name:'list',getRole:()=>null,getString:key=>name==='tsb'?({resultado:values[2],nota:values[3]}[key]??null):null,getUser:key=>({id:key==='jugador_a'?values[0]:values[1]}),getAttachment:()=>['stealemoji','stealsticker'].includes(name)?attachment:null
+                getSubcommandGroup:()=>name==='tsb'?null:'fakepermissions',getSubcommand:()=>name==='tsb'?'score':musicGrouped.has(name)?(name==='djrole'?'dj':name):grouped.has(name)?name:'list',getRole:()=>null,getString:key=>name==='tsb'?({resultado:values[2],nota:values[3]}[key]??null):null,getUser:key=>({id:key==='jugador_a'?values[0]:values[1]}),getAttachment:()=>['stealemoji','stealsticker'].includes(name)?attachment:null
             };
-            const interaction={guild,guildId:G,channel:text,channelId:CHANNEL,user:actor.user,member:actor,commandName:grouped.has(name)?'server':name,
+            const interaction={guild,guildId:G,channel:text,channelId:CHANNEL,user:actor.user,member:actor,commandName:grouped.has(name)?'server':musicGrouped.has(name)?'musica':name,
                 isButton:()=>false,isChatInputCommand:()=>true,options,editReply:send,followUp:send,reply:send,
                 async deferReply(options){this.deferred=true;this.ephemeral=Boolean(options.flags);}};
             await client.listeners('interactionCreate')[0](interaction);
@@ -176,6 +177,7 @@ test('a single shared link reaches the play handler once in the music channel', 
 });
 
 const grouped=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole']);
+const musicGrouped=new Set(['play','join','stop','skip','pause','resume','shuffle','volume','loop','queue','nowplaying','djrole']);
 const inputs={
     stealemoji:['prueba'],stealsticker:['prueba'],serverpro:['check'],
     help:['play'],official:['plan'],levelmessage:['view'],boostmessage:['view'],ask:['¿Qué es una playlist?'],
@@ -189,7 +191,7 @@ const inputs={
     autoreact:['list'],responder:['list'],rolebutton:[ROLE+' Prueba'],purge:['2'],
     timeout:[OTHER,'10m','Prueba'],untimeout:[OTHER],kick:[OTHER,'Prueba'],ban:[OTHER,'Prueba'],warn:[OTHER,'Prueba'],
     warnings:[OTHER],clearwarn:[OTHER,'previa'],lockdownall:['lock CONFIRMAR '+ANNOUNCEMENTS],nick:[OTHER,'Apodo'],
-    role:[OTHER,ROLE,'add'],slowmode:['5'],say:['Hola mundo'],ticketsetup:[CATEGORY+' '+SUPPORT],
+    role:[OTHER,ROLE,'add'],slowmode:['5'],say:['Hola mundo'],ticketsetup:[CATEGORY,SUPPORT],
     play:[SPOTIFY],volume:['25'],loop:['off']
 };
 const prefixForms={access:'fakepermissions list',giveaway:'<#'+CHANNEL+'> hours: 5 prize: premio winners: 1'};
@@ -203,7 +205,7 @@ for(const surface of ['prefix','slash']){
         const values={...inputs};
         const names=[...app.commands.keys()].filter(n=>!musicOrder.includes(n)).concat(musicOrder);
         assert.equal(new Set(names).size,app.commands.size);
-        assert.deepEqual(app.slashDefinitions().map(d=>d.name),[...app.commands.keys()].filter(n=>n!=='audiotest'&&!grouped.has(n)).concat('tsb','server'));
+        assert.deepEqual(app.slashDefinitions().map(d=>d.name),[...app.commands.keys()].filter(n=>n!=='audiotest'&&!grouped.has(n)&&!musicGrouped.has(n)).concat('tsb','musica','server'));
         assert.deepEqual(new Set(app.slashDefinitions().find(d=>d.name==='server').options.map(o=>o.name)),grouped);
         for(const name of names.filter(n=>surface!=='slash'||n!=='audiotest')){
             if(name==='close'||name==='transcript')store.data.tickets[CHANNEL]={guildId:G,ownerId:OWNER};

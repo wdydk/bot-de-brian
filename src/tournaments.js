@@ -6,7 +6,7 @@ const usage='>tsb torneo ver | unir | salir · Staff/Mod/Admin/Árbitro: crear "
 const capacity=t=>t?.capacity??8;
 const userId=x=>/^<@!?(\d{17,20})>$/u.exec(x||'')?.[1];
 function parseCreate(args){
- const index=args.findIndex(x=>/^\d+$/u.test(x));
+ const index=args.length===3&&/^\d+$/u.test(args[1])?1:args.findIndex(x=>/^\d+$/u.test(x));
  const name=(index<0?args:args.slice(0,index)).join(' ').trim();
  const count=index<0?8:Number(args[index]),prize=index<0?'Sin premio anunciado':args.slice(index+1).join(' ').trim()||'Sin premio anunciado';
  if(!name||name.length>80||!Number.isInteger(count)||count<2||count>15||prize.length>160)fail('Uso: >tsb torneo crear "Copa HD" 2-15 "premio". Nombre hasta 80 caracteres y premio hasta 160.');
@@ -60,7 +60,7 @@ function canManage(member,guild,cfg){
 function bracket(t,players,esc){
  if(!t)return '<section class="tm-tournament"><h2>Torneos TSB</h2><p>No hay torneo registrado.</p></section>';
  const name=id=>esc(players[id]?.displayName||players[id]?.username||'Jugador');
- return '<section class="tm-tournament"><h2>Torneo: '+esc(t.name)+'</h2><p>'+esc(labels[t.status]||'Desconocido')+' · '+t.players.length+'/8 inscritos</p><p>Inscripción: <code>&gt;tsb torneo unir</code> · <a href="">Actualizar cuadro</a></p>'+(t.winner?'<p><strong>Campeón: '+name(t.winner)+'</strong></p>':'')+'<div class="tm-tournament-rounds">'+t.rounds.map((r,i)=>'<section class="tm-tournament-round"><h3>'+esc(['Final','Semifinal','Cuartos','Octavos'][Math.max(0,Math.ceil(Math.log2(capacity(t)))-1-i)]||'Ronda '+(i+1))+'</h3><ol>'+r.map(m=>'<li>'+name(m.a)+' vs '+(m.b?name(m.b):'Pase libre')+' · '+esc(m.score||'Pendiente')+(m.winner?' · Ganador: '+name(m.winner):'')+'</li>').join('')+'</ol></section>').join('')+'</div></section>';
+ return '<section class="tm-tournament"><h2>Torneo: '+esc(t.name)+'</h2><p>'+esc(labels[t.status]||'Desconocido')+' · '+t.players.length+'/'+capacity(t)+' inscritos</p><p>Inscripción: <code>&gt;tsb torneo unir</code> · <a href="">Actualizar cuadro</a></p>'+(t.winner?'<p><strong>Campeón: '+name(t.winner)+'</strong></p>':'')+'<div class="tm-tournament-rounds">'+t.rounds.map((r,i)=>'<section class="tm-tournament-round"><h3>'+esc(['Final','Semifinal','Cuartos','Octavos'][Math.max(0,Math.ceil(Math.log2(capacity(t)))-1-i)]||'Ronda '+(i+1))+'</h3><ol>'+r.map(m=>'<li>'+name(m.a)+' vs '+(m.b?name(m.b):'Pase libre')+' · '+esc(m.score||'Pendiente')+(m.winner?' · Ganador: '+name(m.winner):'')+'</li>').join('')+'</ol></section>').join('')+'</div></section>';
 }
 
 module.exports={transition,summary,usage,panel,bracket,capacity,canManage,parseCreate};

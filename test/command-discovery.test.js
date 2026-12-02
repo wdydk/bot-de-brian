@@ -35,7 +35,9 @@ test('every registered prefix command, alias and slash path resolves to its docu
     let paths = 0;
     for (const d of slash) {
         const subs = d.options.filter(o=>o.type===1);
-        for (const name of subs.length ? subs.map(o=>d.name+' '+o.name) : [d.name]) {
+        const groups=d.options.filter(o=>o.type===2);
+        const nested=groups.flatMap(g=>g.options.map(o=>d.name+' '+g.name+' '+o.name));
+        for (const name of subs.length||groups.length ? [...subs.map(o=>d.name+' '+o.name),...nested] : [d.name]) {
             paths++;
             const match = rank(all,'/'+name).best;
             assert.ok(match?.slash.some(s=>s.name===name),name);
