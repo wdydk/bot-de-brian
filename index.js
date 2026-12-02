@@ -37,6 +37,7 @@ const { communitySetup } = require('./src/community-setup');
 const { topicOf, communityAnswer, accessLabel } = require('./src/community-help');
 const { installSetup } = require('./src/setup');
 const {nativeParams,nativeArgs}=require('./src/native-slash');
+const {createTsbMenu,slashOptions:tsbSlashOptions}=require('./src/tsb-menu');
 const { BulkRoles } = require('./src/bulk-roles');
 const { moderationTopic, banAdvice, autoModInfo } = require('./src/moderation');
 const { installAccess, accessArguments, guardCommunityRole, guardEarnedRole, guardSelfAssignable } = require('./src/delegation');
@@ -1187,6 +1188,7 @@ function buildBot({ store, client, ai } = {}) {
     const serverSubcommands=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole']);
     const musicSubcommands={play:'play',join:'join',stop:'stop',skip:'skip',pause:'pause',resume:'resume',shuffle:'shuffle',volume:'volume',loop:'loop',queue:'queue',nowplaying:'nowplaying',dj:'djrole'};
     const musicGrouped=new Set(Object.values(musicSubcommands));
+    const tsbMenu=createTsbMenu({store,competitive,makeContext});
     const tournamentSubcommands=[
         {type:1,name:'ver',description:'Consultar o actualizar el tablero'},
         {type:1,name:'unir',description:'Inscribirte con tu perfil TSB verificado'},
@@ -1203,7 +1205,7 @@ function buildBot({ store, client, ai } = {}) {
             default_member_permissions: d.adminOnly ? P.Administrator.toString() : d.permission && !['snipe','editsnipe'].includes(d.name) ? d.permission.toString() : null,
             contexts: d.guild ? [0] : [0, 1], integration_types: [0], options: d.params }));
         // Keep the existing prefix diagnostic; free one slash slot for the competitive command.
-        list.push({name:'tsb',description:'The Strongest Battlegrounds competitivo',contexts:[0],integration_types:[0],default_member_permissions:null,options:[{type:1,name:'score',description:'Registrar el resultado de una partida 1v1 (árbitros)',options:[userParam('jugador_a'),userParam('jugador_b'),{...textParam('resultado','Marcador en orden A-B, ejemplo 10-7'),max_length:5},{...textParam('nota','Observaciones de la partida',false),max_length:300}]},{type:2,name:'torneo',description:'Torneos y tableros TSB',options:tournamentSubcommands}]});
+        list.push({name:'tsb',description:'Centro competitivo: torneos y marcadores 1v1',contexts:[0],integration_types:[0],default_member_permissions:null,options:tsbSlashOptions});
         list.push({name:'musica',description:'Reproducción, cola y controles de música',contexts:[0],integration_types:[0],default_member_permissions:null,options:Object.entries(musicSubcommands).map(([name,key])=>{const d=commands.get(key);return {type:1,name,description:d.description.slice(0,100),options:d.params};})});
         list.push({name:'server',description:'Administración avanzada, seguridad y expresiones',contexts:[0],integration_types:[0],default_member_permissions:P.Administrator.toString(),options:definitions.filter(d=>serverSubcommands.has(d.name)).map(d=>({type:1,name:d.name,description:d.description.slice(0,100),options:d.params}))});
         return list;
@@ -1475,6 +1477,7 @@ function buildBot({ store, client, ai } = {}) {
     client.on('interactionCreate', async interaction => {
         if(stopping||(interaction.guildId&&ownerControl.blocked(interaction.guildId)))return;
         try {
+            if(await tsbMenu.handle(interaction))return;
             if(await profileSetup.handle(interaction))return;
             if(interaction.isButton()&&interaction.customId.startsWith('tm:privacybulk:')){
                 await interaction.deferReply({flags:MessageFlags.Ephemeral});
@@ -1614,7 +1617,10 @@ function buildBot({ store, client, ai } = {}) {
             if (!interaction.isChatInputCommand()) return;
             if(interaction.commandName==='tsb'){
                 if(!interaction.guild||interaction.channel?.isThread?.())throw new UserError('Usa /tsb en un canal de texto normal del servidor.');
-                const sub=interaction.options.getSubcommand();
+                if(interaction.options.getString('accion'))return await tsbMenu.slash(interaction);
+                // Accept old cached Discord interactions during migration, but do not advertise them.
+                const sub=interaction.options.getSubcommand(false);
+                if(!sub)throw new UserError('Vuelve a abrir /tsb y selecciona una acción.');
                 if(interaction.options.getSubcommandGroup(false)==='torneo'){
                     if(!tournamentSubcommands.some(s=>s.name===sub))throw new UserError('Subcomando de torneo no disponible.');
                     const o=interaction.options, mention=name=>'<@'+o.getUser(name,true).id+'>';

@@ -67,6 +67,8 @@ function formatAnswer(entry, prefix = '>') {
         lines.push('En el menú /: /'+route.name+(args ? ' · Opciones: '+args : ''));
     }
     if (entry.aliases.length) lines.push('Alias: '+entry.aliases.map(a => prefix+a).join(', '));
+    if(entry.name==='tsb score')lines.push('En el menú /: /tsb accion:score. Se abrirá el formulario de jugadores y resultado.');
+    if(entry.name==='tsb torneo'&&entry.slash.some(s=>s.name==='tsb'))lines.push('Selecciona accion:torneo y la operación. Timmy mostrará solo sus campos.');
     if (entry.category === 'TSB' && !['tsb help','tsb leave'].includes(entry.name)) lines.push('Se usa en un servidor con TSB Competitive activo.');
     return lines.join('\n');
 }
