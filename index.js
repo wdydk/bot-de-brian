@@ -24,7 +24,7 @@ const {installServerPro,recordActivity}=require('./src/server-pro');
 const { Competitive } = require('./src/competitive');
 const { CompetitiveTickets, inviteRequest } = require('./src/competitive-tickets');
 const { ProfileSetup } = require('./src/competitive-profile');
-const { parseRoleCreation, parseRoleAssignment, requireConfiguredAdmin, createRequestedRole } = require('./src/ai-role-actions');
+const { parseRoleCreation, parseRoleAssignment, requireConfiguredAdmin, createRequestedRole, resolveAssignmentRole } = require('./src/ai-role-actions');
 const { Rewards, boostTypes, installRewards } = require('./src/rewards');
 const { Birthdays } = require('./src/birthdays');
 const { BoosterRoles, instructions: roleInstructions } = require('./src/booster-roles');
@@ -408,7 +408,8 @@ function buildBot({ store, client, ai } = {}) {
             ctx.member = await requireConfiguredAdmin(ctx, cfg);
             if (plan.problem) throw new UserError(plan.problem);
             // Use the existing moderation dispatcher, permission checks, hierarchy and audit log.
-            return execute(ctx, 'role', [plan.self ? ctx.user.id : plan.targetId, plan.roleId, 'add'], {fromAsk, strictRoleAssignment:true});
+            const roleId = await resolveAssignmentRole(ctx.guild, plan);
+            return execute(ctx, 'role', [plan.self ? ctx.user.id : plan.targetId, roleId, 'add'], {fromAsk, strictRoleAssignment:true});
         });
     }
     async function tryMusicRequest(ctx,text,{fromAsk=false}={}) {
@@ -1080,7 +1081,7 @@ function buildBot({ store, client, ai } = {}) {
         await ctx.reply('Mensaje enviado.'); await log(ctx.guild, 'Mensaje del bot', {actor:ctx.user,channel:ctx.channel});
     });
 
-    add('ticketsetup', 'Configura categoría y rol de soporte', '>ticketsetup <id-categoría> @soporte', optConfig(P.ManageChannels), async (ctx, args) => {
+    add('ticketsetup', 'Configura categoría y rol de soporte', '>ticketsetup <id-categoría> @soporte', {...optConfig(P.ManageChannels),params:[{type:7,name:'categoria',description:'Categoría de tickets',channel_types:[ChannelType.GuildCategory],required:true},{type:8,name:'soporte',description:'Rol de soporte',required:true}]}, async (ctx, args) => {
         if (args.length < 2) throw new UserError('Uso: >ticketsetup ID_CATEGORIA @Soporte. Copia el ID del encabezado de una categoría, no el de un canal.');
         const parent = await getChannel(ctx, args[0], true); const role = await getRole(ctx, args[1]);
         if (role.id === ctx.guild.id || role.managed) throw new UserError('Usa un rol específico de soporte.');

@@ -41,7 +41,7 @@ function parseRoleCreation(text, { botId, requireAddress = false } = {}) {
 }
 
 
-const assignmentProblem = 'Menciona un solo rol y, si es para otra persona, menciona también al usuario. Ejemplos: «Timmy, dame el rol @Fotos» o «Timmy, dale el rol @Fotos a @Usuario».';
+const assignmentProblem = 'Indica un solo rol por mención, ID o nombre exacto, y menciona al destinatario si no es para ti. Ejemplos: «Timmy, dame el rol Fotos» o «Timmy, dale el rol Fotos a @Usuario».';
 function parseRoleAssignment(text, { botId, requireAddress = false } = {}) {
     let input = fold(text).replace(/^[¡¿]\s*/u, '');
     const wake = address.exec(input);
@@ -56,13 +56,37 @@ function parseRoleAssignment(text, { botId, requireAddress = false } = {}) {
     const self = /^(?:dame|ponme|asigname|otorgame)$/u.test(start[1]);
     if (self) {
         const match = new RegExp('^' + role + '(?: a mi)?$', 'u').exec(tail);
-        return match ? {roleId:match[1], self:true} : {problem:assignmentProblem};
+        if (match) return {roleId:match[1],self:true};
+        const named = /^(?:el |un )?role?\s+(.+)$/u.exec(tail);
+        return named ? roleReference(named[1],{self:true}) : {problem:assignmentProblem};
     }
     const roleFirst = new RegExp('^' + role + '\\s+a\\s+' + user + '$', 'u').exec(tail);
     if (roleFirst) return {roleId:roleFirst[1], targetId:roleFirst[2]};
     const userFirst = new RegExp('^(?:a )?' + user + '\\s+' + role + '$', 'u').exec(tail);
     if (userFirst) return {roleId:userFirst[2], targetId:userFirst[1]};
+    const namedFirst = /^(?:el |un )?role?\s+(.+?)\s+a\s+<@!?(\d{17,20})>$/u.exec(tail);
+    if (namedFirst) return roleReference(namedFirst[1],{targetId:namedFirst[2]});
+    const targetFirst = /^(?:a )?<@!?(\d{17,20})>\s+(?:el |un )?role?\s+(.+)$/u.exec(tail);
+    if (targetFirst) return roleReference(targetFirst[2],{targetId:targetFirst[1]});
     return {problem:assignmentProblem};
+}
+
+function roleReference(value, target) {
+    const quoted = /^(?:"([^"]+)"|“([^”]+)”|«([^»]+)»)$/u.exec(value);
+    const name = (quoted ? quoted[1] || quoted[2] || quoted[3] : value.replace(/^@/u,'')).trim();
+    if (/^\d{17,20}$/u.test(name)) return {...target,roleId:name};
+    if (!name || name.length > 100 || /[<>@\r\n]/u.test(name) ||
+        (!quoted && /\b(?:y|o|si|excepto|luego|despues)\b/u.test(name))) return {problem:assignmentProblem};
+    return {...target,roleName:name};
+}
+
+async function resolveAssignmentRole(guild, plan) {
+    if (plan.roleId) return plan.roleId;
+    if (!plan.roleName) throw new UserError(assignmentProblem);
+    const roles = await guild.roles.fetch();
+    const matches = [...roles.values()].filter(role => fold(role.name) === fold(plan.roleName));
+    if (matches.length !== 1) throw new UserError(matches.length ? 'Hay varios roles con ese nombre. Usa la mención o el ID exacto.' : 'No encontré un rol con ese nombre exacto.');
+    return matches[0].id;
 }
 
 async function requireConfiguredAdmin(ctx, cfg) {
@@ -94,4 +118,4 @@ async function createRequestedRole(ctx, plan, cfg) {
     const note = plan.permissions.includes(P.AttachFiles) ? ' Discord permite adjuntar archivos, no solo imágenes. Los demás permisos efectivos dependen de @everyone, otros roles y los canales.' : ' Los permisos efectivos también dependen de @everyone, otros roles y los canales.';
     return ctx.reply({ content: 'Creé el rol <@&' + role.id + '> con únicamente los permisos solicitados.' + note, allowedMentions: { parse: [], repliedUser: false } });
 }
-module.exports = { parseRoleCreation, parseRoleAssignment, requireConfiguredAdmin, createRequestedRole };
+module.exports = { parseRoleCreation, parseRoleAssignment, requireConfiguredAdmin, createRequestedRole, resolveAssignmentRole };

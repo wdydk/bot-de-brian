@@ -189,7 +189,7 @@ const inputs={
     autoreact:['list'],responder:['list'],rolebutton:[ROLE+' Prueba'],purge:['2'],
     timeout:[OTHER,'10m','Prueba'],untimeout:[OTHER],kick:[OTHER,'Prueba'],ban:[OTHER,'Prueba'],warn:[OTHER,'Prueba'],
     warnings:[OTHER],clearwarn:[OTHER,'previa'],lockdownall:['lock CONFIRMAR '+ANNOUNCEMENTS],nick:[OTHER,'Apodo'],
-    role:[OTHER,ROLE,'add'],slowmode:['5'],say:['Hola mundo'],ticketsetup:[CATEGORY+' '+SUPPORT],
+    role:[OTHER,ROLE,'add'],slowmode:['5'],say:['Hola mundo'],ticketsetup:[CATEGORY,SUPPORT],
     play:[SPOTIFY],volume:['25'],loop:['off']
 };
 const prefixForms={access:'fakepermissions list',giveaway:'<#'+CHANNEL+'> hours: 5 prize: premio winners: 1'};
