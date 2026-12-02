@@ -126,6 +126,7 @@ function fixture(t) {
         replies.length=0;
         if(surface==='slash'){
             const override={
+                gif:[attachment.id,'normal',1],media:['sticker',attachment.id],
                 autorole:[undefined,'off'],logs:[undefined,'off'],djrole:[undefined,'off'],
                 customcmd:['text','saludo','Hola'],vc:['limit',undefined,3],
                 embedai:['Haz un anuncio',CHANNEL],embed:[undefined,values[0]],
@@ -136,7 +137,7 @@ function fixture(t) {
             const options={
                 get(key){const i=definition.params.findIndex(p=>p.name===key);if(i<0||values[i]===undefined)return null;
                     return {value:definition.params[i].type===4?Number(values[i]):values[i]};},
-                getSubcommandGroup:()=>name==='tsb'?null:'fakepermissions',getSubcommand:()=>name==='tsb'?'score':musicGrouped.has(name)?(name==='djrole'?'dj':name):grouped.has(name)?name:'list',getRole:()=>null,getString:key=>name==='tsb'?({resultado:values[2],nota:values[3]}[key]??null):null,getUser:key=>({id:key==='jugador_a'?values[0]:values[1]}),getAttachment:()=>['stealemoji','stealsticker'].includes(name)?attachment:null
+                getSubcommandGroup:()=>name==='tsb'?null:'fakepermissions',getSubcommand:()=>name==='tsb'?'score':musicGrouped.has(name)?(name==='djrole'?'dj':name):grouped.has(name)?name:'list',getRole:()=>null,getString:key=>name==='tsb'?({resultado:values[2],nota:values[3]}[key]??null):null,getUser:key=>({id:key==='jugador_a'?values[0]:values[1]}),getAttachment:()=>['stealemoji','stealsticker','gif','media'].includes(name)?attachment:null
             };
             const interaction={guild,guildId:G,channel:text,channelId:CHANNEL,user:actor.user,member:actor,commandName:grouped.has(name)?'server':musicGrouped.has(name)?'musica':name,
                 isButton:()=>false,isChatInputCommand:()=>true,options,editReply:send,followUp:send,reply:send,
@@ -145,7 +146,7 @@ function fixture(t) {
             assert.equal(interaction.deferred,true,name);
         }else{
             const content=surface==='bare' ? raw : '>'+name+' '+(raw??values.join(' '));
-            await client.listeners('messageCreate')[0]({guild,channel:text,member:actor,author:actor.user,content,attachments:new Collection(['stealemoji','stealsticker'].includes(name)?[[attachment.id,attachment]]:[])});
+            await client.listeners('messageCreate')[0]({guild,channel:text,member:actor,author:actor.user,content,attachments:new Collection(['stealemoji','stealsticker','gif','media'].includes(name)?[[attachment.id,attachment]]:[])});
         }
         return replies;
     }
@@ -175,7 +176,8 @@ function fixture(t) {
         await client.listeners('interactionCreate')[0](interaction);
         return [...replies];
     }
-    return {app,store,invoke,publishDraw,deletedAndEditedMessages,nativeCall,member,messages};
+    async function mediaMessage(content,{reference=false}={}){now+=45000;replies.length=0;const files=new Collection([[attachment.id,attachment]]);await client.listeners('messageCreate')[0]({guild,channel:text,member:owner,author:owner.user,content,attachments:reference?new Collection():files,...(reference?{reference:{messageId:'510000000000000009'},fetchReference:async()=>({channelId:CHANNEL,attachments:files})}:{})});return [...replies];}
+    return {app,store,invoke,publishDraw,deletedAndEditedMessages,nativeCall,member,messages,mediaMessage};
 }
 
 test('a single shared link reaches the play handler once in the music channel', async t => {
@@ -199,7 +201,7 @@ test('a single shared link reaches the play handler once in the music channel', 
 const grouped=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole']);
 const musicGrouped=new Set(['play','join','stop','skip','pause','resume','shuffle','volume','loop','queue','nowplaying','djrole']);
 const inputs={
-    stealemoji:['prueba'],stealsticker:['prueba'],serverpro:['check'],
+    stealemoji:['prueba'],stealsticker:['prueba'],serverpro:['check'],gif:['normal','1'],media:['sticker'],
     help:['play'],official:['plan'],levelmessage:['view'],boostmessage:['view'],ask:['¿Qué es una playlist?'],
     cumple:['31/12'],giveaway:[CHANNEL,'5 horas','premio','1'],staffconfig:['list'],
     customcmd:['text saludo Hola'],dado:['6'],'8ball':['¿Jugamos?'],vc:['limit 3'],socialconfig:['on'],
@@ -425,4 +427,13 @@ test('single /tsb menu shows only required native modal fields and completes a t
  assert.deepEqual(score.components.map(x=>x.component.custom_id),['jugador_a','jugador_b','resultado','nota']);
  await submit(score,{jugador_a:OWNER,jugador_b:OTHER,resultado:'10-7',nota:'Prueba'},REF);
  assert.equal(store.guild(G).tsb.matches.length,1);
+});
+
+test('natural language media requests intercept AI and return a real GIF, including message replies',async t=>{
+ const {store,mediaMessage}=fixture(t);store.guild(G).ai=true;
+ for(const reference of [false,true]){
+  const out=await mediaMessage('<@'+BOT+'> hazlo gif we',{reference});
+  const file=out.at(-1).files[0];assert.equal(file.name,'timmy-gif.gif');
+  assert.match(Buffer.from(file.attachment.data).subarray(0,6).toString(),/^GIF8[79]a$/);
+ }
 });

@@ -37,6 +37,7 @@ const { communitySetup } = require('./src/community-setup');
 const { topicOf, communityAnswer, accessLabel } = require('./src/community-help');
 const { installSetup } = require('./src/setup');
 const {nativeParams,nativeArgs}=require('./src/native-slash');
+const mediaTools=require('./src/media-center');
 const {createTsbMenu,slashOptions:tsbSlashOptions}=require('./src/tsb-menu');
 const { BulkRoles } = require('./src/bulk-roles');
 const { moderationTopic, banAdvice, autoModInfo } = require('./src/moderation');
@@ -142,6 +143,7 @@ function buildBot({ store, client, ai } = {}) {
     const competitiveTickets=new CompetitiveTickets(store,tickets,competitive,ai);
     const profileSetup=new ProfileSetup(competitive,roblox,client);
     const utilityCenter=new (require('./src/utility-center').UtilityCenter)(ai);
+    const mediaCenter=new mediaTools.MediaCenter();
     const voiceMaster=new (require('./src/voice-master').VoiceMaster)(store);
     const socialCenter=new (require('./src/social-center').SocialCenter)(store);
     client.on('voiceStateUpdate',(old,next)=>voiceMaster.update(old,next).catch(e=>console.warn('[VOICE MASTER]',e.code||e.name)));
@@ -648,6 +650,8 @@ function buildBot({ store, client, ai } = {}) {
         const m = await getMember(ctx, args[0] || ctx.user.id);
         await ctx.reply({ embeds: [embed(m.user.username, `ID: ${m.id}\nCuenta: <t:${Math.floor(m.user.createdTimestamp / 1000)}:R>\nIngreso: ${m.joinedTimestamp ? `<t:${Math.floor(m.joinedTimestamp / 1000)}:R>` : '—'}\nRoles: ${m.roles.cache.filter(r => r.id !== ctx.guild.id).map(r => `<@&${r.id}>`).slice(0, 20).join(' ') || 'Ninguno'}`).setThumbnail(m.user.displayAvatarURL())] });
     });
+    add('gif','Convierte una imagen o video a GIF con efectos','>gif [efecto] [segundos] (adjunta o responde a un archivo)',{guild:false,category:'Utilidades',params:mediaTools.options},(ctx,args)=>mediaCenter.command(ctx,'gif',args));
+    add('media','Convierte y comprime imágenes y videos, crea stickers o quita fondos uniformes','>media gif|mp4|sticker|compress|background [efecto o color] [segundos]',{guild:false,category:'Utilidades',params:mediaTools.mediaOptions},(ctx,args)=>mediaCenter.command(ctx,'media',args));
     add('color','Consulta un color aleatorio, de usuario, rol o hexadecimal','>color [@usuario | @rol | #hex]',{category:'Utilidades'},async(ctx,args)=>{
         const input=args[0];let value=randomInt(0x1000000),label='Color aleatorio';
         if(args.length>1)throw new UserError('Elige solo un color, usuario o rol.');
@@ -1367,6 +1371,12 @@ function buildBot({ store, client, ai } = {}) {
                     return await competitive.run(ctx,name==='phase'?['phase',...args]:args);
                 }
                 await execute(ctx, name, args); return;
+            }
+            const mediaRequest=mediaTools.request(message.content,client.user?.id,{addressRequired:Boolean(message.guild)});
+            if(mediaRequest){
+                if(cfg&&!cfg.ai)throw new UserError('La IA está desactivada. Usa /gif o /media directamente.');
+                if(message.guild&&(tickets.get(message.channel.id)||cfg.verificationTickets[message.channel.id]||message.channel.isThread?.()))throw new UserError('Usa las herramientas multimedia en un canal normal.');
+                await mediaCenter.run(await makeContext(message),mediaRequest);return;
             }
             if (!message.attachments?.size) {
                 const addressed = message.guild ? adminConversation.clean(message.content,client.user?.id,true) : message.content;
