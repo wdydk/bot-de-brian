@@ -23,7 +23,7 @@ function request(text,botId,{addressRequired=true}={}){
  else if(/^(?:haz(?:lo|la|me)?|convierte(?:lo|la)?|crea)\b.*\bsticker\b/u.test(s))action='sticker';
  else if(/^(?:comprime(?:lo|la)?|reduce|achica)\b/u.test(s))action='compress';
  else if(/^(?:quita(?:le|lo)?|elimina|borra|remueve)\b.*\bfondo\b/u.test(s))action='background';
- else if(/^(?:anima(?:lo|la)?|haz(?:lo|la)?\s+girar|pon(?:le)?\s+(?:shake|zoom|rebote|vibracion|rotacion)|haz(?:lo|la)?\s+zoom)/u.test(s))action='gif';
+ else if(/^(?:anima(?:lo|la)?|haz(?:lo|la)?\s+girar|pon(?:le)?\s+(?:shake|zoom|rebote|vibracion|rotacion|parpadeo|reversa)|haz(?:lo|la)?\s+zoom)/u.test(s))action='gif';
  else return null;
  if(action==='gif'){
   if(/\b(?:shake|vibracion|vibra)\b/u.test(s))effect='shake';
@@ -101,9 +101,9 @@ function filters(type,req,format,seconds){
  if(format==='sticker')return base+',format=rgba,pad=320:320:(ow-iw)/2:(oh-ih)/2:color=black@0';
  if(format==='webp')return base+',format=rgba';
  const fps=req.action==='compress'?10:12;
- let chain=base+',fps='+fps;
+ let chain=base;
  if(type.still)chain+=',tpad=stop_mode=clone:stop_duration='+seconds;
- chain+=',trim=duration='+seconds+',setpts=PTS-STARTPTS';
+ chain+=',fps='+fps+',trim=duration='+seconds+',setpts=PTS-STARTPTS';
  if(req.effect==='zoom')chain+=',pad='+size+':'+size+':(ow-iw)/2:(oh-ih)/2,zoompan=z=\'1.05+0.12*(1-cos(2*PI*on/'+(seconds*fps)+'))\':x=\'iw/2-iw/zoom/2\':y=\'ih/2-ih/zoom/2\':d=1:s='+size+'x'+size+':fps='+fps;
  if(req.effect==='rotate')chain+=',pad='+size+':'+size+':(ow-iw)/2:(oh-ih)/2,rotate=2*PI*t/'+seconds+':ow=iw:oh=ih:c=black';
  if(req.effect==='shake'||req.effect==='bounce'){

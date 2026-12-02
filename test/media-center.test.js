@@ -46,3 +46,10 @@ test('uniform background is transparent and foreground retained',async()=>{
  const r=spawnSync(process.env.SCORE_PYTHON||'/usr/bin/python3',['-c','from PIL import Image; import io,sys; im=Image.open(io.BytesIO(sys.stdin.buffer.read())); assert im.getpixel((0,0))[3]==0; assert im.getpixel((im.width//2,im.height//2))[3]==255'],{input:out.buffer});
  assert.equal(r.status,0,r.stderr.toString());
 });
+
+test('real compression shrinks a high-resolution PNG into WebP',async()=>{
+ const r=spawnSync(process.env.SCORE_PYTHON||'/usr/bin/python3',['-c','from PIL import Image; import sys,random; r=random.Random(5); im=Image.frombytes("RGB",(640,480),bytes(r.randrange(256) for _ in range(640*480*3))); im.save(sys.stdout.buffer,"PNG")']);
+ assert.equal(r.status,0,r.stderr.toString());
+ const result=await convert(r.stdout,{action:'compress'});
+ assert.equal(magic(result.buffer).ext,'webp');assert.ok(result.buffer.length<r.stdout.length);
+});

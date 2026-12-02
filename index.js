@@ -1375,6 +1375,7 @@ function buildBot({ store, client, ai } = {}) {
             const mediaRequest=mediaTools.request(message.content,client.user?.id,{addressRequired:Boolean(message.guild)});
             if(mediaRequest){
                 if(cfg&&!cfg.ai)throw new UserError('La IA está desactivada. Usa /gif o /media directamente.');
+                if(!cfg&&process.env.AI_DM_ENABLED==='false')throw new UserError('La IA por DM está desactivada. Usa /gif o /media directamente.');
                 if(message.guild&&(tickets.get(message.channel.id)||cfg.verificationTickets[message.channel.id]||message.channel.isThread?.()))throw new UserError('Usa las herramientas multimedia en un canal normal.');
                 await mediaCenter.run(await makeContext(message),mediaRequest);return;
             }
