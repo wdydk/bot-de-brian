@@ -6,6 +6,7 @@ const bot='123456789012345678';
 test('media natural language is explicit, handles slang and does not intercept unrelated commands',()=>{
  assert.equal(request('<@'+bot+'> hazlo gif we',bot).action,'gif');
  assert.equal(request('Timmy, ponle shake',bot).effect,'shake');
+ assert.equal(request('Timmy, ponlo en reversa',bot).effect,'reverse');
  assert.equal(request('Timmy, anima esta foto',bot).effect,'zoom');
  assert.equal(request('Timmy, quítale el fondo blanco',bot).background,'white');
  assert.equal(request('Timmy, conviértelo a MP4',bot).action,'mp4');

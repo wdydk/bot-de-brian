@@ -23,7 +23,7 @@ function request(text,botId,{addressRequired=true}={}){
  else if(/^(?:haz(?:lo|la|me)?|convierte(?:lo|la)?|crea)\b.*\bsticker\b/u.test(s))action='sticker';
  else if(/^(?:comprime(?:lo|la)?|reduce|achica)\b/u.test(s))action='compress';
  else if(/^(?:quita(?:le|lo)?|elimina|borra|remueve)\b.*\bfondo\b/u.test(s))action='background';
- else if(/^(?:anima(?:lo|la)?|haz(?:lo|la)?\s+girar|pon(?:le)?\s+(?:shake|zoom|rebote|vibracion|rotacion|parpadeo|reversa)|haz(?:lo|la)?\s+zoom)/u.test(s))action='gif';
+ else if(/^(?:anima(?:lo|la)?|haz(?:lo|la)?\s+girar|pon(?:le|lo|la)?\s+(?:en\s+)?(?:shake|zoom|rebote|vibracion|rotacion|parpadeo|reversa)|haz(?:lo|la)?\s+zoom)/u.test(s))action='gif';
  else return null;
  if(action==='gif'){
   if(/\b(?:shake|vibracion|vibra)\b/u.test(s))effect='shake';
