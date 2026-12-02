@@ -36,6 +36,7 @@ const { Protection } = require('./src/protection');
 const { communitySetup } = require('./src/community-setup');
 const { topicOf, communityAnswer, accessLabel } = require('./src/community-help');
 const { installSetup } = require('./src/setup');
+const {nativeParams,nativeArgs}=require('./src/native-slash');
 const { BulkRoles } = require('./src/bulk-roles');
 const { moderationTopic, banAdvice, autoModInfo } = require('./src/moderation');
 const { installAccess, accessArguments, guardCommunityRole, guardEarnedRole, guardSelfAssignable } = require('./src/delegation');
@@ -152,7 +153,7 @@ function buildBot({ store, client, ai } = {}) {
         const def = { name, description, usage, guild: options.guild !== false,
             permission: options.permission, adminOnly: Boolean(options.adminOnly || options.category === 'Configuración'),
             private: Boolean(options.private), raw: Boolean(options.raw), handler, category: options.category || 'Utilidades',
-            params: options.params || [], aliases: options.aliases || [] };
+            params: nativeParams(name,options.params || []), aliases: options.aliases || [] };
         definitions.push(def); commands.set(name, def);
         for (const alias of def.aliases) aliases.set(alias, name);
     }
@@ -645,6 +646,15 @@ function buildBot({ store, client, ai } = {}) {
     add('userinfo', 'Consulta un miembro', '>userinfo [@usuario]', { aliases: ['ui', 'whois'], params: [userParam('usuario', false)] }, async (ctx, args) => {
         const m = await getMember(ctx, args[0] || ctx.user.id);
         await ctx.reply({ embeds: [embed(m.user.username, `ID: ${m.id}\nCuenta: <t:${Math.floor(m.user.createdTimestamp / 1000)}:R>\nIngreso: ${m.joinedTimestamp ? `<t:${Math.floor(m.joinedTimestamp / 1000)}:R>` : '—'}\nRoles: ${m.roles.cache.filter(r => r.id !== ctx.guild.id).map(r => `<@&${r.id}>`).slice(0, 20).join(' ') || 'Ninguno'}`).setThumbnail(m.user.displayAvatarURL())] });
+    });
+    add('color','Consulta un color aleatorio, de usuario, rol o hexadecimal','>color [@usuario | @rol | #hex]',{category:'Utilidades'},async(ctx,args)=>{
+        const input=args[0];let value=randomInt(0x1000000),label='Color aleatorio';
+        if(args.length>1)throw new UserError('Elige solo un color, usuario o rol.');
+        if(input?.startsWith('<@&')){const role=await getRole(ctx,input);value=role.color||0;label='Color de '+role.name;}
+        else if(input?.startsWith('<@')){const member=await getMember(ctx,input);value=member.displayColor||0;label='Color de '+member.displayName;}
+        else if(input){if(!/^#?[0-9a-f]{6}$/i.test(input))throw new UserError('Indica un color hexadecimal de 6 dígitos, un usuario o un rol.');value=parseInt(input.replace('#',''),16);label='Color personalizado';}
+        const hex='#'+value.toString(16).padStart(6,'0').toUpperCase();
+        return ctx.reply({embeds:[new EmbedBuilder().setColor(value).setTitle(label).setDescription(hex)],allowedMentions:{parse:[]}});
     });
     add('serverinfo', 'Consulta el servidor', '>serverinfo', { aliases: ['si'] }, async ctx => {
         const g = ctx.guild;
@@ -1632,13 +1642,10 @@ function buildBot({ store, client, ai } = {}) {
             const askTopic = d.name === 'ask' && topicOf(String(interaction.options.get('pregunta')?.value || ''));
             const privateAnswer = d.private || askTopic === 'personal-role' || askTopic === 'giveaways';
             await interaction.deferReply(privateAnswer ? { flags: MessageFlags.Ephemeral } : {});
-            const args = [];
-            if (d.name === 'djrole') {
-                const rol=interaction.options.get('rol')?.value, estado=interaction.options.get('estado')?.value;
-                if(Boolean(rol)===Boolean(estado)||estado&&estado!=='off')throw new UserError('Selecciona un rol DJ o Desactivar, no ambos.');
-                args.push(String(rol||estado));
-            } else if (d.name === 'access') args.push(...accessArguments(interaction.options));
-            else for (const p of d.params) {
+            const native=nativeArgs(d.name,interaction.options);
+            const args=native||[];
+            if (native===null&&d.name === 'access') args.push(...accessArguments(interaction.options));
+            else if(native===null) for (const p of d.params) {
                 const value = interaction.options.get(p.name)?.value;
                 if (value !== undefined && value !== null) {
                     if (p.name === 'opciones') args.push(...tokenize(String(value)));
@@ -1646,7 +1653,7 @@ function buildBot({ store, client, ai } = {}) {
                 }
             }
             const ctx = await makeContext(interaction, true);
-            if (d.raw) ctx.rawArgs = interaction.options.get('opciones')?.value || '';
+            if (d.raw) ctx.rawArgs = native!==null?args.join(' '):interaction.options.get('opciones')?.value || '';
             if (d.name === 'ask') ctx.rawArgs = interaction.options.get('pregunta')?.value || '';
             await execute(ctx, d.name, args);
         } catch (error) { await reportError(interaction, error, true); }

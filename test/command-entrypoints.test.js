@@ -124,7 +124,14 @@ function fixture(t) {
         now+=45000;
         replies.length=0;
         if(surface==='slash'){
-            if(name==='djrole'&&values[0]==='off')values=[undefined,'off'];
+            const override={
+                autorole:[undefined,'off'],logs:[undefined,'off'],djrole:[undefined,'off'],
+                customcmd:['text','saludo','Hola'],vc:['limit',undefined,3],
+                embedai:['Haz un anuncio',CHANNEL],embed:[undefined,values[0]],
+                rolebutton:[ROLE,'Prueba'],lockdownall:['lock','CONFIRMAR',undefined,ANNOUNCEMENTS],
+                socialreply:values[0]?.split(' '),knowledge:['add','reglas','Reglas del servidor']
+            };
+            if(Object.hasOwn(override,name)&&override[name])values=override[name];
             const options={
                 get(key){const i=definition.params.findIndex(p=>p.name===key);if(i<0||values[i]===undefined)return null;
                     return {value:definition.params[i].type===4?Number(values[i]):values[i]};},
