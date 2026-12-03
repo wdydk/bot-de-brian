@@ -159,3 +159,10 @@ test('an empty library streams to a real Opus player, supports controls and isol
     assert.equal(music.safety.snapshot('g').lastSource,'AUDIUS');
     assert.ok(messages.some(p=>p.content?.includes('Audius')));
 });
+
+
+test('Audius carries artwork through title and direct-link lookups',async()=>{
+    const provider=new Audius({request:async()=>json([{...row,artwork:{'150x150':'https://example.com/artwork.jpg'}}])});
+    assert.equal((await provider.lookup({raw:'Test recording Artist'})).thumbnail,'https://example.com/artwork.jpg');
+    assert.equal((await provider.lookup({audius:parseAudiusLink(link)})).thumbnail,'https://example.com/artwork.jpg');
+});
