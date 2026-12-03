@@ -48,7 +48,10 @@ function chunks(text){
 }
 function payloads(m){
  const name=String(m.member?.displayName||m.author?.globalName||m.author?.username||'Usuario').slice(0,80);
- const avatarURL=m.member?.displayAvatarURL?.({extension:'png',size:512})||m.author?.displayAvatarURL?.({extension:'png',size:512});
+ // Animated avatars default to GIF in discord.js even with extension:'png'.
+ // Use Discord's own static PNG rendition; webhook GIF avatars can render as the default icon.
+ const avatarOptions={extension:'png',size:512,forceStatic:true};
+ const avatarURL=m.member?.displayAvatarURL?.(avatarOptions)||m.author?.displayAvatarURL?.(avatarOptions);
  let content=transform(m.content);
  // Incoming webhooks cannot send native replies; preserve the reference as a link.
  if(m.reference?.messageId&&m.reference.channelId===m.channel.id)content+=' \n-# https://discord.com/channels/'+m.guild.id+'/'+m.channel.id+'/'+m.reference.messageId;
