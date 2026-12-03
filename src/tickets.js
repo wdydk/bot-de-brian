@@ -16,7 +16,7 @@ class Tickets {
         fs.mkdirSync(this.directory, { recursive: true });
     }
     get(channelId) { return this.store.data.tickets[channelId]; }
-    staff(member, cfg, ticket) { if(ticket?.competitive)return member.id===member.guild?.ownerId||member.permissions.has(P.Administrator)||Boolean(ticket.refereeRole&&ticket.refereeRole===cfg.tsb?.refereeRole&&member.roles.cache.has(ticket.refereeRole)); return member.permissions.has(P.ManageChannels) || Boolean(cfg.supportRole && member.roles.cache.has(cfg.supportRole)); }
+    staff(member, cfg, ticket) { if(ticket?.extraPanelId)return member.id===member.guild?.ownerId||member.permissions.has(P.Administrator)||Boolean(ticket.supportRole&&member.roles.cache.has(ticket.supportRole)); if(ticket?.competitive)return member.id===member.guild?.ownerId||member.permissions.has(P.Administrator)||Boolean(ticket.refereeRole&&ticket.refereeRole===cfg.tsb?.refereeRole&&member.roles.cache.has(ticket.refereeRole)); return member.permissions.has(P.ManageChannels) || Boolean(cfg.supportRole && member.roles.cache.has(cfg.supportRole)); }
     options(cfg) {
         return cfg.ticketOptions || Object.entries(CATEGORIES).map(([key,label])=>({key,label,question:'Tu solicitud y usuario de Roblox (si aplica)'}));
     }
@@ -89,19 +89,20 @@ class Tickets {
         }
         return Buffer.from(body.join('\n'), 'utf8');
     }
-    async open(interaction, category) {
+    async open(interaction, category, extra = null) {
         const guild = interaction.guild;
         const cfg = this.store.guild(guild.id);
         const key = `${guild.id}:${interaction.user.id}`;
-        const option = this.options(cfg).find(o=>o.key===category);
+        const option = extra ? {label:extra.title} : this.options(cfg).find(o=>o.key===category);
         if(!option) throw new UserError('Esa opción ya no está disponible. Abre el panel actualizado.');
         return this.serial.run(key, async () => {
-            if (!cfg.ticketCategory || !cfg.supportRole) throw new UserError('El staff debe ejecutar >ticketsetup primero.');
-            const parent = await guild.channels.fetch(cfg.ticketCategory).catch(() => null);
-            const support = await guild.roles.fetch(cfg.supportRole).catch(() => null);
+            const parentId=extra?.category||cfg.ticketCategory, supportId=extra?.role||cfg.supportRole;
+            if (!parentId || !supportId) throw new UserError('El staff debe ejecutar >ticketsetup primero.');
+            const parent = await guild.channels.fetch(parentId).catch(() => null);
+            const support = await guild.roles.fetch(supportId).catch(() => null);
             if (!parent || parent.type !== ChannelType.GuildCategory || !support || support.id === guild.id) throw new UserError('La categoría o rol de soporte ya no existe. Repite >ticketsetup.');
             for (const [channelId, ticket] of Object.entries(this.store.data.tickets)) {
-                if (ticket.competitive || ticket.guildId !== guild.id || ticket.ownerId !== interaction.user.id) continue;
+                if (ticket.competitive || ticket.guildId !== guild.id || ticket.ownerId !== interaction.user.id || (ticket.extraPanelId||null)!==(extra?category:null)) continue;
                 const exists = await guild.channels.fetch(channelId).catch(error => {
                     if (error.code === 10003) return null;
                     throw error;
@@ -111,7 +112,11 @@ class Tickets {
             }
             const me = await guild.members.fetchMe();
             if (!me.permissions.has(P.ManageChannels)) throw new UserError('Necesito Gestionar canales para crear tickets.');
-            const summary = interaction.fields.getTextInputValue('detail');
+            if(extra){
+                if(guild.roles.everyone.permissions.has(P.Administrator)||support.managed||support.permissions.has(P.Administrator)||!parent.permissionsFor(me)?.has([P.ViewChannel,P.ManageChannels,P.ManageRoles]))throw new UserError('Los permisos del equipo o categoría cambiaron. Contacta al administrador.');
+                require('./delegation').guardSelfAssignable(support.id,cfg);
+            }
+            const summary = extra ? extra.summary : interaction.fields.getTextInputValue('detail');
             const channel = await guild.channels.create({
                 name: `ticket-${interaction.user.username.replace(/[^a-z0-9]/gi, '').slice(0, 12) || 'usuario'}`,
                 type: ChannelType.GuildText, parent: parent.id,
@@ -123,7 +128,7 @@ class Tickets {
                 ], reason: 'Ticket solicitado por el usuario'
             });
             const ticket = { guildId: guild.id, ownerId: interaction.user.id, category, summary,
-                claimedBy: null, aiActive: true, createdAt: Date.now() };
+                claimedBy: null, aiActive: true, createdAt: Date.now(), ...(extra?{extraPanelId:category,supportRole:support.id,purpose:extra.purpose}:{}) };
             this.store.data.tickets[channel.id] = ticket;
             this.store.save();
             const first = await channel.send({ content: `<@${interaction.user.id}> <@&${support.id}>`,
