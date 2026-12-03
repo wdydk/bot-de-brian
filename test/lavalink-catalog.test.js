@@ -173,3 +173,36 @@ test('SoundCloud only searches when enabled and returns a complete exact track',
     data.pluginInfo.isPreview=true;
     assert.equal(await loadSoundcloud(api,url),null);
 });
+
+
+test('Lavahost uses native search, exact Spotify URLs and fixed TLS host',async()=>{
+ const {loadLavahostTrack}=require('../src/lavalink-catalog');
+ const key='lh_'+'a'.repeat(48);
+ const requests=[];
+ const api=new LavaApi({env:{MUSIC_CATALOG:'lavahost',LAVAHOST_KEY:key,LAVALINK_HOST:'wrong.example',LAVALINK_PASSWORD:'old'},request:async(url,opts)=>{
+    assert.equal(url.origin,'https://gateway.lavahost.net');
+    assert.equal(opts.headers.Authorization,key);
+    const id=url.searchParams.get('identifier');requests.push(id);
+    const row={...recording,info:{...info,sourceName:'managed',artworkUrl:'https://example.com/cover.jpg'}};
+    return Response.json(id===link?{loadType:'track',data:row}:{loadType:'search',data:[row]});
+ }});
+ const t=await loadLavahostTrack(api,{raw:'Plastic Beach Gorillaz'});
+ assert.equal(t.catalogSource,'lavahost');assert.equal(t.thumbnail,'https://example.com/cover.jpg');
+ assert.equal((await loadLavahostTrack(api,{ref:{url:link}})).url,link);
+ assert.deepEqual(requests,['search:Plastic Beach Gorillaz',link]);
+ assert.throws(()=>new LavaApi({env:{MUSIC_CATALOG:'lavahost'}}),/LAVAHOST_KEY/);
+});
+test('Lavahost rejects previews, mismatched links and streams',async()=>{
+ const {loadLavahostTrack}=require('../src/lavalink-catalog');
+ const load=row=>loadLavahostTrack({call:async()=>({loadType:'track',data:row})},{ref:{url:link}});
+ assert.equal(await load({...recording,pluginInfo:{isPreview:true}}),null);
+ assert.equal(await load({...recording,info:{...info,uri:'https://open.spotify.com/track/0123456789ABCDEFGHIJKL'}}),null);
+ assert.equal(await load({...recording,info:{...info,isStream:true}}),null);
+});
+test('managed mode uses native catalog, falls back to Audius only when empty',async()=>{
+ const music=withCatalog(id=>id===link?{loadType:'track',data:recording}:{loadType:'empty'});
+ music.lavahostCatalog=true;
+ music.online.lookup=async()=>({title:'Authorized alternative',audiusId:'test'});
+ assert.equal((await music.resolveVoice(link)).track.catalogSource,'lavahost');
+ assert.equal((await music.resolveVoice('Another Song')).track.audiusId,'test');
+});

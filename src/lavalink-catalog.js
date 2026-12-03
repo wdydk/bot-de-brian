@@ -87,4 +87,28 @@ async function loadSoundcloud(api, url) {
     const track = data?.loadType === 'track' ? catalogTrack(data.data,'soundcloud') : null;
     return track?.url === url ? track : null;
 }
-module.exports = { loadCatalogTrack, searchCatalog, soundcloudLink, loadSoundcloud };
+// Managed v4 endpoint uses native search rather than spsearch:/scsearch:.
+// Accept only finite full-length candidates with a safe canonical Spotify URL.
+async function loadLavahostTrack(api,{raw,ref}){
+    const identifier=ref?.url || 'search:'+raw;
+    const data=await api.call('/v4/loadtracks?identifier='+encodeURIComponent(identifier));
+    if(data?.loadType==='empty')return null;
+    const rows=ref && data?.loadType==='track'?[data.data]:!ref && data?.loadType==='search' && Array.isArray(data.data)?data.data:null;
+    if(!rows)throw new UserError('Lavahost no devolvió una respuesta de catálogo compatible.');
+    const tracks=rows.slice(0,30).map(row=>{
+        const i=row?.info, spotify=parseSpotifyLink(i?.uri);
+        if(spotify?.type!=='track' || (ref && spotify.url!==ref.url) ||
+            row.pluginInfo?.isPreview===true || i.isStream!==false ||
+            !Number.isFinite(i.length)||i.length<=0||i.length>1800000||
+            typeof row.encoded!=='string'||!row.encoded.length||row.encoded.length>65536||
+            typeof i.title!=='string'||!i.title.trim())return null;
+        const isrc=String(i.isrc||'').toUpperCase().replace(/-/g,'');
+        return {lavaEncoded:row.encoded,lavaCatalog:true,catalogSource:'lavahost',
+            title:i.title.trim().slice(0,200),artist:String(i.author||'').trim().slice(0,120),
+            duration:i.length/1000,url:spotify.url,thumbnail:artworkUrl(i.artworkUrl),
+            isrc:/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(isrc)?isrc:null};
+    }).filter(Boolean);
+    if(!tracks.length)return null;
+    return ref?tracks[0]:matchRecording(tracks,raw);
+}
+module.exports = { loadCatalogTrack, searchCatalog, soundcloudLink, loadSoundcloud, loadLavahostTrack };

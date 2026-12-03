@@ -18,7 +18,7 @@ const { classify,unavailableReason,message:audioMessage,typed,MusicSafety,AudioL
 const { parseSpotifyLink, parseVoiceInput, selectVoiceInput, MusicSelectionError } = require('./music-selection');
 const { Audius } = require('./audius');
 const { LavaApi, LavaVoice, approvedUrl, testUrl } = require('./lavalink-voice');
-const { loadCatalogTrack, searchCatalog, soundcloudLink, loadSoundcloud } = require('./lavalink-catalog');
+const { loadCatalogTrack, searchCatalog, soundcloudLink, loadSoundcloud, loadLavahostTrack } = require('./lavalink-catalog');
 
 const YTDLP = process.env.YTDLP_PATH || 'yt-dlp';
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -125,6 +125,7 @@ class Music {
         this.lookupGate = new RemoteLookupGate();
         // Remote-first by default; explicit rollback switch preserves historical operator audio.
         this.legacyLocal = process.env.MUSIC_LEGACY_LIBRARY === 'true';
+        this.lavahostCatalog = process.env.MUSIC_CATALOG === 'lavahost';
         this.multiCatalog = process.env.MUSIC_CATALOG === 'multi';
         this.catalogSources = [...new Set(String(process.env.LAVALINK_SEARCH_SOURCES || '').split(',').map(s=>s.trim().toLowerCase()))].filter(s=>['spotify','soundcloud'].includes(s));
         this.lavaCatalog = process.env.MUSIC_CATALOG === 'lavasrc';
@@ -487,6 +488,10 @@ class Music {
     }
     lookupRecording(input) {
         return this.onlineLookups.run(async () => {
+            if(this.lavahostCatalog){
+                const track=await loadLavahostTrack(this.lavaApi(),input);
+                return track || this.online.lookup(input);
+            }
             if (!this.multiCatalog) return this.lavaCatalog ? loadCatalogTrack(this.lavaApi(), input) : this.online.lookup(input);
             if (input.ref) {
                 // A Spotify URL identifies one specific recording. Never substitute by title.
@@ -545,6 +550,7 @@ class Music {
                 if (cause instanceof MusicSelectionError) throw cause;
                 throw new MusicSelectionError(cause.message, {reference:ref,search:ref ? null : raw});
             }
+            if (!track && this.lavahostCatalog) throw new MusicSelectionError('Lavahost y Audius no devolvieron una grabación compatible. Prueba con título y artista o el enlace Spotify.',{reference:ref,search:ref?null:raw});
             if (!track && this.multiCatalog) throw new MusicSelectionError('No encontré una grabación completa en los catálogos disponibles. Prueba con título y artista.', {reference:ref,search:ref ? null : raw});
             if (!track && this.lavaCatalog) throw new MusicSelectionError(
                 'LavaSrc no devolvió una canción completa para esta solicitud. Prueba con el título y el artista o revisa las fuentes en >musicdiag.',
@@ -673,7 +679,7 @@ class Music {
     }
     playbackStatus(guild){
         const s=this.sessions.get(guild.id),last=this.lastPlayback?.get(guild.id);
-        return {catalog:this.multiCatalog?'Multi (Audius + '+(this.catalogSources.join(', ')||'sin fuentes Lavalink autorizadas')+')':this.lavaCatalog?'LavaSrc':'Audius',backend:s?.backend==='lavalink'?'Lavalink':s?'Discord Voice':'sin sesión',last:last||null};
+        return {catalog:this.lavahostCatalog?'Lavahost + Audius':this.multiCatalog?'Multi (Audius + '+(this.catalogSources.join(', ')||'sin fuentes Lavalink autorizadas')+')':this.lavaCatalog?'LavaSrc':'Audius',backend:s?.backend==='lavalink'?'Lavalink':s?'Discord Voice':'sin sesión',last:last||null};
     }
     snapshot(guild){
         const s=this.sessions.get(guild.id),diag=this.safety.snapshot(guild.id);
@@ -699,7 +705,7 @@ class Music {
             const track=await this.lookupRecording({raw,ref});
             if(!track)return 'El catálogo no devolvió una coincidencia completa. No se intentó reproducir.';
             const clean=value=>String(value||'').replace(/[\r\n<>]/g,' ').slice(0,150);
-            return 'Ficha encontrada: '+clean(track.title)+' · '+clean(track.artist)+'\nMotor del catálogo: '+(this.multiCatalog?'Multi (Audius + '+(this.catalogSources.join(', ')||'sin fuentes Lavalink autorizadas')+')':this.lavaCatalog?'LavaSrc':'Audius')+'\nResultado de búsqueda únicamente; no confirma reproducción de audio.';
+            return 'Ficha encontrada: '+clean(track.title)+' · '+clean(track.artist)+'\nMotor del catálogo: '+(this.lavahostCatalog?'Lavahost + Audius':this.multiCatalog?'Multi (Audius + '+(this.catalogSources.join(', ')||'sin fuentes Lavalink autorizadas')+')':this.lavaCatalog?'LavaSrc':'Audius')+'\nResultado de búsqueda únicamente; no confirma reproducción de audio.';
         }catch(error){
             if(error instanceof MusicSelectionError)return 'No se confirmó una versión única o compatible. Prueba un título con artista o el enlace completo de Spotify.';
             return 'No se pudo consultar el catálogo. Revisa la configuración y los registros de Lavalink/Audius. No se inició audio.';
