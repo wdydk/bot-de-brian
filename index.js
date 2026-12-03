@@ -131,6 +131,7 @@ function buildBot({ store, client, ai } = {}) {
         } catch (error) { console.error('[LOG]', error.code || error.name); }
     }
     const tickets = new Tickets(client, store, log);
+    const extraTickets = new (require('./src/extra-tickets').ExtraTickets)(store,tickets);
     const studio = new Studio();
     const giveaways = new Giveaways(store, client, studio);
     const rewards = new Rewards(store, log);
@@ -625,7 +626,7 @@ function buildBot({ store, client, ai } = {}) {
         const result=await require('./src/official-community').run({client,store,ctx,defs:definitions,origin:publicOrigin(process.env),args,runtime:officialRuntime});
         return privateReply(ctx,result);
     });
-    const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets });
+    const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets, extraTickets });
     installAudit(client,store);
     installServerAudit(client,store,log);
     installServerPro({add,store,log,privateReply,previewAdminPlan});
@@ -1358,6 +1359,7 @@ function buildBot({ store, client, ai } = {}) {
                 const ctx = await makeContext(message);
                 ctx.rawArgs = message.content.slice(prefix.length).trim().replace(/^\S+\s*/, '');
                 // Prefix-only creator preference: the slash catalog is already at its 100-command limit.
+                if (name === 'ticketextra') return await extraTickets.start(ctx);
                 if (name === 'filtros') {
                     if (args.length !== 1 || !['on','off'].includes(args[0].toLowerCase())) throw new UserError('Usa >filtros on u off.');
                     return await ctx.reply(ai.setCreatorCasual(ctx.user.id,args[0].toLowerCase()==='off'));
@@ -1391,6 +1393,7 @@ function buildBot({ store, client, ai } = {}) {
             }
             if (!message.attachments?.size) {
                 const options={botId:client.user?.id,requireAddress:true};
+                if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&require('./src/extra-tickets').request(message.content,client.user?.id)&&await extraTickets.route(await makeContext(message),message.content,client.user?.id))return;
                 if(message.guild&&channelPrivacy.request(message.content,options)&&await tryBulkPrivacy(await makeContext(message),message.content,options))return;
                 if(message.guild&&(serverBuilder.request(message.content,options)||supportPlan.request(message.content,options))&&await tryServerBuilder(await makeContext(message),message.content,options))return;
                 if(message.guild&&channelDialogue.parse(message.content,options)&&await tryChannelDialogue(await makeContext(message),message.content,options))return;
@@ -1599,6 +1602,7 @@ function buildBot({ store, client, ai } = {}) {
                 await interaction.editReply({content:answer || 'Control aplicado.',allowedMentions:{parse:[]}});
                 return;
             }
+            if (await extraTickets.handle(interaction)) return;
             if (await socialCenter.handle(interaction,client)) return;
             if (await guided.handle(interaction)) return;
             if (await communityExpansion.interaction(interaction)) return;
