@@ -20,6 +20,7 @@ function canUse(definition, ctx) {
 function canShow(definition, ctx, ticket) {
     if (!canUse(definition, ctx)) return false;
     if (definition.name === 'close' || definition.name === 'transcript') {
+        if(ticket?.extraPanelId)return Boolean(ticket.guildId===ctx.guild?.id&&(ticket.ownerId===ctx.user.id||isAdmin(ctx.member,ctx.guild)||(ticket.supportRole&&ctx.member?.roles?.cache?.has(ticket.supportRole))));
         return Boolean(ticket && ticket.guildId === ctx.guild?.id &&
             (ticket.ownerId === ctx.user.id || isAdmin(ctx.member, ctx.guild) ||
                 ctx.member?.permissions?.has(P.ManageChannels) ||

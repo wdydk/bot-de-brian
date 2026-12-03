@@ -131,6 +131,8 @@ function buildBot({ store, client, ai } = {}) {
         } catch (error) { console.error('[LOG]', error.code || error.name); }
     }
     const tickets = new Tickets(client, store, log);
+    const extraTickets = new (require('./src/extra-tickets').ExtraTickets)(store,tickets);
+    const bri = new (require('./src/bri-mode').BriMode)(store);
     const studio = new Studio();
     const giveaways = new Giveaways(store, client, studio);
     const rewards = new Rewards(store, log);
@@ -625,7 +627,7 @@ function buildBot({ store, client, ai } = {}) {
         const result=await require('./src/official-community').run({client,store,ctx,defs:definitions,origin:publicOrigin(process.env),args,runtime:officialRuntime});
         return privateReply(ctx,result);
     });
-    const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets });
+    const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets, extraTickets });
     installAudit(client,store);
     installServerAudit(client,store,log);
     installServerPro({add,store,log,privateReply,previewAdminPlan});
@@ -1358,6 +1360,14 @@ function buildBot({ store, client, ai } = {}) {
                 const ctx = await makeContext(message);
                 ctx.rawArgs = message.content.slice(prefix.length).trim().replace(/^\S+\s*/, '');
                 // Prefix-only creator preference: the slash catalog is already at its 100-command limit.
+                if (name === 'ticketextra') return await extraTickets.start(ctx);
+                if (name === 'bri') return await ctx.reply(bri.preference(ctx,args[0]||'status'));
+                if (name === 'kill') {
+                    if(!ctx.guild||ctx.channel.isThread?.())throw new UserError('Usa este comando en un canal normal del servidor.');
+                    const target=await getMember(ctx,args[0],true);
+                    if(target.user.bot||!ctx.channel.permissionsFor?.(target)?.has(P.ViewChannel))throw new UserError('Elige un miembro humano con acceso a este canal.');
+                    return ctx.reply(socialCenter.instant(ctx.guild.id,ctx.user.id,target.id,'kill'));
+                }
                 if (name === 'filtros') {
                     if (args.length !== 1 || !['on','off'].includes(args[0].toLowerCase())) throw new UserError('Usa >filtros on u off.');
                     return await ctx.reply(ai.setCreatorCasual(ctx.user.id,args[0].toLowerCase()==='off'));
@@ -1374,6 +1384,7 @@ function buildBot({ store, client, ai } = {}) {
                 }
                 await execute(ctx, name, args); return;
             }
+            if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&adminConversation.clean(message.content,client.user?.id,true)===null&&await bri.handle(message))return;
             const mediaRequest=mediaTools.request(message.content,client.user?.id,{addressRequired:Boolean(message.guild)});
             if(mediaRequest){
                 if(cfg&&!cfg.ai)throw new UserError('La IA está desactivada. Usa /gif o /media directamente.');
@@ -1391,6 +1402,7 @@ function buildBot({ store, client, ai } = {}) {
             }
             if (!message.attachments?.size) {
                 const options={botId:client.user?.id,requireAddress:true};
+                if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&require('./src/extra-tickets').request(message.content,client.user?.id)&&await extraTickets.route(await makeContext(message),message.content,client.user?.id))return;
                 if(message.guild&&channelPrivacy.request(message.content,options)&&await tryBulkPrivacy(await makeContext(message),message.content,options))return;
                 if(message.guild&&(serverBuilder.request(message.content,options)||supportPlan.request(message.content,options))&&await tryServerBuilder(await makeContext(message),message.content,options))return;
                 if(message.guild&&channelDialogue.parse(message.content,options)&&await tryChannelDialogue(await makeContext(message),message.content,options))return;
@@ -1599,6 +1611,7 @@ function buildBot({ store, client, ai } = {}) {
                 await interaction.editReply({content:answer || 'Control aplicado.',allowedMentions:{parse:[]}});
                 return;
             }
+            if (await extraTickets.handle(interaction)) return;
             if (await socialCenter.handle(interaction,client)) return;
             if (await guided.handle(interaction)) return;
             if (await communityExpansion.interaction(interaction)) return;

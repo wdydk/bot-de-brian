@@ -5,7 +5,7 @@ const {UserError,ExpiringCache}=require('./core');
 const {P}=require('./permissions');
 const labels={hug:['🤗','abrazo virtual','se dieron un abrazo virtual'],kiss:['💜','beso virtual','compartieron un beso virtual'],slap:['✋','bofetada de broma','aceptaron una bofetada de broma'],ship:['💞','pareja ficticia','aceptaron aparecer como pareja ficticia'],marry:['💍','matrimonio virtual','celebraron un matrimonio virtual']};
 const verbs=new Set(Object.keys(labels));
-const instantLabels={hug:['🤗','Abrazo virtual','envía un abrazo virtual a'],kiss:['💜','Beso virtual','envía un beso virtual a'],slap:['✋','Bofetada de broma','lanza una bofetada ficticia a'],ship:['💞','Ship ficticio','imagina una pareja ficticia con']};
+const instantLabels={kill:['💀','KO ficticio','derrota de broma a'],hug:['🤗','Abrazo virtual','envía un abrazo virtual a'],kiss:['💜','Beso virtual','envía un beso virtual a'],slap:['✋','Bofetada de broma','lanza una bofetada ficticia a'],ship:['💞','Ship ficticio','imagina una pareja ficticia con']};
 class SocialCenter{
  constructor(store,clock=Date.now){this.store=store;this.clock=clock;this.pending=new ExpiringCache(10*60000,3000);this.limit=new ExpiringCache(15000,3000);this.incoming=new ExpiringCache(60000,5000);this.pairs=new ExpiringCache(10*60000,5000);this.instantSender=new ExpiringCache(10000,5000);this.instantTarget=new ExpiringCache(20000,5000);}
  enabled(g){if(!this.store.guild(g).socialEnabled)throw new UserError('Social Center está desactivado en este servidor. El dueño puede activarlo con >socialconfig on o desde el panel.');}
@@ -28,7 +28,9 @@ class SocialCenter{
   const [emoji,title,action]=instantLabels[verb];
   const card=new EmbedBuilder().setColor(0xb8a5ff).setTitle(emoji+' '+title).setDescription('<@'+from+'> '+action+' <@'+to+'>.').setFooter({text:'Timmy Max · Interacción ficticia · /socialprivacy off'});
   this.instantSender.set(g+':'+from,true);this.instantTarget.set(g+':'+to,true);
-  return {embeds:[card],allowedMentions:{parse:[]}};
+  const gif=require('./social-gifs').attachment(verb);
+  if(gif)card.setImage('attachment://'+gif.name);
+  return {embeds:[card],...(gif?{files:[gif]}:{}),allowedMentions:{parse:[]}};
  }
  pair(g,u){return this.store.guild(g).socialMarriages?.[u]||null;}
  request(g,from,to,verb,channel=null){
