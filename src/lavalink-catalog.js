@@ -2,11 +2,23 @@
 const { UserError } = require('./core');
 const { parseSpotifyLink, localTrackMatches, MusicSelectionError } = require('./music-selection');
 
-function catalogTrack(row) {
+function artworkUrl(value) {
+    try { const u = new URL(value); if (u.protocol === 'https:' && !u.username && !u.password && !u.port) return u.href; } catch {}
+}
+function soundcloudLink(value) {
+    try {
+        const u = new URL(String(value).trim().replace(/^<([^<>]+)>$/, '$1'));
+        if (u.protocol !== 'https:' || u.hostname !== 'soundcloud.com' || u.username || u.password || u.port ||
+            !/^\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+\/?$/.test(u.pathname) || /^\/(?:discover|search|you|stream|charts)\//.test(u.pathname)) return null;
+        return 'https://soundcloud.com' + u.pathname.replace(/\/$/,'');
+    } catch { return null; }
+}
+function catalogTrack(row, source = 'spotify') {
     const info = row?.info;
     const ref = parseSpotifyLink(info?.uri);
-    if (info?.sourceName !== 'spotify' || ref?.type !== 'track' || ref.id !== info.identifier ||
-        row.pluginInfo?.isPreview !== false || info.isStream !== false ||
+    const url = source === 'soundcloud' ? soundcloudLink(info?.uri) : ref?.url;
+    if (info?.sourceName !== source || !url || (source === 'spotify' && (ref?.type !== 'track' || ref.id !== info.identifier || row.pluginInfo?.isPreview !== false)) ||
+        row.pluginInfo?.isPreview === true || info.isStream !== false ||
         !Number.isFinite(info.length) || info.length <= 0 || info.length > 1800000 ||
         typeof row.encoded !== 'string' || !row.encoded.length || row.encoded.length > 65536 ||
         typeof info.title !== 'string' || !info.title.trim()) return null;
@@ -14,7 +26,7 @@ function catalogTrack(row) {
     return {
         lavaEncoded: row.encoded, lavaCatalog: true, title: info.title.trim().slice(0, 200),
         artist: String(info.author || '').trim().slice(0, 120), duration: info.length / 1000,
-        url: ref.url, isrc: /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(code) ? code : null
+        url, catalogSource: source, thumbnail: artworkUrl(info.artworkUrl), isrc: /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(code) ? code : null
     };
 }
 
@@ -46,8 +58,33 @@ async function loadCatalogTrack(api, {raw, ref}) {
         const track = catalogTrack(data.data);
         return track?.url === ref.url ? track : null;
     }
-    const tracks = data.data.map(catalogTrack).filter(Boolean);
+    const tracks = data.data.map(row => catalogTrack(row)).filter(Boolean);
     return tracks.length ? matchRecording(tracks, raw) : null;
 }
 
-module.exports = { loadCatalogTrack };
+const prefixes = {spotify:'spsearch:', soundcloud:'scsearch:'};
+async function searchCatalog(api, raw, sources) {
+    const info = await api.call('/v4/info');
+    const enabled = sources.filter(s => Object.hasOwn(prefixes,s) && info?.sourceManagers?.includes(s));
+    const results = await Promise.allSettled(enabled.map(async source => {
+        const data = await api.call('/v4/loadtracks?identifier=' + encodeURIComponent(prefixes[source] + raw));
+        if (data?.loadType === 'empty') return [];
+        if (data?.loadType !== 'search' || !Array.isArray(data.data)) throw new UserError('Catálogo no disponible.');
+        const tracks = data.data.map(row => catalogTrack(row, source)).filter(Boolean);
+        const exact = localTrackMatches(tracks, raw);
+        return exact.length ? exact : localTrackMatches(tracks.map(track=>({
+            title:track.title.replace(/\s*[([](?:feat\.?|ft\.?|featuring)\s+[^()[\]]+[)\]]\s*$/i,'').trim(),
+            artist:track.artist,track
+        })),raw).map(x=>x.track);
+    }));
+    if (results.length && results.every(r=>r.status==='rejected')) throw new UserError('No respondieron los catálogos de Lavalink.');
+    return results.flatMap(r=>r.status==='fulfilled'?r.value:[]);
+}
+async function loadSoundcloud(api, url) {
+    const info = await api.call('/v4/info');
+    if (!info?.sourceManagers?.includes('soundcloud')) return null;
+    const data = await api.call('/v4/loadtracks?identifier=' + encodeURIComponent(url));
+    const track = data?.loadType === 'track' ? catalogTrack(data.data,'soundcloud') : null;
+    return track?.url === url ? track : null;
+}
+module.exports = { loadCatalogTrack, searchCatalog, soundcloudLink, loadSoundcloud };
