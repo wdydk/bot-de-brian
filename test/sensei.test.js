@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {creatorTrigger,createSensei,CREATOR_ID}=require('../src/sensei');
+const {creatorTrigger,createSensei,CREATOR_ID,BRI_ID,identityGuide}=require('../src/sensei');
 const {candidate}=require('../src/admin-intent');
 const {EmojiPack}=require('../src/emojis');
 
@@ -43,4 +43,25 @@ test('new app emojis are discoverable and selected by validated alias',()=>{
  assert.equal(pack.style('Hola 😁 [[emoji:wut]]','sin el emoji'),'Hola');
  assert.equal(pack.style('Hola [[emoji:unknown]]','hola'),'Hola');
  assert.match(pack.list(),/Nonosimporta/);
+});
+
+test('bri is a second sensei, not a second creator',async()=>{
+ assert.match(identityGuide,/no como tu creadora/);
+ for(const content of ['bri','oye Bri','BRI!','bri-Brian'])assert.equal(creatorTrigger(content),'bri-name');
+ for(const content of ['abri','bri2','_bri','brilla','https://example.com/bri','\x60bri\x60',BRI_ID])assert.equal(creatorTrigger(content),null);
+ for(const content of ['<@'+BRI_ID+'>','<@!'+BRI_ID+'>'])assert.equal(creatorTrigger(content),'bri-mention');
+ assert.equal(creatorTrigger('<@'+CREATOR_ID+'> <@'+BRI_ID+'>'),'both-mentions');
+ const sensei=createSensei(),sent=[];
+ const message=(content,author='one')=>({content,author:{id:author},guild:{id:'guild'},channel:{id:'channel'},reply:async payload=>{sent.push(payload);return {id:'reply-id'};}});
+ const emojis={style:x=>x};
+ assert.equal(await sensei.respond(message('<@'+BRI_ID+'>'),emojis),true);
+ assert.match(sent.at(-1).content,new RegExp(BRI_ID));
+ assert.deepEqual(sent.at(-1).allowedMentions,{parse:[],repliedUser:false});
+ assert.equal(await sensei.respond(message('bri'),emojis),false);
+ assert.equal(await sensei.respond(message('Brian','two'),emojis),true);
+ assert.equal(await sensei.respond(message('bri','two'),emojis),true);
+ assert.match(sent.at(-1).content,new RegExp(BRI_ID));
+ assert.equal(await sensei.respond(message('banea a bri','three'),emojis),false);
+ assert.equal(await sensei.respond(message('<@'+CREATOR_ID+'> <@'+BRI_ID+'>','four'),emojis),true);
+ assert.match(sent.at(-1).content,/mis senseis/);
 });
