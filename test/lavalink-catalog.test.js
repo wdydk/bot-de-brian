@@ -206,3 +206,31 @@ test('managed mode uses native catalog, falls back to Audius only when empty',as
  assert.equal((await music.resolveVoice(link)).track.catalogSource,'lavahost');
  assert.equal((await music.resolveVoice('Another Song')).track.audiusId,'test');
 });
+
+
+test('managed search matches an individual collaborator and excludes unrelated tracks and live variants', async()=>{
+ const {loadLavahostTrack}=require('../src/lavalink-catalog');
+ const original='https://open.spotify.com/track/0d28khcov6AiegSCpG5TuT';
+ const live='https://open.spotify.com/track/1INbsOHMo2bZfqlvpK7S6i';
+ const make=(uri,title,author,isrc)=>({encoded:'test',info:{uri,title,author,isrc,length:222000,isStream:false},pluginInfo:{isPreview:false}});
+ const rows=[make(original,'Feel Good Inc.','Gorillaz, De La Soul','GBAYE0500172'),
+  make(live,'Feel Good Inc. - Live in Harlem','Gorillaz','GBAYE0500173'),
+  make(link,'DARE','Gorillaz, Shaun Ryder','GBAYE0500174')];
+ const api={call:async()=>({loadType:'search',data:rows})};
+ for(const raw of ['Feel Good Inc. Gorillaz','feel good inc gorillaz','Feel Good Inc. De La Soul','Gorillaz - Feel Good Inc.']){
+   const selected=await loadLavahostTrack(api,{raw});
+   assert.equal(selected.url,original);assert.equal(selected.artist,'Gorillaz, De La Soul');
+ }
+ assert.equal((await loadLavahostTrack(api,{raw:'Feel Good Inc. - Live in Harlem Gorillaz'})).url,live);
+ assert.equal(await loadLavahostTrack(api,{raw:'Feel Good Inc. Unknown'}),null);
+});
+test('managed Spotify URL accepts ranked results only with exact canonical identity',async()=>{
+ const {loadLavahostTrack}=require('../src/lavalink-catalog');
+ const other={...recording,info:{...info,uri:'https://open.spotify.com/track/0123456789ABCDEFGHIJKL'}};
+ const api={call:async()=>({loadType:'search',data:[other,recording]})};
+ assert.equal((await loadLavahostTrack(api,{ref:{url:link}})).url,link);
+ api.call=async()=>({loadType:'search',data:[other]});
+ assert.equal(await loadLavahostTrack(api,{ref:{url:link}}),null);
+ api.call=async()=>({loadType:'error',data:{message:'secret upstream details'}});
+ await assert.rejects(loadLavahostTrack(api,{ref:{url:link}}),e=>e.message.includes('rechazó')&&!e.message.includes('secret'));
+});
