@@ -44,9 +44,23 @@ class LavaApi {
     async call(path,method='GET',body) {
         try {
             const response=await this.request(new URL(path,this.origin),{method,headers:{Authorization:this.password,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,redirect:'error',signal:AbortSignal.timeout(8000)});
-            if(!response.ok){await response.body?.cancel();throw new Error('HTTP '+response.status);}
+            if(!response.ok){
+                await response.body?.cancel().catch(()=>{});
+                if(this.origin.hostname==='gateway.lavahost.net'){
+                    const hints={400:'Solicitud no admitida',401:'Clave rechazada',403:'Acceso no permitido',404:'Recurso no encontrado',429:'Límite de solicitudes',503:'Servicio temporalmente no disponible o límite de reproductores'};
+                    throw new UserError('Lavahost: HTTP '+response.status+' · '+(hints[response.status]||'Error del proveedor')+'.');
+                }
+                throw new Error('HTTP '+response.status);
+            }
             return response.status===204?null:await response.json();
-        } catch {throw new UserError('Lavalink no respondió correctamente. Consulta >musicdiag.');}
+        } catch(error) {
+            if(error instanceof UserError)throw error;
+            if(this.origin.hostname==='gateway.lavahost.net'){
+                const detail=error?.name==='TimeoutError'||error?.name==='AbortError'?'Tiempo de espera agotado':error instanceof SyntaxError?'Respuesta JSON inválida':'Fallo de conexión';
+                throw new UserError('Lavahost: '+detail+'. Consulta >musicdiag.');
+            }
+            throw new UserError('Lavalink no respondió correctamente. Consulta >musicdiag.');
+        }
     }
     async load(url,{test=false}={}) {
         const data=await this.call('/v4/loadtracks?identifier='+encodeURIComponent(url));
