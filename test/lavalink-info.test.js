@@ -24,3 +24,17 @@ test('reports missing and advertised Spotify catalog without claiming playback',
  assert.equal(publicMusicStatus({status:'ok',sources:['spotify'],plugins:['lavasrc-plugin 4']},env).status,'catalog-present');
  assert.equal(publicMusicStatus({status:'network'},env).status,'unavailable');
 });
+
+
+test('managed diagnostic uses separate key, fixed TLS and does not claim playback',async()=>{
+ const key='lh_'+'a'.repeat(48);
+ const env={MUSIC_CATALOG:'lavahost',LAVAHOST_KEY:key,LAVALINK_HOST:'wrong.example'};
+ const result=await lavalinkInfo({env,request:async(url,options)=>{
+    assert.equal(url.href,'https://gateway.lavahost.net/v4/info');
+    assert.equal(options.headers.Authorization,key);
+    return Response.json({version:{semver:'4.2.2'},sourceManagers:['managed'],plugins:[]});
+ }});
+ assert.equal(result.status,'ok');
+ assert.match(formatLavalinkInfo(result,env),/Lavahost conectado; audio sin verificar/);
+ assert.ok(!formatLavalinkInfo(result,env).includes(key));
+});
