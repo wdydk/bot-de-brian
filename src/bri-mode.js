@@ -76,21 +76,45 @@ async function replaceMessage(m,webhook){
  }
  return true;
 }
+async function resolveTarget(ctx,input){
+ if(input!==undefined){
+  const match=/^(?:<@!?(\d{17,20})>|(\d{17,20}))$/u.exec(input);
+  if(!match)throw new UserError('Menciona a un usuario válido o usa su ID.');
+  return match[1]||match[2];
+ }
+ if(!ctx.source?.reference?.messageId)return ctx.user.id;
+ const ref=await ctx.source.fetchReference().catch(()=>null);
+ if(!ref||ref.guild?.id!==ctx.guild.id||ref.channelId!==ctx.channel.id||!ref.author?.id||ref.author.bot||ref.webhookId)throw new UserError('Responde a un mensaje original de un miembro de este canal.');
+ return ref.author.id;
+}
+async function authorizeTarget(ctx,id){
+ if(id===ctx.user.id)return null;
+ const actor=await ctx.guild.members.fetch({user:ctx.user.id,force:true});
+ if(actor.id!==ctx.guild.ownerId&&!actor.permissions.has(P.Administrator))throw new UserError('Solo el dueño o un administrador puede cambiar Bri de otra persona.');
+ const target=await ctx.guild.members.fetch({user:id,force:true}).catch(()=>null);
+ if(!target||target.user.bot)throw new UserError('Selecciona un miembro humano del servidor.');
+ if(!ctx.channel.permissionsFor(target)?.has([P.ViewChannel,P.SendMessages]))throw new UserError('Ese miembro no puede escribir en este canal.');
+ if(actor.id!==ctx.guild.ownerId&&(target.id===ctx.guild.ownerId||actor.roles.highest.comparePositionTo(target.roles.highest)<=0))throw new UserError('No puedes modificar Bri de un miembro con rango igual o superior.');
+ return target;
+}
 class BriMode{
  constructor(store){this.store=store;this.serial=new Serial();this.hooks=new ExpiringCache(5*60000,500);this.pending=new Map();}
  enabled(g,c,u){return this.store.guild(g).briUsers?.[c+':'+u]===true;}
- async preference(ctx,mode){
+ async preference(ctx,mode,input){
   if(!ctx.guild||ctx.channel.isThread?.()||![ChannelType.GuildText,ChannelType.GuildAnnouncement].includes(ctx.channel.type))throw new UserError('Usa Bri en un canal normal de texto.');
   if(!['on','off','status'].includes(mode))throw new UserError('Usa >bri on|off|status.');
-  const id=ctx.channel.id+':'+ctx.user.id,cfg=this.store.guild(ctx.guild.id);
-  if(mode==='status')return this.enabled(ctx.guild.id,ctx.channel.id,ctx.user.id)?'Modo Bri activo para ti en este canal.':'Modo Bri apagado.';
+  const targetId=await resolveTarget(ctx,input),target=await authorizeTarget(ctx,targetId);
+  const id=ctx.channel.id+':'+targetId;
+  const label=target?' para <@'+targetId+'>':' para ti';
+  if(mode==='status')return 'Modo Bri '+(this.enabled(ctx.guild.id,ctx.channel.id,targetId)?'activo':'apagado')+label+' en este canal.';
   if(mode==='on'){
    const me=await ctx.guild.members.fetchMe();
    if(!permitted(ctx.channel,me))throw new UserError('Timmy necesita Ver canal, Enviar mensajes, Gestionar mensajes y Gestionar webhooks en este canal.');
    await this.serial.run(ctx.channel.id,async()=>{const hook=await resolveWebhook(ctx.channel,me);this.hooks.set(ctx.channel.id,hook);});
   }
-  const users={...cfg.briUsers};if(mode==='on')users[id]=true;else delete users[id];
+  const users={...this.store.guild(ctx.guild.id).briUsers};if(mode==='on')users[id]=true;else delete users[id];
   this.store.patchGuild(ctx.guild.id,{briUsers:users});
+  if(target)return 'Modo Bri '+(mode==='on'?'activado':'desactivado')+label+' en este canal.'+(mode==='on'?' Sus mensajes aparecerán con su foto y apodo. Puede desactivarlo con >bri off.':'');
   return mode==='on'?'Modo Bri activado. Timmy reemplazará tus mensajes de texto con tu foto y apodo, con ortografía extrema en todas las palabras de texto normal. Usa >bri off para desactivarlo.':'Modo Bri desactivado.';
  }
  async handle(m){
@@ -113,4 +137,4 @@ class BriMode{
   });}finally{const remaining=(this.pending.get(key)||1)-1;if(remaining)this.pending.set(key,remaining);else this.pending.delete(key);}
  }
 }
-module.exports={BriMode,transform,eligible,replaceMessage,payloads,resolveWebhook,chunks};
+module.exports={BriMode,transform,eligible,replaceMessage,payloads,resolveWebhook,chunks,resolveTarget,authorizeTarget};
