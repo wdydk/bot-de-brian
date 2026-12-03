@@ -2,7 +2,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {ChannelType,WebhookType}=require('discord.js');
-const {BriMode,transform,eligible,replaceMessage,payloads,resolveWebhook}=require('../src/bri-mode');
+const {BriMode,transform,eligible,replaceMessage,payloads,resolveWebhook,resolveTarget}=require('../src/bri-mode');
 const {attachment}=require('../src/social-gifs');
 const msg=(content='hola')=>({content,guild:{id:'g'},channel:{id:'c',type:ChannelType.GuildText,isThread:()=>false},author:{id:'u',username:'test',displayAvatarURL:()=> 'https://cdn.discordapp.com/avatar.png'},member:{displayName:'Apodo'},delete:async()=>{}});
 test('Bri transforms common Spanish phrases and preserves Discord tokens',()=>{
@@ -76,4 +76,43 @@ test('social GIFs are locally bundled and have valid headers and trailer',()=>{
   assert.ok(gif.attachment.includes(Buffer.from('NETSCAPE2.0')));
  }
  assert.equal(attachment('hug'),null);
+});
+
+test('Bri chooses explicit member before reply, otherwise reply author or self',async()=>{
+ const self='111111111111111111',target='222222222222222222',other='333333333333333333';
+ const ctx={user:{id:self},guild:{id:'g'},channel:{id:'c'},source:{}};
+ assert.equal(await resolveTarget(ctx),self);
+ ctx.source={reference:{messageId:'m'},fetchReference:async()=>({guild:{id:'g'},channelId:'c',author:{id:target}})};
+ assert.equal(await resolveTarget(ctx),target);
+ assert.equal(await resolveTarget(ctx,'<@!'+other+'>'),other);
+ assert.equal(await resolveTarget(ctx,other),other);
+ await assert.rejects(resolveTarget(ctx,'<@&'+other+'>'));
+ ctx.source.fetchReference=async()=>({guild:{id:'g'},channelId:'different',author:{id:target}});
+ await assert.rejects(resolveTarget(ctx));
+});
+test('Bri targeted settings affect only that member and allow self deactivation',async()=>{
+ const self='111111111111111111',target='222222222222222222';
+ const cfg={briUsers:{}},store={guild:()=>cfg,patchGuild:(_g,patch)=>Object.assign(cfg,patch)};
+ const mode=new BriMode(store),me={id:'bot'},member={id:target,user:{bot:false},roles:{highest:{}}};
+ const actor={id:self,permissions:{has:()=>true},roles:{highest:{comparePositionTo:()=>1}}};
+ const hook={id:'hook',name:'Timmy Bri',type:WebhookType.Incoming,owner:{id:'bot'},channelId:'c',token:'mock'};
+ const guild={id:'g',ownerId:self,members:{fetch:async({user})=>user===self?actor:member,fetchMe:async()=>me}};
+ const channel={id:'c',type:ChannelType.GuildText,permissionsFor:()=>({has:()=>true}),fetchWebhooks:async()=>[hook]};
+ const ctx={guild,channel,user:{id:self},source:{}};
+ assert.match(await mode.preference(ctx,'on','<@'+target+'>'),new RegExp(target));
+ assert.equal(mode.enabled('g','c',target),true);
+ assert.equal(mode.enabled('g','c',self),false);
+ assert.equal(mode.enabled('g','other',target),false);
+ assert.match(await mode.preference(ctx,'status',target),/activo/);
+ await mode.preference({...ctx,user:{id:target}},'off');
+ assert.equal(mode.enabled('g','c',target),false);
+ ctx.source={reference:{messageId:'m'},fetchReference:async()=>({guild,channelId:'c',author:{id:target}})};
+ await mode.preference(ctx,'on');
+ assert.equal(mode.enabled('g','c',target),true);
+ await mode.preference(ctx,'off');
+ assert.equal(mode.enabled('g','c',target),false);
+ guild.ownerId='other';actor.permissions.has=()=>false;
+ await assert.rejects(mode.preference(ctx,'on',target),/administrador/);
+ actor.permissions.has=()=>true;actor.roles.highest.comparePositionTo=()=>0;
+ await assert.rejects(mode.preference(ctx,'on',target),/rango/);
 });

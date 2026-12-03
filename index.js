@@ -1361,7 +1361,11 @@ function buildBot({ store, client, ai } = {}) {
                 ctx.rawArgs = message.content.slice(prefix.length).trim().replace(/^\S+\s*/, '');
                 // Prefix-only creator preference: the slash catalog is already at its 100-command limit.
                 if (name === 'ticketextra') return await extraTickets.start(ctx);
-                if (name === 'bri') return await ctx.reply(await bri.preference(ctx,args[0]||'status'));
+                if (name === 'bri') {
+                    if(args.length>2)throw new UserError('Usa >bri on|off|status [@usuario], o responde a un mensaje.');
+                    if(ctx.guild&&(tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]))throw new UserError('Bri solo funciona en canales normales, fuera de tickets y verificación.');
+                    return await ctx.reply(await bri.preference(ctx,(args[0]||'status').toLowerCase(),args[1]));
+                }
                 if (name === 'kill') {
                     if(!ctx.guild||ctx.channel.isThread?.())throw new UserError('Usa este comando en un canal normal del servidor.');
                     const target=await getMember(ctx,args[0],true);
