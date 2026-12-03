@@ -116,3 +116,37 @@ test('Bri targeted settings affect only that member and allow self deactivation'
  actor.permissions.has=()=>true;actor.roles.highest.comparePositionTo=()=>0;
  await assert.rejects(mode.preference(ctx,'on',target),/rango/);
 });
+
+test('Bri requests static PNG for animated server and global avatars',()=>{
+ const gif='https://cdn.discordapp.com/avatars/123/a_example.gif?size=512';
+ const png='https://cdn.discordapp.com/avatars/123/a_example.png?size=512';
+ const guildPng='https://cdn.discordapp.com/guilds/456/users/123/avatars/a_example.png?size=512';
+ const m=msg('hola');
+ m.author.displayAvatarURL=opts=>{
+  assert.equal(opts.extension,'png');
+  assert.equal(opts.size,512);
+  return opts.forceStatic===true?png:gif;
+ };
+ assert.equal(payloads(m)[0].avatarURL,png);
+ m.member.displayAvatarURL=opts=>{
+  assert.deepEqual(opts,{extension:'png',size:512,forceStatic:true});
+  return guildPng;
+ };
+ assert.equal(payloads(m)[0].avatarURL,guildPng);
+ m.member.displayAvatarURL=()=>null;
+ assert.equal(payloads(m)[0].avatarURL,png);
+});
+test('Bri keeps a static avatar in every webhook part and never substitutes the bot avatar',async()=>{
+ const m=msg('x'.repeat(4000));
+ let deleted=0,sends=0;
+ const png='https://cdn.discordapp.com/avatars/123/a_animated.png?size=512';
+ m.author.displayAvatarURL=opts=>opts.forceStatic?png:'https://cdn.discordapp.com/avatars/123/a_animated.gif';
+ m.delete=async()=>deleted++;
+ assert.equal(await replaceMessage(m,{send:async p=>{
+  assert.equal(p.avatarURL,png);
+  assert.equal(p.username,'Apodo');
+  return {id:String(++sends)};
+ }}),true);
+ assert.ok(sends>=2);
+ assert.equal(deleted,1);
+});
