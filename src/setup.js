@@ -155,8 +155,10 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
                 'Categoría: ' + channelName(cfg.ticketCategory), 'Equipo: ' + roleName(cfg.supportRole),
                 'Panel: ' + (cfg.ticketPanelMessage ? channelName(cfg.ticketPanelChannel) : 'pendiente de publicar'),
                 '', '1. Configura la categoría y el rol con `>ticketsetup ID_CATEGORIA @Soporte`.',
-                '2. Escribe `>ticketpanel` en el canal donde se abrirán los tickets.'
+                '2. Escribe `>ticketpanel` en el canal donde se abrirán los tickets.',
+                '', 'Paneles extra: ' + Object.keys(cfg.extraTicketPanels||{}).length + ' · Crea otro sin cambiar el normal.'
             ].join('\n'));
+            if(extraTicketsAvailable(cfg))rows.push(row(button(ctx,'extra-ticket','Crear ticket extra',ButtonStyle.Primary)));
         } else if (page === 'greetings') {
             card.setTitle('Bienvenidas y despedidas').setDescription([
                 'Bienvenida: ' + greetingChannels(cfg, 'welcome'), 'Despedida: ' + greetingChannels(cfg, 'goodbye'),
@@ -174,7 +176,9 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
     return { content: notice || null, embeds: [card], components: rows, allowedMentions: { parse: [] } };
 }
 
-function installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets }) {
+function extraTicketsAvailable(cfg){return Object.keys(cfg.extraTicketPanels||{}).length<25;}
+
+function installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets, extraTickets }) {
     add('setup', 'Configura la moderación y consulta los módulos del servidor', '>setup',
         { adminOnly: true, private: true, category: 'Configuración' }, async ctx => {
             if (ctx.isSlash) return ctx.reply(setupPage(ctx, store.guild(ctx.guild.id)));
@@ -199,6 +203,10 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
             return true;
         }
         const ctx = { guild: i.guild, user: i.user, member };
+        if(action==='extra-ticket'&&i.isButton()){
+            await extraTickets.start({...ctx,channel:i.channel,reply:payload=>i.followUp({...payload,flags:MessageFlags.Ephemeral})});
+            return true;
+        }
         let page = action;
         let notice = '';
         if (action === 'open') page = 'home';
