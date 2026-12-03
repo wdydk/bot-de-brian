@@ -52,6 +52,7 @@ const { Assistant, casualModeRequest } = require('./src/ai');
 const commandCatalog = require('./src/command-catalog');
 const commandHelp = require('./src/command-help');
 const {createSensei}=require('./src/sensei');
+const {createLoveVideo}=require('./src/love-video');
 const { isMusicCandidateV2, routeLocal, safeProposal, MusicApprovals } = require('./src/ai-music-actions');
 const { Tickets } = require('./src/tickets');
 const { Studio } = require('./src/studio');
@@ -81,6 +82,7 @@ function buildBot({ store, client, ai } = {}) {
     ai ||= new Assistant();
     const emojis = new EmojiPack(client);
     const sensei=createSensei();
+    const loveVideo=createLoveVideo();
     const ownerControl=require('./src/owner-control').createOwnerControl(client,store);
     ai.emojiGuide=()=>emojis.guide();
     const banPrompts = new ExpiringCache(120000, 1000);
@@ -1388,6 +1390,7 @@ function buildBot({ store, client, ai } = {}) {
                 }
                 await execute(ctx, name, args); return;
             }
+            if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&!message.channel.isThread?.()&&!message.attachments?.size&&adminConversation.clean(message.content,client.user?.id,true)===null&&await loveVideo(message))return;
             if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&adminConversation.clean(message.content,client.user?.id,true)===null&&await bri.handle(message))return;
             const mediaRequest=mediaTools.request(message.content,client.user?.id,{addressRequired:Boolean(message.guild)});
             if(mediaRequest){
