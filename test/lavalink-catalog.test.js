@@ -234,3 +234,14 @@ test('managed Spotify URL accepts ranked results only with exact canonical ident
  api.call=async()=>({loadType:'error',data:{message:'secret upstream details'}});
  await assert.rejects(loadLavahostTrack(api,{ref:{url:link}}),e=>e.message.includes('rechazó')&&!e.message.includes('secret'));
 });
+
+
+test('managed REST diagnostics preserve HTTP status without exposing upstream bodies or credentials',async()=>{
+ const key='lh_'+'a'.repeat(48);
+ for(const status of [400,401,403,404,429,503]){
+  const api=new LavaApi({env:{MUSIC_CATALOG:'lavahost',LAVAHOST_KEY:key},request:async()=>new Response('secret upstream body',{status})});
+  await assert.rejects(api.call('/v4/loadtracks?identifier=example'),e=>e.message.includes('HTTP '+status)&&!e.message.includes('secret')&&!e.message.includes(key));
+ }
+ const api=new LavaApi({env:{MUSIC_CATALOG:'lavahost',LAVAHOST_KEY:key},request:async()=>{throw new DOMException('secret','TimeoutError')}});
+ await assert.rejects(api.call('/v4/info'),e=>e.message.includes('Tiempo de espera agotado')&&!e.message.includes('secret'));
+});
