@@ -4,6 +4,12 @@ const { UserError } = require('./core');
 const { setTimeout: sleep } = require('node:timers/promises');
 const TEST_PATH='/music/test-tone.wav';
 function config(env=process.env) {
+    // Keep the original node credentials untouched; never send this key to a configurable host.
+    if(env.MUSIC_CATALOG==='lavahost'){
+        const password=String(env.LAVAHOST_KEY||'').trim();
+        if(!/^lh_[a-f0-9]{48}$/i.test(password))throw new UserError('Configura LAVAHOST_KEY en Railway. Usa >musicdiag.');
+        return {origin:new URL('https://gateway.lavahost.net:443'),password};
+    }
     const host=String(env.LAVALINK_HOST||'').trim(), password=env.LAVALINK_PASSWORD;
     const port=Number(env.LAVALINK_PORT||2333);
     if(!host||!password||!/^[a-z0-9.-]+$/i.test(host)||!Number.isInteger(port)||port<1||port>65535)throw new UserError('Lavalink no está configurado. Usa >musicdiag.');
