@@ -38,6 +38,16 @@ test('player renders eight controls, swaps pause/resume and removes ended button
     assert.deepEqual(playerPayload(s,s.current,true).components,[]);
 });
 
+test('compact player preserves real artwork, artist and requester',()=>{
+    const s=session(); Object.assign(s.current.track,{artist:'Gorillaz',thumbnail:'https://example.com/cover.jpg',lavaCatalog:true,catalogSource:'spotify'});
+    const embed=playerPayload(s,s.current).embeds[0].toJSON();
+    assert.equal(embed.thumbnail.url,'https://example.com/cover.jpg');
+    assert.equal(embed.fields.length,2);
+    assert.match(embed.description,/Gorillaz/);
+    assert.match(embed.description,/123456789012345678/);
+    s.current.track.thumbnail='file:///etc/passwd';
+    assert.equal(playerPayload(s,s.current).embeds[0].toJSON().thumbnail,undefined);
+});
 test('panel actions reuse DJ authorization and reject stale clicks under the session lock',async()=>{
     const {Music}=require('../src/music');
     const m=new Music({},{}), s=session(), ctx={guild:{id:'g'},channel:{id:'ch'},user:{id:'u'}};

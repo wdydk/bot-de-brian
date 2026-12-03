@@ -31,22 +31,18 @@ function playerPayload(session, current, ended = false) {
     const paused = session.player.state.status === 'paused' || session.player.state.status === 'autopaused';
     const volume = Math.round(session.volume * 100);
     const label = ended ? ({error:'Error de reproducción',skip:'Canción saltada',stop:'Detenida'})[ended] || 'Finalizada' : paused ? 'En pausa' : 'Reproduciendo';
-    const source = t.lavaCatalog ? 'Lavalink · ficha de Spotify' : t.lavaEncoded ? 'Lavalink · HTTP autorizado' : t.audiusId ? 'Audius' : t.local ? 'Biblioteca autorizada' : t.spotify ? 'YouTube · resultado aproximado de Spotify' : 'YouTube';
+    const source = t.lavaCatalog ? (t.catalogSource === 'soundcloud' ? 'SoundCloud · Lavalink' : 'Spotify · Lavalink') : t.lavaEncoded ? 'Lavalink · HTTP autorizado' : t.audiusId ? 'Audius' : t.local ? 'Biblioteca autorizada' : t.spotify ? 'YouTube · resultado aproximado de Spotify' : 'YouTube';
     const e = new EmbedBuilder().setColor(ended === 'error' ? 0xdc565b : ended ? 0x6b7280 : paused ? 0xf0b35c : 0x7c83ff)
-        .setAuthor({ name:'Timmy Max • Music Player' })
+        .setAuthor({ name:'Timmy Max • '+label })
         .setTitle(String(t.title || 'Pista').slice(0,256))
-        .setDescription('**'+label+'** · '+source)
+        .setDescription([t.artist ? String(t.artist).slice(0,120) : null,
+            label+' · '+source+' · '+durationText(t.duration),
+            t.requester && /^\d{17,20}$/.test(t.requester) ? 'Solicitada por <@'+t.requester+'>' : null].filter(Boolean).join('\n'))
         .addFields(
-            { name:'Duración',value:durationText(t.duration),inline:true },
-            { name:'Volumen',value:'▰'.repeat(Math.round(volume/10))+'▱'.repeat(10-Math.round(volume/10))+' '+volume+'%',inline:true },
-            { name:'Cola',value:String(session.queue.filter(x=>!x.page).length)+(session.remoteQueueHeld?' · Remota retenida':''),inline:true },
-            { name:'Repetición',value:({off:'Desactivada',song:'Canción',queue:'Cola'})[session.loop] || 'Desactivada',inline:true })
-        .setFooter({text:'Controles de voz y DJ • >musicdiag'});
+            { name:'Volumen',value:volume+'%',inline:true },
+            { name:'Cola / Loop',value:String(session.queue.filter(x=>!x.page).length)+(session.remoteQueueHeld?' · Retenida':'')+' · '+(({off:'Off',song:'Pista',queue:'Cola'})[session.loop] || 'Off'),inline:true });
     if (t.url && !t.local) e.setURL(t.url);
-    if (t.audiusId && t.artist) e.addFields({name:'Artista en Audius',value:t.artist,inline:true});
-    if (t.lavaCatalog && t.artist) e.addFields({name:'Artista',value:t.artist,inline:true});
-    if (t.thumbnail) e.setThumbnail(t.thumbnail);
-    if (t.requester && /^\d{17,20}$/.test(t.requester)) e.addFields({name:'Solicitada por',value:'<@'+t.requester+'>',inline:true});
+    try { const u = new URL(t.thumbnail || t.cover); if (u.protocol === 'https:' && !u.username && !u.password && !u.port) e.setThumbnail(u.href); } catch {}
     if (ended) return {embeds:[e],components:[],allowedMentions:{parse:[]}};
     const button = (action,label,emoji,style=ButtonStyle.Secondary,disabled=false) =>
         new ButtonBuilder().setCustomId('tm:music:'+current.token+':'+action).setLabel(label).setEmoji(emoji).setStyle(style).setDisabled(disabled);

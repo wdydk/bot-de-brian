@@ -147,7 +147,7 @@ test('an empty library streams to a real Opus player, supports controls and isol
     assert.equal(first.resource.playStream.readableObjectMode, true);
     const panel = messages[0].embeds[0].toJSON();
     assert.equal(panel.url, link); assert.match(panel.description,/Audius/);
-    assert.ok(panel.fields.some(f=>f.value === row.user.name));
+    assert.equal(panel.description.split('\n')[0], row.user.name);
     const control = action => music.panelAction(ctx, 'tm:music:'+first.token+':'+action, {id:'panel'});
     ctx.channel={id:'c'};
     await control('pause'); assert.equal(player.state.status,'paused');
@@ -158,4 +158,11 @@ test('an empty library streams to a real Opus player, supports controls and isol
     assert.equal(session.current,null); assert.equal(music.safety.blocked(),false);
     assert.equal(music.safety.snapshot('g').lastSource,'AUDIUS');
     assert.ok(messages.some(p=>p.content?.includes('Audius')));
+});
+
+
+test('Audius carries artwork through title and direct-link lookups',async()=>{
+    const provider=new Audius({request:async()=>json([{...row,artwork:{'150x150':'https://example.com/artwork.jpg'}}])});
+    assert.equal((await provider.lookup({raw:'Test recording Artist'})).thumbnail,'https://example.com/artwork.jpg');
+    assert.equal((await provider.lookup({audius:parseAudiusLink(link)})).thumbnail,'https://example.com/artwork.jpg');
 });
