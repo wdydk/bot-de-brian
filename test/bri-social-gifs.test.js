@@ -6,11 +6,11 @@ const {BriMode,transform,eligible,replaceMessage,payloads,resolveWebhook}=requir
 const {attachment}=require('../src/social-gifs');
 const msg=(content='hola')=>({content,guild:{id:'g'},channel:{id:'c',type:ChannelType.GuildText,isThread:()=>false},author:{id:'u',username:'test',displayAvatarURL:()=> 'https://cdn.discordapp.com/avatar.png'},member:{displayName:'Apodo'},delete:async()=>{}});
 test('Bri transforms common Spanish phrases and preserves Discord tokens',()=>{
- assert.equal(transform('hola que estas haciendo gracias'),'ola ke tas asiendo grasias');
- assert.equal(transform('di algo'),'di argo');
- assert.equal(transform('Lo haré yo'),'lo are yo');
- assert.equal(transform('mmm'),'mmm');
- assert.equal(transform('<@123> lo que sea <:hola:456> https://example.com/Hola'),' <@123> lo ke sea <:hola:456> https://example.com/Hola'.trim());
+ assert.equal(transform('hola que estas haciendo gracias'),'ola ke taz aziendo grasiaz');
+ assert.equal(transform('di algo'),'dii argo');
+ assert.equal(transform('Lo haré yo'),'Llo are llo');
+ assert.equal(transform('mmm'),'mmmm');
+ assert.equal(transform('<@123> lo que sea <:hola:456> https://example.com/Hola'),' <@123> llo ke zea <:hola:456> https://example.com/Hola'.trim());
  assert.equal(transform('hola que quiero').includes('uwu'),false);
 });
 test('failed send including 429 never deletes the original',async()=>{
@@ -19,7 +19,7 @@ test('failed send including 429 never deletes the original',async()=>{
  assert.equal(await replaceMessage(m,{send:async()=>null}),false);
  assert.equal(deletes,0);
 });
-test('Bri reposts unchanged short messages with the sender avatar and nickname',async()=>{
+test('Bri reposts all short messages with the sender avatar and nickname',async()=>{
  for(const value of ['mmm','.','hola']){
   const events=[],m=msg(value);m.delete=async()=>events.push('delete');
   const hook={send:async p=>{events.push('send');assert.equal(p.content,transform(value));assert.equal(p.username,'Apodo');assert.equal(p.avatarURL,'https://cdn.discordapp.com/avatar.png');assert.deepEqual(p.allowedMentions,{parse:[],repliedUser:false});return {id:'copy'};}};
@@ -28,7 +28,7 @@ test('Bri reposts unchanged short messages with the sender avatar and nickname',
 });
 test('long messages retain every character and original survives partial failure',async()=>{
  const m=msg('x'.repeat(4000));let deleted=0;const posted=[];m.delete=async()=>deleted++;
- assert.equal(payloads(m).map(x=>x.content).join(''),m.content);
+ assert.equal(payloads(m).map(x=>x.content).join(''),transform(m.content));
  assert.equal(await replaceMessage(m,{send:async p=>{if(posted.length)throw Error('fail');posted.push(p.content);return {id:'copy'};},deleteMessage:async id=>{assert.equal(id,'copy');posted.push('rollback');}}),false);
  assert.equal(deleted,0);assert.equal(posted.at(-1),'rollback');
 });
@@ -55,7 +55,17 @@ test('rapid consecutive messages are queued rather than silently skipped',async(
  mode.hooks.set('c',hook);
  const messages=['mmm','hola','di algo'].map(value=>{const m=msg(value);m.guild.members={fetchMe:async()=>({id:'bot'})};m.channel.permissionsFor=()=>({has:()=>true});return m;});
  assert.deepEqual(await Promise.all(messages.map(m=>mode.handle(m))),[true,true,true]);
- assert.deepEqual(sent,['mmm','ola','di argo']);
+ assert.deepEqual(sent,['mmmm','ola','dii argo']);
+});
+test('Bri extreme spelling matches requested example and changes every ordinary word',()=>{
+ assert.equal(transform('Lo hace bien pero no se'),'Llo aze vien pedo ño she');
+ assert.equal(transform('Lo hace bien pero no sé'),'Llo aze vien pedo ño she');
+ for(const word of ['a','y','no','bien','mala','rápido','oraciones','largas','perro','sol','mmm','fuck','mañana','computadora','xd','q','Roblox'])assert.notEqual(transform(word).toLowerCase(),word.toLowerCase(),word);
+ assert.equal(transform('debe ser oraciones largas?'),'deve zer orazionez largaz?');
+ assert.equal(transform('No tengo nada que hacer mañana'),'Ño tengoh ndah ke azer mañaana');
+ assert.equal(transform('esto es una prueba de mala ortografía extrema'),'ezto ez unna prueva dee maala hortografia ekstremha');
+ assert.equal(transform('hola <@123> <@&456> <#789> <:hola:123> <t:123:R> https://example.com/Hola \x60hola\x60 ||hola|| @everyone'),'ola <@123> <@&456> <#789> <:hola:123> <t:123:R> https://example.com/Hola \x60hola\x60 ||hola|| @everyone');
+ assert.equal(transform('123 😂 .'), '123 😂 .');
 });
 test('social GIFs are locally bundled and have valid headers and trailer',()=>{
  for(const verb of ['kiss','slap','kill']){
