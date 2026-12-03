@@ -93,8 +93,11 @@ async function loadLavahostTrack(api,{raw,ref}){
     const identifier=ref?.url || 'search:'+raw;
     const data=await api.call('/v4/loadtracks?identifier='+encodeURIComponent(identifier));
     if(data?.loadType==='empty')return null;
-    const rows=ref && data?.loadType==='track'?[data.data]:!ref && data?.loadType==='search' && Array.isArray(data.data)?data.data:null;
-    if(!rows)throw new UserError('Lavahost no devolvió una respuesta de catálogo compatible.');
+    if(data?.loadType==='error')throw new UserError('Lavahost rechazó la consulta de esta pista. No se ha iniciado audio. Consulta el enlace o vuelve a probar más tarde.');
+    // Some gateways return a ranked search response even for a single-track lookup.
+    // For a URL, accept only a candidate with the exact canonical Spotify identity.
+    const rows=data?.loadType==='track'?[data.data]:data?.loadType==='search' && Array.isArray(data.data)?data.data:null;
+    if(!rows)throw new UserError('Lavahost devolvió un tipo de respuesta no compatible. Usa un enlace de una canción individual.');
     const tracks=rows.slice(0,30).map(row=>{
         const i=row?.info, spotify=parseSpotifyLink(i?.uri);
         if(spotify?.type!=='track' || (ref && spotify.url!==ref.url) ||
@@ -109,6 +112,19 @@ async function loadLavahostTrack(api,{raw,ref}){
             isrc:/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(isrc)?isrc:null};
     }).filter(Boolean);
     if(!tracks.length)return null;
-    return ref?tracks[0]:matchRecording(tracks,raw);
+    if(ref)return tracks[0];
+    // Match a complete artist name, not a substring or all collaborators together.
+    // Keep the original artist list and display title intact.
+    const variants=tracks.flatMap(track=>{
+        const artists=[track.artist,...track.artist.split(/\s*[,;]\s*/u)].filter(Boolean);
+        const base=track.title.replace(/\s*[([](?:feat\.?|ft\.?|featuring)\s+[^()[\]]+[)\]]\s*$/i,'').trim();
+        return [...new Set([track.title,base])].flatMap(title=>[...new Set(artists)].map(artist=>({title,artist,track})));
+    });
+    const matches=localTrackMatches(variants,raw).map(x=>x.track);
+    const distinct=new Map(matches.map(t=>[t.isrc||t.url,t]));
+    if(distinct.size===1)return distinct.values().next().value;
+    if(!distinct.size)return null;
+    const choices=[...distinct.values()].slice(0,5).map(t=>t.title.slice(0,75)+' · '+t.artist.slice(0,60)+'\n<'+t.url+'>');
+    throw new MusicSelectionError('Hay varias versiones que coinciden. Elige su enlace con >play.\n'+choices.join('\n'));
 }
 module.exports = { loadCatalogTrack, searchCatalog, soundcloudLink, loadSoundcloud, loadLavahostTrack };
