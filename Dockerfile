@@ -13,6 +13,9 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 COPY index.js ./
 COPY src ./src
+# Normalize the uploaded iOS MOV for inline Discord playback.
+RUN ffmpeg -hide_banner -loglevel error -y -i src/i-love.mov -map 0:v:0 -map '0:a:0?' -c:v libx264 -preset fast -pix_fmt yuv420p -vf 'scale=trunc(iw/2)*2:trunc(ih/2)*2' -crf 27 -c:a aac -b:a 96k -movflags +faststart src/i-love.mp4 \
+    && test -s src/i-love.mp4
 COPY scripts ./scripts
 COPY web ./web
 RUN npm run check && npm run doctor

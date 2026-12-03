@@ -1390,7 +1390,7 @@ function buildBot({ store, client, ai } = {}) {
                 }
                 await execute(ctx, name, args); return;
             }
-            if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&!message.channel.isThread?.()&&!message.attachments?.size&&adminConversation.clean(message.content,client.user?.id,true)===null&&await loveVideo(message))return;
+            if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&!message.channel.isThread?.()&&!message.attachments?.size&&await loveVideo(message))return;
             if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&adminConversation.clean(message.content,client.user?.id,true)===null&&await bri.handle(message))return;
             const mediaRequest=mediaTools.request(message.content,client.user?.id,{addressRequired:Boolean(message.guild)});
             if(mediaRequest){

@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { matchesLove, createLoveVideo } = require('../src/love-video');
 test('love phrases are case-insensitive and respect word boundaries', () => {
-    for (const text of ['I love','i love','ilove','ilv','ILV','I LOVE you','wow, ilove!','i   love']) assert.equal(matchesLove(text), true, text);
+    for (const text of ['I love','i love','ilove','ilv','ILV','I LOVE you','Timmy ilove','<@123> i love','wow, ilove!','i   love']) assert.equal(matchesLove(text), true, text);
     for (const text of ['olive','ilover','xilv','ilv2','i lovely','https://example.com/ilv','\x60ilv\x60','']) assert.equal(matchesLove(text), false, text);
 });
 test('replies with MP4, throttles a channel and ignores bots or missing files', async () => {
@@ -13,10 +13,25 @@ test('replies with MP4, throttles a channel and ignores bots or missing files', 
     assert.equal(await respond(msg), true);
     assert.equal(sent[0].files[0].name, 'i-love.mp4');
     assert.equal(sent[0].allowedMentions.repliedUser, false);
-    assert.equal(await respond(msg), false);
+    assert.equal(await respond(msg), true);
+    assert.equal(sent.length,1);
     assert.equal(await respond({...msg,channel:{id:'other'},author:{bot:true}}), false);
     assert.equal(await respond({...msg,channel:{id:'other'}}), true);
     const missing=createLoveVideo({stat:async()=>{throw Error('missing');}});
-    assert.equal(await missing(msg), false);
+    assert.equal(await missing(msg), true);
     assert.equal(sent.length,2);
+});
+test('uses the uploaded MOV if the MP4 does not exist', async () => {
+    const sent = [];
+    const respond = createLoveVideo({stat:async file=>{if(file.endsWith('.mp4'))throw Error('missing');return {isFile:()=>true,size:6257016};}});
+    const msg = {guild:{id:'g'},channel:{id:'c'},author:{bot:false},content:'Timmy ilove',reply:async payload=>sent.push(payload)};
+    assert.equal(await respond(msg),true);
+    assert.equal(sent[0].files[0].name,'i-love.mov');
+});
+test('message route does not exclude direct addresses', () => {
+    const source = require('node:fs').readFileSync(require('node:path').join(__dirname,'../index.js'),'utf8');
+    const line = source.split('\n').find(line=>line.includes('await loveVideo(message)'));
+    assert.ok(line);
+    assert.ok(!line.includes('adminConversation.clean'));
+    assert.ok(source.indexOf('await loveVideo(message)') < source.indexOf('await bri.handle(message)'));
 });
