@@ -135,3 +135,41 @@ test('a catalog start event requires playback progress on this recording or a na
     const [normal, error, ended] = await Promise.all([play('normal'),play('error'),play('end')]);
     assert.deepEqual([normal,error,ended], [3,1,1]);
 });
+
+
+test('multi checks node capabilities, distinguishes a cover and preserves cover artwork', async () => {
+    const music = new Music({}, {});
+    music.multiCatalog=true; music.catalogSources=['spotify','soundcloud']; music.legacyLocal=false; music.onlineLookups.gap=0;
+    const original={...recording,info:{...info,title:'Feel Good Inc.',artworkUrl:'https://example.com/gorillaz.jpg'}};
+    const cover={audiusId:'cover',title:'Feel Good Inc.',artist:'angelbaby',url:'https://audius.co/angelbaby/cover'};
+    music.online.search=async raw=>raw.includes('Gorillaz')?[]:[cover];
+    const requested=[];
+    music.lavaApi=()=>({async call(path){
+        requested.push(path);
+        if(path==='/v4/info')return {sourceManagers:['spotify']};
+        assert.match(decodeURIComponent(path),/spsearch:/);
+        return {loadType:'search',data:[original]};
+    }});
+    await assert.rejects(music.resolveVoice('Feel Good Inc.'),e=>e.message.includes('Gorillaz')&&e.message.includes('angelbaby'));
+    const result=await music.resolveVoice('Feel Good Inc. Gorillaz');
+    assert.equal(result.track.artist,'Gorillaz');
+    assert.equal(result.track.thumbnail,'https://example.com/gorillaz.jpg');
+    assert.ok(!requested.some(p=>p.includes('scsearch')));
+});
+test('multi keeps Audius working during a Lavalink outage and rejects unapproved links', async () => {
+    const music=new Music({},{});music.multiCatalog=true;music.catalogSources=['spotify'];music.legacyLocal=false;music.onlineLookups.gap=0;
+    const track={title:'Song',artist:'Artist',audiusId:'x',url:'https://audius.co/artist/song'};
+    music.online.search=async()=>[track];music.lavaApi=()=>{throw Error('offline');};
+    assert.equal((await music.resolveVoice('Song Artist')).track,track);
+    await assert.rejects(music.resolveVoice('https://soundcloud.com/artist/song'),/enlace/);
+});
+test('SoundCloud only searches when enabled and returns a complete exact track',async()=>{
+    const {searchCatalog,loadSoundcloud}=require('../src/lavalink-catalog');
+    const url='https://soundcloud.com/artist/song';
+    const data={encoded:'encoded',info:{sourceName:'soundcloud',identifier:'123',uri:url,title:'Song',author:'Artist',isStream:false,length:100000,artworkUrl:'https://example.com/cover.png'},pluginInfo:{}};
+    const api={async call(path){if(path==='/v4/info')return {sourceManagers:['soundcloud']};return path.includes('scsearch')?{loadType:'search',data:[data]}:{loadType:'track',data};}};
+    assert.equal((await searchCatalog(api,'Song Artist',['soundcloud']))[0].catalogSource,'soundcloud');
+    assert.equal((await loadSoundcloud(api,url)).thumbnail,'https://example.com/cover.png');
+    data.pluginInfo.isPreview=true;
+    assert.equal(await loadSoundcloud(api,url),null);
+});
