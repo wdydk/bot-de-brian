@@ -147,7 +147,7 @@ test('an empty library streams to a real Opus player, supports controls and isol
     assert.equal(first.resource.playStream.readableObjectMode, true);
     const panel = messages[0].embeds[0].toJSON();
     assert.equal(panel.url, link); assert.match(panel.description,/Audius/);
-    assert.ok(panel.fields.some(f=>f.value === row.user.name));
+    assert.equal(panel.description.split('\n')[0], row.user.name);
     const control = action => music.panelAction(ctx, 'tm:music:'+first.token+':'+action, {id:'panel'});
     ctx.channel={id:'c'};
     await control('pause'); assert.equal(player.state.status,'paused');
