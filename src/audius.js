@@ -14,6 +14,12 @@ function recordingCode(value) {
     return /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(code) ? code : null;
 }
 
+function artworkUrl(artwork) {
+    for (const value of [artwork?.['150x150'], artwork?.['480x480'], artwork?.['1000x1000']]) {
+        try { const u = new URL(value); if (u.protocol === 'https:' && !u.username && !u.password && !u.port) return u.href; } catch {}
+    }
+    return undefined;
+}
 function publicTrack(row) {
     if (!row || !trackId.test(row.id || '') || typeof row.title !== 'string' || !row.title.trim() ||
         row.is_streamable !== true || row.is_available !== true || row.access?.stream !== true ||
@@ -22,7 +28,8 @@ function publicTrack(row) {
     const link = parseAudiusLink('https://audius.co' + row.permalink);
     if (!link) return null;
     return { audiusId: row.id, title: row.title.trim().slice(0, 200), artist: String(row.user?.name || '').slice(0, 120),
-        duration: row.duration, url: link.url, isrc: recordingCode(row.isrc) };
+        duration: row.duration, url: link.url, isrc: recordingCode(row.isrc),
+        thumbnail: artworkUrl(row.artwork) };
 }
 
 function unique(tracks) {
@@ -117,12 +124,15 @@ class Audius {
         const codes = new Set((data?.results?.bindings || []).map(b => recordingCode(b.isrc?.value)).filter(Boolean));
         return codes.size === 1 ? this.byCode([...codes][0]) : null;
     }
+    async search(raw) {
+        const rows = await this.list('/tracks/search', { query: raw, limit: '20' });
+        return localTrackMatches(rows.map(publicTrack).filter(Boolean), raw);
+    }
     async lookup({ audius, ref, raw }) {
         try {
             if (audius) return await this.byLink(audius);
             if (ref) return await this.spotify(ref);
-            const rows = await this.list('/tracks/search', { query: raw, limit: '20' });
-            return unique(localTrackMatches(rows.map(publicTrack).filter(Boolean), raw));
+            return unique(await this.search(raw));
         } catch (error) {
             if (error instanceof UserError) throw error;
             throw new UserError('No pude consultar el catálogo de música en este momento. Vuelve a pegar el enlace en unos segundos.');
