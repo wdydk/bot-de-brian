@@ -2,17 +2,26 @@
 const {UserError,Serial,ExpiringCache}=require('./core');
 const {P}=require('./permissions');
 const {ChannelType,WebhookType}=require('discord.js');
-const words=new Map(Object.entries({hola:'ola',adiós:'adio',adios:'adio',que:'ke',qué:'ke',porque:'porke',porqué:'porke',bueno:'weno',buena:'wena',buenas:'wenas',buenos:'wenos',también:'tmb',tambien:'tmb',gracias:'grasias',quiero:'kiero',mucho:'muxo',mucha:'muxa',muchos:'muxos',muchas:'muxas',estoy:'toy',estás:'tas',estas:'tas',estamos:'tamos',verdad:'verda',sí:'si',hacer:'aser',hace:'ase',haciendo:'asiendo',hecho:'echo',haré:'are',ahora:'aora',pues:'pos',como:'komo',cómo:'komo',algo:'argo',para:'pa',nada:'nda',voy:'voi',vengo:'bengo',ver:'ber',veo:'beo',haber:'aber',ahh:'aah',jajaja:'jajsja'}));
+const extremeWords=Object.freeze({"lo":"llo","la":"lla","los":"llos","las":"llas","el":"ell","ella":"eya","él":"el","ellos":"eyos","ellas":"eyas","yo":"llo","tú":"tu","tu":"tuu","me":"meh","mi":"mii","mí":"mii","te":"the","se":"she","sé":"she","si":"shi","sí":"shi","no":"ño","y":"i","o":"oh","a":"ah","e":"eh","u":"uh","en":"enn","de":"dee","del":"dell","un":"unn","una":"unna","es":"ez","era":"hera","eres":"erez","son":"zon","soy":"zoi","ser":"zer","sea":"zea","está":"ta","esta":"ta","eso":"ezo","esto":"ezto","ese":"eze","así":"azi","asi":"azi","pero":"pedo","bien":"vien","mal":"mall","muy":"mui","más":"maz","mas":"maz","menos":"menoz","con":"kon","sin":"zin","por":"poh","para":"pa","como":"komo","cómo":"komo","que":"ke","qué":"ke","porque":"porke","porqué":"porke","cuando":"kuando","cuándo":"kuando","donde":"dondhe","dónde":"dondhe","quien":"kien","quién":"kien","cual":"kual","cuál":"kual","cuanto":"kuanto","cuánto":"kuanto","hola":"ola","adiós":"adioz","adios":"adioz","bueno":"weno","buena":"wena","buenas":"wenaz","buenos":"wenoz","también":"tmbn","tambien":"tmbn","gracias":"grasiaz","quiero":"kiero","mucho":"muxo","mucha":"muxa","muchos":"muxoz","muchas":"muxaz","estoy":"toy","estás":"taz","estas":"taz","estamos":"tamoz","verdad":"berda","hacer":"azer","hace":"aze","haces":"azez","haciendo":"aziendo","hecho":"exo","haré":"are","ahora":"aora","pues":"pos","algo":"argo","nada":"ndah","voy":"voi","vengo":"bengo","ver":"ber","veo":"beo","haber":"aber","ahh":"aah","jajaja":"jajsja","mmm":"mmmm","di":"dii","dime":"dimhe","digo":"digoh","dijo":"dijoh","todo":"todoh","todos":"todoz","toda":"todah","todas":"todaz","tengo":"tengoh","tienes":"tienez","tiene":"tienhe","puedo":"puedoh","puede":"puedhe","puedes":"puedez","podemos":"podemoz","sabe":"zabe","sabes":"zabez","saber":"zaver","siento":"ziento","gusta":"guzta","gusto":"guzto","gente":"jente","amigo":"hamigo","amiga":"hamiga","amigos":"hamigoz","amigas":"hamigaz","bro":"vro","we":"ue","wey":"uei","ok":"oki","okay":"okai","vale":"bale","vamos":"bamoz","vaya":"baia","jugar":"jugah","juego":"juegoh","juegos":"juegoz","cosa":"koza","cosas":"kozaz","casa":"kaza","trabajo":"travajo","mensaje":"menzaje","mensajes":"menzajez","ortografía":"hortografia","ortografia":"hortografia","palabra":"palavrah","palabras":"palavraz","extrema":"ekstremha","extremo":"ekstremo","mañana":"mañaana","noche":"noxe","día":"diaa","dia":"diaa","hoy":"oi","ayer":"aier","aquí":"aki","aqui":"aki","ahí":"ai","ahi":"ai","allá":"aya","alla":"aya","ya":"ia","siempre":"ziempre","nunca":"nunka","mejor":"mejoh","pendejo":"pendejoh","pendeja":"pendejah","mierda":"mierdhah","joder":"jodeh","jaja":"jajs","xd":"xddd","lol":"loll","fuck":"fuk","hello":"helo"});
+function extremeWord(word){
+ const lower=word.toLowerCase().normalize('NFC');
+ // Leave scripts other than Latin alone; preserve the meaning of non-Spanish text as much as possible.
+ if(!/^[\p{Script=Latin}\p{M}]+$/u.test(lower))return word;
+ let out=Object.hasOwn(extremeWords,lower)?extremeWords[lower]:lower.normalize('NFD').replace(/(n)\u0303/gu,'ñ').replace(/\p{M}/gu,'')
+  .replace(/^h(?=[aeiou])/u,'')
+  .replace(/ch|ll|qu(?=[ei])|gu(?=[ei])|[cbvszgy]/gu,(m,offset,s)=>({ch:'x',ll:'y',qu:'k',gu:'g',c:/[ei]/u.test(s[offset+1]||'')?'z':'k',b:'v',v:'b',s:'z',z:'s',g:/[ei]/u.test(s[offset+1]||'')?'j':'g',y:'ll'}[m]))
+  .replace(/r$/u,'h');
+ // Every ordinary Latin word receives an alteration, including words that lack a phonetic substitution.
+ if(!out||out===lower){const vowel=/[aeiou]/u.exec(lower);out=vowel?lower.slice(0,vowel.index)+vowel[0]+lower.slice(vowel.index):lower+lower.at(-1);}
+ // Keep the first capital if the author used it; don't introduce new words or change the intended meaning.
+ return /^\p{Lu}/u.test(word)?out[0].toUpperCase()+out.slice(1):out;
+}
 // Preserve Discord mentions, emoji, timestamps, URLs, markdown code and spoiler content.
 const protectedText=/(?:<@!?\d+>|<@&\d+>|<#\d+>|<a?:\w+:\d+>|<t:\d+(?::[tTdDfFR])?>|<\/[^>]+:\d+>|@everyone\b|@here\b|https?:\/\/[^\s<>]+|discord\.gg\/[^\s<>]+|\x60{3}[\s\S]*?\x60{3}|\x60[^\x60]*\x60|\|\|[\s\S]*?\|\|)/giu;
 function transform(value){
  const source=String(value);
  let result='',last=0;
- const plain=s=>s.replace(/\p{L}+/gu,w=>{
-  const lower=w.toLowerCase();
-  if(words.has(lower))return words.get(lower);
-  return lower.normalize('NFD').replace(/\p{M}/gu,'').replace(/^h(?=[aeiou])/u,'').replace(/qu(?=[ei])/gu,'k').replace(/c(?=[ei])/gu,'s').replace(/v/gu,'b').replace(/ll/gu,'y');
- });
+ const plain=s=>s.replace(/[\p{L}\p{M}]+/gu,extremeWord);
  for(const match of source.matchAll(protectedText)){result+=plain(source.slice(last,match.index))+match[0];last=match.index+match[0].length;}
  return result+plain(source.slice(last));
 }
@@ -82,7 +91,7 @@ class BriMode{
   }
   const users={...cfg.briUsers};if(mode==='on')users[id]=true;else delete users[id];
   this.store.patchGuild(ctx.guild.id,{briUsers:users});
-  return mode==='on'?'Modo Bri activado. Timmy reemplazará tus mensajes de texto con tu foto y apodo, incluso si no cambia la ortografía. Usa >bri off para desactivarlo.':'Modo Bri desactivado.';
+  return mode==='on'?'Modo Bri activado. Timmy reemplazará tus mensajes de texto con tu foto y apodo, con ortografía extrema en todas las palabras de texto normal. Usa >bri off para desactivarlo.':'Modo Bri desactivado.';
  }
  async handle(m){
   if(!eligible(m)||!this.enabled(m.guild.id,m.channel.id,m.author.id))return false;
