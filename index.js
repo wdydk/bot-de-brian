@@ -657,7 +657,7 @@ function buildBot({ store, client, ai } = {}) {
     add('speechbubble','Crea un globo de diálogo transparente sobre una imagen','>speechbubble (adjunta o responde a una imagen)',{guild:false,category:'Utilidades',params:[{type:11,name:'archivo',description:'Imagen para el globo de diálogo',required:true}]},(ctx,args)=>mediaCenter.command(ctx,'speechbubble',args));
     add('mt','Convierte un mensaje original en un meme con avatar y apodo del autor','>mt (responde al mensaje original)',{category:'Utilidades',params:[textParam('mensaje','ID del mensaje original en este canal')]},(ctx,args)=>mediaCenter.meme(ctx,args));
     add('gif','Convierte una imagen o video a GIF con efectos','>gif [efecto] [segundos] (adjunta o responde a un archivo)',{guild:false,category:'Utilidades',params:mediaTools.options},(ctx,args)=>mediaCenter.command(ctx,'gif',args));
-    add('media','Convierte y comprime imágenes y videos, crea stickers o quita fondos uniformes','>media gif|mp4|sticker|compress|background|speechbubble [efecto o color] [segundos]',{guild:false,category:'Utilidades',params:mediaTools.mediaOptions},(ctx,args)=>mediaCenter.command(ctx,'media',args));
+    add('media','Edita imágenes y videos, crea GIF y stickers, y ajusta fondos','>media gif|mp4|sticker|compress|background|speechbubble [efecto o color] [segundos]',{guild:false,category:'Utilidades',params:mediaTools.mediaOptions},(ctx,args)=>mediaCenter.command(ctx,'media',args));
     add('color','Consulta un color aleatorio, de usuario, rol o hexadecimal','>color [@usuario | @rol | #hex]',{category:'Utilidades'},async(ctx,args)=>{
         const input=args[0];let value=randomInt(0x1000000),label='Color aleatorio';
         if(args.length>1)throw new UserError('Elige solo un color, usuario o rol.');
@@ -1116,7 +1116,7 @@ function buildBot({ store, client, ai } = {}) {
         await tickets.panel(ctx.channel, ctx.member);
         await ctx.reply('Panel de tickets listo. Los miembros pueden usar >ticket para encontrarlo.');
     });
-    add('ticket', 'Indica dónde abrir tu ticket', '>ticket', { category: 'Tickets', private: true, aliases: ['tickets'] }, async ctx => {
+    add('ticket', 'Consulta el panel de soporte', '>ticket', { category: 'Tickets', private: true, aliases: ['tickets'] }, async ctx => {
         const c = store.guild(ctx.guild.id);
         if (!c.ticketPanelChannel || !c.ticketPanelMessage) return ctx.reply('El equipo todavía no ha publicado el panel de soporte de este servidor. Pídeles que lo configuren.');
         const channel = await ctx.guild.channels.fetch(c.ticketPanelChannel).catch(() => null);
