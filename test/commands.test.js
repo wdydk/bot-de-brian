@@ -58,6 +58,22 @@ test('menú slash completo con permisos por acción y nombres válidos', async t
     assert.deepEqual(tournament[0].choices.map(c=>c.value),['torneo','score']);
     assert.equal(tournament[1].choices.length,9);
     assert.equal(defs.find(d=>d.name==='ticketsetup').options[0].type,7);
+    // Discovery metadata changes must preserve command routing and all option values.
+    const media=defs.find(d=>d.name==='media');
+    assert.equal(media.description,'Edita imágenes y videos, crea GIF y stickers, y ajusta fondos');
+    assert.deepEqual(media.options.map(o=>o.name),['accion','archivo','efecto','segundos','fondo']);
+    assert.deepEqual(media.options[0].choices.map(c=>c.value),['gif','mp4','sticker','compress','background','speechbubble']);
+    assert.equal(media.options[1].type,11);
+    assert.deepEqual(media.options[2].choices.map(c=>c.value),['normal','shake','zoom','rotate','bounce','flash','reverse']);
+    assert.deepEqual(media.options[4].choices.map(c=>c.value),['auto','white','black','green','blue']);
+    assert.equal(media.options[4].choices.find(c=>c.value==='black').name,'Oscuro (#000000)');
+    assert.deepEqual(media.contexts,[0,1]);
+    const ticket=defs.find(d=>d.name==='ticket');
+    assert.equal(ticket.description,'Consulta el panel de soporte');
+    assert.deepEqual(ticket.options,[]);
+    assert.deepEqual(ticket.contexts,[0]);
+    assert.ok(app.definitions.find(d=>d.name==='ticket').aliases.includes('tickets'));
+    assert.equal(ticket.default_member_permissions,null);
     assert.ok(!defs.some(d=>d.name==='play'||d.name==='djrole'));
     assert.equal(defs.some(d => d.name === 'lavalinkdiag'), false);
     assert.ok(app.definitions.find(d => d.name === 'musicdiag').aliases.includes('lavalinkdiag'));

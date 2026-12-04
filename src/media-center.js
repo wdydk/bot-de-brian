@@ -9,7 +9,7 @@ const operations={gif:'Convertir a GIF',mp4:'Convertir a MP4',sticker:'Sticker P
 const fail=s=>{throw new UserError(s);};
 const choice=(name,description,values,required=false)=>({type:3,name,description,required,choices:Object.entries(values).map(([value,name])=>({name,value}))});
 const options=[{type:11,name:'archivo',description:'Adjunta una imagen o un video',required:true},choice('efecto','Efecto del GIF',effects),{type:4,name:'segundos',description:'Duración máxima (1–10 segundos)',required:false,min_value:1,max_value:10}];
-const mediaOptions=[choice('accion','Operación multimedia',operations,true),...options.map(o=>({...o})),choice('fondo','Color de fondo uniforme (opcional)',{auto:'Automático',white:'Blanco',black:'Negro',green:'Verde',blue:'Azul'})];
+const mediaOptions=[choice('accion','Operación multimedia',operations,true),...options.map(o=>({...o})),choice('fondo','Color de fondo uniforme (opcional)',{auto:'Automático',white:'Blanco',black:'Oscuro (#000000)',green:'Verde',blue:'Azul'})];
 function request(text,botId,{addressRequired=true}={}){
  let s=String(text||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
  const mention=botId&&new RegExp('^<@!?'+botId+'>[\\s,:!?]*','u');
