@@ -83,20 +83,9 @@ function ownerConfirmPage(session, configured, pending, name) {
     const labels={leave:'Abandonar servidor',block:'Abandonar y bloquear',unblock:'Desbloquear servidor'};
     return layout('Confirmación privada','<section class="plain"><h1>'+labels[pending.action]+'</h1><p>'+escape(name)+' · <code>'+escape(pending.guild)+'</code></p><p>Confirma escribiendo el ID exacto del servidor. La solicitud caduca en dos minutos y solo se puede usar una vez.</p><form method="post" action="/owner"><input type="hidden" name="csrf" value="'+escape(session.csrf)+'"><input type="hidden" name="nonce" value="'+escape(pending.nonce)+'"><label>ID del servidor<input name="confirmation" required autocomplete="off" inputmode="numeric"></label><button class="button" name="action" value="confirm">Confirmar acción</button></form><a class="button" href="/owner">Cancelar</a></section>',session,configured);
 }
-function inviteURL(env, guildId) {
-    if (!id(env.DISCORD_CLIENT_ID)) return null;
-    // Basic permissions only by default; server owners can grant more for enabled modules.
-    const basic = P.ViewChannel | P.SendMessages | P.ReadMessageHistory | P.EmbedLinks | P.AttachFiles;
-    const raw = env.DISCORD_INVITE_PERMISSIONS;
-    let permissions = basic;
-    if (raw !== undefined) {
-        if (!/^\d{1,20}$/.test(raw)) return null;
-        permissions = BigInt(raw);
-        if (permissions > (1n << 64n) - 1n || (permissions & P.Administrator) !== 0n) return null;
-    }
-    const url = new URL('https://discord.com/oauth2/authorize');
-    url.search = new URLSearchParams({ client_id: env.DISCORD_CLIENT_ID, scope: 'bot applications.commands', permissions: permissions.toString(), integration_type: '0', ...(id(guildId) ? { guild_id: guildId, disable_guild_select: 'true' } : {}) }).toString();
-    return url.toString();
+function inviteURL() {
+    // Official Timmy Max server installation link, explicitly selected by the operator.
+    return 'https://discord.com/oauth2/authorize?client_id=1422829801995243520&permissions=8&integration_type=0&scope=bot';
 }
 function landing(configured, client, canInvite, session, demo) {
     const stats = publicStats(client);

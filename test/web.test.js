@@ -301,7 +301,7 @@ test('Boosts permite retomar el mismo formulario tras caducar la sesión y guard
     assert.equal(saved.revision, 1);
 });
 
-test('public homepage has live aggregate counts and a safe Discord invite', async t => {
+test('public homepage has live aggregate counts and the official Timmy Discord invite', async t => {
     const h = await harness(t);
     const page = await (await h.request('/')).text();
     assert.match(page, /Agregar a Discord/);
@@ -312,11 +312,14 @@ test('public homepage has live aggregate counts and a safe Discord invite', asyn
     assert.equal(invite.status,303);
     const target = new URL(invite.headers.get('location'));
     assert.equal(target.origin,'https://discord.com');
-    assert.equal(target.searchParams.get('scope'),'bot applications.commands');
-    assert.equal(BigInt(target.searchParams.get('permissions')) & P.Administrator,0n);
+    assert.equal(invite.headers.get('location'),'https://discord.com/oauth2/authorize?client_id=1422829801995243520&permissions=8&integration_type=0&scope=bot');
+    assert.equal(target.searchParams.get('scope'),'bot');
+    assert.equal(BigInt(target.searchParams.get('permissions')),P.Administrator);
     const {cookie}=await h.login();
     const servers=await (await h.request('/servers',cookie)).text();
     assert.match(servers,/43 miembros/);
+    assert.match(servers,/href="\/invite"/);
+    assert.equal((await h.request('/invite',cookie)).headers.get('location'),invite.headers.get('location'));
     assert.match(servers,/Abrir panel/);
     assert.doesNotMatch(servers,/Servidor B/);
     h.store.guild(A).verificationTickets = { a: {status:'pendiente'}, b:{status:'aprobada'}, c:{status:'denegada'}, d:{status:'aprobando'} };
