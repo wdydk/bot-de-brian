@@ -202,7 +202,7 @@ test('a single shared link reaches the play handler once in the music channel', 
 });
 
 const grouped=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole']);
-const musicGrouped=new Set(['play','join','stop','skip','pause','resume','shuffle','volume','loop','queue','nowplaying','djrole']);
+const musicGrouped=new Set(['play','join','stop','skip','pause','resume','shuffle','volume','bass','slowed','loop','queue','nowplaying','djrole']);
 const inputs={
     stealemoji:['prueba'],stealsticker:['prueba'],serverpro:['check'],gif:['normal','1'],media:['sticker'],speechbubble:[],mt:[],
     help:['play'],official:['plan'],levelmessage:['view'],boostmessage:['view'],ask:['¿Qué es una playlist?'],
@@ -220,7 +220,7 @@ const inputs={
     play:[SPOTIFY],volume:['25'],loop:['off']
 };
 const prefixForms={access:'fakepermissions list',giveaway:'<#'+CHANNEL+'> hours: 5 prize: premio winners: 1'};
-const musicOrder=['join','spotify','play','queue','nowplaying','pause','resume','volume','loop','shuffle','skip','audiotest','stop','musicdiag'];
+const musicOrder=['join','spotify','play','queue','nowplaying','pause','resume','volume','bass','slowed','loop','shuffle','skip','audiotest','stop','musicdiag'];
 for(const surface of ['prefix','slash']){
     test('ejecuta el catálogo completo por '+surface+' con los transportes de prueba',async t=>{
         const config={WEB_BASE_URL:'https://timmy.example',WEB_ENABLED:'true',DISCORD_CLIENT_ID:BOT,DISCORD_CLIENT_SECRET:'test',

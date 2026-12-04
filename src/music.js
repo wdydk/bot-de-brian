@@ -12,6 +12,7 @@ const { MusicCatalog } = require('./music-catalog');
 const { TrackCache } = require('./music-track-cache');
 const { RemoteLookupGate } = require('./music-lookup-gate');
 const { parseControl, assertCurrentPanel, nextVolume, nextLoop, playerPayload } = require('./music-player');
+const {nextEffects,lavaFilters,ffmpegFilters,effectLabel}=require('./music-effects');
 const { UserError, Serial, cut } = require('./core');
 const { P } = require('./permissions');
 const { classify,unavailableReason,message:audioMessage,typed,MusicSafety,AudioLibrary,errorSource,sourced }=require('./music-safety');
@@ -247,7 +248,7 @@ class Music {
             s.current=current;
             this.recordPlayback(s,track,'starting');
             try{
-                await s.connection.play(track,current.token,s.volume);
+                await s.connection.play(track,current.token,s.volume,s.effects?lavaFilters(s.effects):undefined);
                 if(current.failure)throw current.failure;
                 s.player.state.status='playing';
                 this.recordPlayback(s,track,'started');
@@ -414,7 +415,7 @@ class Music {
                         if (current.stopped) { current.input.destroy(); return; }
                     }
                     const ffmpeg = spawn(FFMPEG, ['-hide_banner','-loglevel','error','-nostdin','-protocol_whitelist',entry ? 'file,pipe' : 'pipe',
-                        '-f',entry?.format || 'mp3','-i',entry?.file || 'pipe:0','-t','1800','-vn','-f','s16le','-ar','48000','-ac','2','pipe:1'],
+                        '-f',entry?.format || 'mp3','-i',entry?.file || 'pipe:0','-t','1800','-vn',...ffmpegFilters(s.effects),'-f','s16le','-ar','48000','-ac','2','pipe:1'],
                         {windowsHide:true,stdio:[entry ? 'ignore' : 'pipe','pipe','pipe']});
                     current.children = [ffmpeg];
                     ffmpeg.stderr.resume();
@@ -644,6 +645,13 @@ class Music {
             }
             if (action === 'stop') { if(this.isPinned(s)){s.autoPaused=true;s.queue=[];s.remoteQueueHeld=false;s.loop='off';await this.retirePanel(s,s.current,'stop');this._cleanup(s.current);s.current=null;s.player.stop(true);return 'Reproducción detenida.';}this._destroy(s);return 'Reproducción detenida.'; }
             if (action === 'volume') { if(!Number.isInteger(value)||value<0||value>100)throw new UserError('Volumen de 0 a 100.'); const next=value/100; if(s.current&&s.backend==='lavalink'){await s.connection.patch({volume:value});} else if(s.current){if(!s.current.resource?.volume)throw new UserError('La pista aún no tiene un control de volumen activo.');s.current.resource.volume.setVolume(next);} s.volume=next; await this.refreshPanel(s); return 'Volumen: '+Math.round(s.volume*100)+'%.'; }
+            if (action === 'bass'||action==='slowed') {
+                const next=nextEffects(s.effects,action,value);
+                if(s.backend==='lavalink')await s.connection.patch({filters:lavaFilters(next)});
+                s.effects=next;
+                await this.refreshPanel(s);
+                return effectLabel(next)+(s.backend!=='lavalink'&&s.current?' · Se aplicará desde la siguiente pista (motor local).':'.');
+            }
             if (action === 'loop') { s.loop = value; await this.refreshPanel(s); return 'Repetición: '+({off:'desactivada',song:'canción',queue:'cola'})[value]+'.'; }
             if (action === 'shuffle') {
                 for (let i = s.queue.length - 1; i > 0; i--) {

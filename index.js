@@ -1172,6 +1172,10 @@ function buildBot({ store, client, ai } = {}) {
     add('volume', 'Ajusta el volumen de 0 a 100', '>volume <0-100>', { ...musicOptions, aliases: ['vol'], params: [numParam('porcentaje', 'Volumen', 0, 100)] }, async (ctx, args) => {
         const n = integer(args[0], 0, 100); const result=await music.action(ctx, 'volume', n); await ctx.reply(result || `Volumen: ${n}%.`);
     });
+    for(const name of ['bass','slowed'])add(name,name==='bass'?'Refuerza los graves':'Reduce velocidad y tono',name==='bass'?'>bass [on|off|0-12]':'>slowed [on|off|0.65-1]',{...musicOptions,params:[textParam('modo','on, off o intensidad',false)]},async(ctx,args)=>{
+        if(args.length>1)throw new UserError('Usa >'+name+' con un solo valor.');
+        await ctx.reply(await music.action(ctx,name,args[0]));
+    });
     add('loop', 'Cambia el modo de repetición', '>loop off|song|queue', { ...musicOptions, params: [textParam('modo', 'off, song o queue')] }, async (ctx, args) => {
         if (!['off', 'song', 'queue'].includes(args[0])) throw new UserError('Usa off, song o queue.');
         await music.action(ctx, 'loop', args[0]); await ctx.reply(`Repetición: ${args[0]}.`);
@@ -1196,7 +1200,7 @@ function buildBot({ store, client, ai } = {}) {
     });
 
     const serverSubcommands=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole']);
-    const musicSubcommands={play:'play',join:'join',stop:'stop',skip:'skip',pause:'pause',resume:'resume',shuffle:'shuffle',volume:'volume',loop:'loop',queue:'queue',nowplaying:'nowplaying',dj:'djrole'};
+    const musicSubcommands={play:'play',join:'join',stop:'stop',skip:'skip',pause:'pause',resume:'resume',shuffle:'shuffle',volume:'volume',bass:'bass',slowed:'slowed',loop:'loop',queue:'queue',nowplaying:'nowplaying',dj:'djrole'};
     const musicGrouped=new Set(Object.values(musicSubcommands));
     const tsbMenu=createTsbMenu({store,competitive,makeContext});
     const tournamentSubcommands=[
@@ -1362,7 +1366,7 @@ function buildBot({ store, client, ai } = {}) {
                 const ctx = await makeContext(message);
                 ctx.rawArgs = message.content.slice(prefix.length).trim().replace(/^\S+\s*/, '');
                 // Prefix-only creator preference: the slash catalog is already at its 100-command limit.
-                if (name === 'ticketextra') return await extraTickets.start(ctx);
+                if (name === 'ticketextra') return args[0]==='actualizar'?await extraTickets.refresh(ctx):await extraTickets.start(ctx);
                 if (name === 'bri') {
                     if(args.length>2)throw new UserError('Usa >bri on|off|status [@usuario], o responde a un mensaje.');
                     if(ctx.guild&&(tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]))throw new UserError('Bri solo funciona en canales normales, fuera de tickets y verificación.');

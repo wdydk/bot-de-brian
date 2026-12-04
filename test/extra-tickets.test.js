@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {questions,request,panelPayload,form}=require('../src/extra-tickets');
+const {questions,request,panelPayload,form,reasons,ExtraTickets}=require('../src/extra-tickets');
 const {Tickets}=require('../src/tickets');
 const {canShow}=require('../src/access');
 const {P}=require('../src/permissions');
@@ -42,4 +42,19 @@ test('extra ticket staff cannot inherit the normal support role or ManageChannel
   assert.equal(canShow({name:'transcript'},{guild,member:m,user:{id:m.id}},ticket),true);
  }
  assert.equal(Tickets.prototype.staff(member('normal',['normal']),cfg,{}),true);
+});
+
+test('ticket select menu includes custom reasons and selected color',()=>{
+ const p=panelPayload(id,{...d,reasons:['Reporte','Soporte'],style:'elegant',color:'green'});
+ const menu=p.components[0].toJSON().components[0];
+ assert.equal(menu.type,3);
+ assert.equal(menu.placeholder,'Selecciona el motivo');
+ assert.deepEqual(menu.options.map(o=>o.label),['Reporte','Soporte']);
+ assert.equal(p.embeds[0].color,0x57f287);
+ assert.equal(form(id,{...d,reasons:['Reporte','Soporte']},1).toJSON().custom_id,'tm:extra:form:'+id+':1');
+ assert.deepEqual(reasons('','Reportes'),['Reportes']);
+ assert.throws(()=>reasons('Soporte\nsoporte','X'));
+ const studio=new ExtraTickets({},{}),draft={...d,reasons:['Soporte'],color:'green',style:'elegant'};
+ assert.ok(studio.view(id,draft).components.length<=5);
+ assert.equal(studio.designView(id,draft).components[0].toJSON().components[0].disabled,true);
 });

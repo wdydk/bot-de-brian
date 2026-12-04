@@ -129,9 +129,9 @@ class LavaVoice {
     }
     path(){return '/v4/sessions/'+encodeURIComponent(this.sessionId)+'/players/'+encodeURIComponent(this.guild.id);}
     patch(body){if(this.closed||!this.sessionId)throw new UserError('La sesión Lavalink ya no está conectada.');return this.api.call(this.path(),'PATCH',body);}
-    async play(track,token,volume) {
+    async play(track,token,volume,filters) {
         this.token=token;this.started=false;this.failed=false;this.finished=false;
-        await this.patch({track:{encoded:track.lavaEncoded,userData:{timmyToken:token}},paused:false,volume:Math.round(volume*100),...(track.lavaTest?{endTime:5000}:{})});
+        await this.patch({track:{encoded:track.lavaEncoded,userData:{timmyToken:token}},paused:false,volume:Math.round(volume*100),...(filters?{filters}:{}),...(track.lavaTest?{endTime:5000}:{})});
         await this.wait(()=>this.started||this.failed,15000);
         // A mirrored recording may emit TrackStart before its audio source opens.
         if (track.lavaCatalog && !this.failed) {

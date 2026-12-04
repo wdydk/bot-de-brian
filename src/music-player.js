@@ -1,6 +1,7 @@
 'use strict';
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } = require('discord.js');
 const { UserError } = require('./core');
+const {effectLabel}=require('./music-effects');
 
 const actions = new Set(['pause','resume','skip','stop','down','up','shuffle','loop','queue']);
 function parseControl(id) {
@@ -41,6 +42,7 @@ function playerPayload(session, current, ended = false) {
         .addFields(
             { name:'Volumen',value:volume+'%',inline:true },
             { name:'Cola / Loop',value:String(session.queue.filter(x=>!x.page).length)+(session.remoteQueueHeld?' · Retenida':'')+' · '+(({off:'Off',song:'Pista',queue:'Cola'})[session.loop] || 'Off'),inline:true });
+    if(session.effects&&(session.effects.bass||session.effects.slowed!==1))e.addFields({name:'Efectos'+(session.backend!=='lavalink'?' (próxima pista)':''),value:effectLabel(session.effects),inline:false});
     if (t.url && !t.local) e.setURL(t.url);
     try { const u = new URL(t.thumbnail || t.cover); if (u.protocol === 'https:' && !u.username && !u.password && !u.port) e.setThumbnail(u.href); } catch {}
     if (ended) return {embeds:[e],components:[],allowedMentions:{parse:[]}};
