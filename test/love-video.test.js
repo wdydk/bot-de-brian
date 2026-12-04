@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { matchesLove, createLoveVideo } = require('../src/love-video');
+const { matchesLove, matchesMujer, createLoveVideo } = require('../src/love-video');
 test('love phrases are case-insensitive and respect word boundaries', () => {
     for (const text of ['I love','i love','ilove','ilv','ILV','I LOVE you','Timmy ilove','<@123> i love','wow, ilove!','i   love']) assert.equal(matchesLove(text), true, text);
     for (const text of ['olive','ilover','xilv','ilv2','i lovely','https://example.com/ilv','\x60ilv\x60','']) assert.equal(matchesLove(text), false, text);
@@ -34,4 +34,22 @@ test('message route does not exclude direct addresses', () => {
     assert.ok(line);
     assert.ok(!line.includes('adminConversation.clean'));
     assert.ok(source.indexOf('await loveVideo(message)') < source.indexOf('await bri.handle(message)'));
+});
+
+test('mujer matches a whole word in any position, regardless of case', () => {
+    for (const text of ['mujer','soy mujer','mujer soy yo','MUJER','hola, mujer!','¿mujer?']) assert.equal(matchesMujer(text), true, text);
+    for (const text of ['mujeres','mujeriego','supermujer','mujer2','']) assert.equal(matchesMujer(text), false, text);
+});
+test('mujer replies with the GIF, without pinging or replying to bots', async () => {
+    const sent = [];
+    const respond = createLoveVideo({stat:async()=>{throw Error('should not read love video');}});
+    const msg = {guild:{id:'g'},channel:{id:'c'},author:{bot:false},content:'soy mujer',reply:async payload=>sent.push(payload)};
+    assert.equal(await respond(msg),true);
+    assert.equal(sent[0].embeds[0].image.url,'https://cdn.discordapp.com/attachments/1397339926114336769/1549061231829328072/caption.57cd4dea.gif');
+    assert.equal(sent[0].allowedMentions.repliedUser,false);
+    assert.equal(await respond({...msg,content:'mujer soy yo'}),true);
+    assert.equal(sent.length,2);
+    assert.equal(await respond({...msg,author:{bot:true}}),false);
+    assert.equal(await respond({...msg,webhookId:'w'}),false);
+    assert.equal(sent.length,2);
 });
