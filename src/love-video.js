@@ -9,9 +9,23 @@ function matchesLove(content) {
     const visible = String(content || '').replace(/\x60{3}[\s\S]*?\x60{3}|\x60[^\x60]*\x60|https?:\/\/\S+/gu, ' ');
     return trigger.test(visible);
 }
+const mujerGif = 'https://cdn.discordapp.com/attachments/1397339926114336769/1549061231829328072/caption.57cd4dea.gif';
+const mujerTrigger = /(?<![\p{L}\p{M}\p{N}_])mujer(?![\p{L}\p{M}\p{N}_])/iu;
+function matchesMujer(content) {
+    return mujerTrigger.test(String(content || ''));
+}
 function createLoveVideo({ file = videoPath, fallback = file === videoPath ? originalVideoPath : null, stat = fs.stat, cooldown = new ExpiringCache(20000, 5000) } = {}) {
     return async function respond(message) {
-        if (!message.guild || message.author?.bot || message.webhookId || !matchesLove(message.content)) return false;
+        if (!message.guild || message.author?.bot || message.webhookId) return false;
+        if (matchesMujer(message.content)) {
+            try {
+                await message.reply({ embeds: [{ image: { url: mujerGif } }], allowedMentions: { parse: [], repliedUser: false } });
+            } catch (error) {
+                console.warn('[MUJER GIF]', error.code || 'send failed');
+            }
+            return true;
+        }
+        if (!matchesLove(message.content)) return false;
         const key = message.guild.id + ':' + message.channel.id;
         if (cooldown.get(key)) return true;
         cooldown.set(key, true);
@@ -35,4 +49,4 @@ function createLoveVideo({ file = videoPath, fallback = file === videoPath ? ori
         }
     };
 }
-module.exports = { matchesLove, createLoveVideo };
+module.exports = { matchesLove, matchesMujer, createLoveVideo };
