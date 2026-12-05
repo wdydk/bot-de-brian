@@ -223,3 +223,35 @@ test('Playlist authorization uses owner-only PKCE, keeps published tracks and di
   assert.equal(db.read('pool')[0].title,'Imported')
 })
 
+
+test('Timmy follows only the existing configured sensei at startup, without touching human follows',()=>{
+  const db=connect(':memory:',pool)
+  try {
+    user(db,a);user(db,b)
+    db.run('INSERT INTO follows VALUES(?,?)','timmy',b)
+    db.run('INSERT INTO follows VALUES(?,?)',b,'timmy')
+    site(db,env,noNetwork)
+    site(db,env,noNetwork)
+    assert.deepEqual(db.all('SELECT target FROM follows WHERE user=?','timmy').map(x=>x.target),[a])
+    assert.equal(db.get('SELECT count(*) n FROM follows WHERE user=? AND target=?',b,'timmy').n,1)
+  }finally{db.close()}
+})
+test('Timmy follows the configured Discord account on first login, never other accounts',async t=>{
+  let account=b
+  const {call,db}=await setup(t,async url=>url.endsWith('/token')?Response.json({access_token:'test'}):Response.json({id:account,username:'test',global_name:'Test',avatar:null}))
+  async function signIn(){
+    const res=await call('/auth/discord')
+    const state=new URL(res.headers.get('location')).searchParams.get('state')
+    const logged=await call('/auth/discord/callback?code=test&state='+state,cookie(res))
+    assert.equal(logged.headers.get('location'),'/')
+    return cookie(logged)
+  }
+  await signIn()
+  assert.equal(db.get('SELECT count(*) n FROM follows WHERE user=?','timmy').n,0)
+  account=a
+  const session=await signIn()
+  await signIn()
+  const profile=await (await call('/api/profile',session)).json()
+  assert.equal(profile.stats.followers,1)
+  assert.deepEqual(db.all('SELECT target FROM follows WHERE user=?','timmy').map(x=>x.target),[a])
+})

@@ -32,6 +32,7 @@ async function body(req,max) {
   check(false,'Datos no válidos.')
 }
 export function site(db,env,request=fetch,clock=Date.now) {
+  db.tx(()=>db.ensureSenseiFollow(env.SOCIAL_OWNER))
   const login=auth(db,env,request,clock)
   const timmy=disciple(db,env,request,clock)
   const {apiGet,apiPost}=routes(db,env,login,timmy,request,clock)

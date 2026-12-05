@@ -77,6 +77,11 @@ export function connect(file, songs = []) {
     set('lastPost',now)
     set('ready',true)
   })
+  // Keep the bot's only outgoing follow tied to the configured Discord owner.
+  function ensureSenseiFollow(owner) {
+    run('DELETE FROM follows WHERE user=? AND target<>?',bot,owner)
+    run('INSERT OR IGNORE INTO follows(user,target) SELECT ?,id FROM users WHERE id=? AND id<>?',bot,owner,bot)
+  }
   function attach(image) {
     check(image.length > 40 && image.length <= 1200000 && image.readUInt16BE(0) === 0xffd8 &&
       image.readUInt16BE(image.length-2) === 0xffd9, 'Se necesita una imagen JPEG de hasta 1,2 MB.')
@@ -96,6 +101,6 @@ export function connect(file, songs = []) {
     for (const row of all('SELECT id FROM posts WHERE story=1 AND time<=? LIMIT 100',now-day))
       tx(() => removePost(row.id))
   }
-  return {run,get,all,tx,read,set,addPost,attach,removePost,cleanup,close:()=>db.close()}
+  return {run,get,all,tx,read,set,addPost,attach,removePost,cleanup,ensureSenseiFollow,close:()=>db.close()}
 }
 

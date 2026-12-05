@@ -262,3 +262,11 @@ dialog iframe{border:none;border-radius:12px}
  @keyframes appear{from{opacity:0;transform:translateY(8px)}}
 }
 
+
+/* Inline Spotify playback keeps the publication visible. */
+.inline-music{margin:14px 0 8px;min-width:0}
+.inline-music .reco{display:flex;align-items:center;margin:0 0 7px;min-width:0}
+.inline-music .reco span{min-width:0;overflow-wrap:anywhere}
+.spotify-embed{display:block;width:100%;max-width:100%;height:152px;border:0;border-radius:12px;background:#202020}
+.selected-music{padding:10px;margin:10px 0;min-width:0}
+.inline-music-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}

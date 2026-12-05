@@ -77,6 +77,7 @@ export function auth(db,env,request,clock) {
     db.tx(()=>{
       db.run(`INSERT INTO users VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE
         SET username=excluded.username, name=excluded.name, avatar=excluded.avatar`,user.id,user.username,user.name,user.avatar)
+      if(user.id===env.SOCIAL_OWNER) db.ensureSenseiFollow(env.SOCIAL_OWNER)
       db.run('DELETE FROM sessions WHERE hash=?',hash(cookie(req,'sid')))
       db.run('INSERT INTO sessions VALUES(?,?,?)',hash(sid),user.id,clock()+7*day)
     })

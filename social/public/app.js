@@ -165,11 +165,14 @@ function trackRow(t) {
  return `<button class="track-row" data-action="play" data-id="${t.id}"><span class="disc"></span>
  <span><strong>${esc(t.title)}</strong><small>${esc(t.artist||'Spotify')}</small></span>${icon('play')}</button>`
 }
+function spotifyEmbed(t){
+ if(!t||!/^[a-zA-Z0-9]{22}$/.test(t.id))return ''
+ return `<iframe class="spotify-embed" title="Reproductor de Spotify: ${esc(t.title)}" src="https://open.spotify.com/embed/track/${t.id}?theme=0" width="100%" height="152" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"></iframe>`
+}
 function reco(t){
  if(!t)return ''
- tracks.set(t.id,t)
- return `<button class="reco" data-action="play" data-id="${t.id}">
- ${icon('wave')}<b>Esto queda</b><i></i><span>${esc(t.title)}${t.artist?' · '+esc(t.artist):''}</span>${spotify}${icon('play')}</button>`
+ return `<section class="inline-music" aria-label="Música de la publicación"><div class="reco">
+ ${icon('wave')}<b>Esto queda</b><i></i><span>${esc(t.title)}${t.artist?' · '+esc(t.artist):''}</span>${spotify}</div>${spotifyEmbed(t)}</section>`
 }
 function actions(p){
  const s=p.stats
@@ -375,17 +378,24 @@ async function showComments(p,before) {
  <button class="btn primary">Comentar</button></form></div>`)
  $('#comments').scrollTop=$('#comments').scrollHeight
 }
-function player(t) {
- modal('Esto queda',`<iframe title="Reproductor de Spotify" src="https://open.spotify.com/embed/track/${t.id}?theme=0"
- width="100%" height="152" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"></iframe>
- <p class="muted">Spotify ofrece un fragmento o el tema completo según tu acceso. Si no suena aquí, ábrelo en la app.</p>
- <a class="btn secondary" href="https://open.spotify.com/track/${t.id}" rel="noreferrer" target="_blank">${spotify} Abrir en Spotify ${icon('out')}</a>`)
+function player(t,el) {
+ if(!t)return
+ const previous=$('.selected-music')
+ if(previous?.dataset.track===t.id){previous.remove();return}
+ previous?.remove()
+ const panel=document.createElement('section')
+ panel.className='selected-music panel'
+ panel.dataset.track=t.id
+ panel.innerHTML=`<div class="inline-music-head"><b>Esto queda</b>${button('close-music','Cerrar reproductor','x')}</div>${spotifyEmbed(t)}`
+ if(dialog.contains(el)){close();$('#view').prepend(panel)}
+ else (el.closest('.song-edit')||el).after(panel)
+ panel.scrollIntoView({block:'nearest'})
 }
 function privacy() {
  modal('Tu privacidad',`<div class="prose">
  <p>Al entrar, Discord comparte tu ID, nombre visible, @usuario y avatar. El perfil se actualiza en cada inicio de sesión. La web no solicita tu correo ni acceso a tus servidores.</p>
  <p>Tu perfil, publicaciones, comentarios y respuestas públicas se ven dentro de Timmy Social. Solo tú ves tus guardados y mensajes privados en la web. Las historias duran 24 horas. Las conversaciones privadas se borran 90 días después de la respuesta.</p>
- <p>Los datos se guardan en el servicio web. La sesión dura siete días. Si autorizas la IA, tu mensaje y la entrada de Timmy a la que respondes pueden enviarse a OpenAI. Spotify carga su reproductor cuando lo abres.</p>
+ <p>Los datos se guardan en el servicio web. La sesión dura siete días. Si autorizas la IA, tu mensaje y la entrada de Timmy a la que respondes pueden enviarse a OpenAI. Spotify carga su reproductor integrado en las publicaciones con música.</p>
  <p>Timmy es un personaje ficticio. Puedes borrar tu contenido. El creador puede retirar publicaciones o comentarios públicos.</p>
  ${state?'<button class="btn danger" data-action="delete-profile">Eliminar mi perfil y mis datos</button>':''}</div>`)
 }
@@ -482,7 +492,8 @@ async function click(el){
    });break
   case 'songs':
    modal('Esto queda',`<div class="songs">${state.tracks.map(trackRow).join('')||'<p>Todavía no hay canciones publicadas.</p>'}</div>`);break
-  case 'play':player(tracks.get(id));break
+  case 'play':player(tracks.get(id),el);break
+   case 'close-music':el.closest('.selected-music')?.remove();break
   case 'change-song':{
    const {pool}=await api('studio')
    modal('Canción del post',`<form id="change-song" data-post="${p.id}">
