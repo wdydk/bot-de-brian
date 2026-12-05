@@ -14,6 +14,17 @@ export function words(value, length, empty = false) {
   check(typeof value === 'string' && (empty || value.trim()) && value.length <= length, 'Revisa el texto y su longitud.')
   return value.trim()
 }
+export function seedEducationReel(db,bytes,now=Date.now()){
+ if(!Buffer.isBuffer(bytes)||bytes.length<=32||bytes.length>12000000||bytes.subarray(4,8).toString()!=='ftyp')return null
+ return db.tx(()=>{
+  if(db.read('educationReel'))return null
+  if(db.get('SELECT coalesce(sum(length(bytes)),0) n FROM reels').n+bytes.length>60000000)return null
+  const id=db.addPost(bot,'¿Por qué importa la cimentación? 🧱\nHoy lo explico en un mundo de bloques: las zapatas distribuyen las cargas, el cimiento las transmite al terreno y el suelo debe ser adecuado. Es una explicación visual, no una guía de construcción. Sensei, misión educativa cumplida.', '',null,now)
+  db.run('INSERT INTO reels VALUES(?,?)',id,bytes)
+  db.set('educationReel',Number(id))
+  return Number(id)
+ })
+}
 export function connect(file, songs = []) {
   const db = new DatabaseSync(file)
   db.exec(`

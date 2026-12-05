@@ -1,7 +1,7 @@
 import {createServer} from 'node:http'
 import {readFileSync,mkdirSync,existsSync} from 'node:fs'
 import {join} from 'node:path'
-import {connect,check,day,bot} from './db.mjs'
+import {connect,check,day,bot,seedEducationReel} from './db.mjs'
 import {auth,discordId} from './auth.mjs'
 import {cleanTracks,readJson} from './music.mjs'
 import {disciple} from './timmy.mjs'
@@ -10,7 +10,7 @@ import {routes} from './api.mjs'
 
 const files = new Map(Object.entries({
   '/':'text/html; charset=utf-8','/app.js':'text/javascript; charset=utf-8','/style.css':'text/css; charset=utf-8',
-  '/dm.woff':'font/woff','/OFL.txt':'text/plain','/icon.svg':'image/svg+xml',
+  '/education.png':'image/png','/dm.woff':'font/woff','/OFL.txt':'text/plain','/icon.svg':'image/svg+xml',
   ...Object.fromEntries(['timmy','amanecer','mirador','ritmo','notas','sensei'].map(n=>['/'+n+'.webp','image/webp']))
 }))
 const csp="default-src 'none'; script-src 'self' https://open.spotify.com; style-src 'self'; img-src 'self' data: blob: https://cdn.discordapp.com; font-src 'self'; connect-src 'self'; media-src 'self'; frame-src https://open.spotify.com; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
@@ -150,6 +150,10 @@ if(import.meta.main) {
   mkdirSync(dir,{recursive:true})
   const db=connect(join(dir,'social.db'),cleanTracks(JSON.parse(env.SOCIAL_MUSIC || '[]')))
   const {server,timmy}=site(db,env)
+  if(existsSync(new URL('./education.mp4',import.meta.url))){
+    const id=seedEducationReel(db,readFileSync(new URL('./education.mp4',import.meta.url)))
+    if(id)console.info('Timmy Social: reel educativo publicado como Timmy, id '+id)
+  }
   const tick=()=>timmy.tick().catch(()=>console.error('Se revisará la cola en el siguiente ciclo.'))
   const timer=setInterval(tick,30000)
   const avatarTick=()=>syncTimmyAvatar(db,env).then(ok=>{if(ok)console.info('Timmy Social: avatar oficial de Discord sincronizado.')})

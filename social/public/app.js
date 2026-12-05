@@ -204,7 +204,7 @@ function homeHead(){
   `<a href="#${id}" class="${id===page?'selected':''}">${label}</a>`).join('')}
   ${button('refresh','Actualizar publicaciones','refresh')}</header>
   <div class="stories">${storyBubbles()}
-  </div>${state.reels?.length?`<section class="reel-discovery"><a href="#reels"><b>${icon('film')} Reels del día</b><small>Videos de la comunidad</small></a><div>${state.reels.map(p=>`<a class="reel-peek" href="#reels/${p.id}"><video src="/reel/${p.id}" preload="metadata" muted playsinline></video>${icon('play')}</a>`).join('')}</div></section>`:''}`
+  </div>${state.reels?.length?`<section class="reel-discovery"><a href="#reels"><b>${icon('film')} Reels del día</b><small>Videos de la comunidad</small></a><div>${state.reels.map(p=>`<a class="reel-peek" href="#reels/${p.id}"><video src="/reel/${p.id}#t=0.1" ${p.poster?`poster="${esc(p.poster)}"`:''} preload="metadata" muted playsinline></video>${icon('play')}</a>`).join('')}</div></section>`:''}`
 }
 function trackRow(t) {
  tracks.set(t.id,t)
@@ -227,12 +227,12 @@ function postPerson(p){
 }
 function soundButton(p){
  if(!musicTrack(p.track)&&!p.reel)return ''
- return `<button type="button" class="media-sound" data-action="${p.reel?'feed-sound':'post-music'}" aria-label="Reproducir audio" aria-pressed="false">${icon('volume')}</button>`
+ return `<button type="button" class="media-sound" data-action="${p.reel?'feed-sound':'post-music'}" aria-label="Reproducir audio" aria-pressed="false">${icon('mute')}</button>`
 }
 function musicButtonState(session,playing){
  if(!session?.button)return
  session.playing=playing
- session.button.innerHTML=icon(playing?'pause':'volume')
+ session.button.innerHTML=icon(playing?'volume':'mute')
  session.button.setAttribute('aria-pressed',String(playing))
  session.button.setAttribute('aria-label',playing?'Pausar música':'Reproducir música')
 }
@@ -273,13 +273,13 @@ function openPostMusic(p,el){
  ;(media||article.querySelector('header')).after(panel)
  const session={post:p.id,panel,button:el,controller:null,playing:false,ready:false}
  musicSession=session
- const fallback=()=>{if(musicSession!==session)return;panel.querySelector('.spotify-slot').innerHTML=spotifyEmbed(p.track).replace('height="152"','height="80"');musicButtonState(session,false)}
+ const fallback=()=>{if(musicSession!==session)return;session.fallback=true;panel.querySelector('.spotify-slot').innerHTML=spotifyEmbed(p.track).replace('height="152"','height="80"');musicButtonState(session,false)}
  getSpotify().then(api=>{
   if(musicSession!==session)return
   const slot=panel.querySelector('.spotify-slot'),host=document.createElement('div');slot.append(host)
   const timer=setTimeout(()=>{if(musicSession===session&&!session.ready){try{session.controller?.destroy()}catch{};session.controller=null;fallback()}},8000)
   api.createController(host,{uri:'spotify:track:'+p.track.id,width:'100%',height:80},controller=>{
-   if(musicSession!==session){clearTimeout(timer);controller.destroy();return}
+   if(musicSession!==session||session.fallback){clearTimeout(timer);controller.destroy();return}
    session.controller=controller
    controller.addListener('ready',()=>{
     clearTimeout(timer);if(musicSession!==session)return
@@ -305,7 +305,7 @@ function actions(p){
 }
 function media(p){
  const photos=p.photos||[p.image].filter(Boolean)
- if(p.reel)return `<div class="feed-reel"><div class="media-frame"><video class="reel-video" src="/reel/${p.id}" playsinline loop muted preload="metadata" data-feed-video></video>${soundButton(p)}<button class="feed-play" type="button" data-action="feed-toggle" aria-label="Reproducir o pausar video">${icon('play')}</button></div><a class="reel-open" href="#reels/${p.id}">${icon('film')} Ver reel</a></div>`
+ if(p.reel)return `<div class="feed-reel"><div class="media-frame"><video class="reel-video" src="/reel/${p.id}" ${p.poster?`poster="${esc(p.poster)}"`:''} playsinline loop muted preload="metadata" data-feed-video></video>${soundButton(p)}<button class="feed-play" type="button" data-action="feed-toggle" aria-label="Reproducir o pausar video">${icon('play')}</button></div><a class="reel-open" href="#reels/${p.id}">${icon('film')} Ver reel</a></div>`
  if(!photos.length)return ''
  return `<div class="album"><div class="media-frame"><div class="album-scroll" tabindex="0" aria-label="Fotos de la publicación">${photos.map((src,i)=>`<button class="picture" data-action="zoom" data-image="${i}" aria-label="Ampliar foto ${i+1}"><img src="${esc(src)}" alt="Foto ${i+1}" loading="lazy"></button>`).join('')}</div>${soundButton(p)}</div>${photos.length>1?`<span class="album-count">1/${photos.length}</span><div class="album-dots">${photos.map((_,i)=>`<button type="button" data-action="slide" data-id="${i}" class="${i===0?'selected':''}" aria-label="Foto ${i+1}"></button>`).join('')}</div>`:''}</div>`
 }
@@ -318,7 +318,7 @@ function card(p) {
  ${musicTrack(p.track)&&!p.image&&!p.reel?`<div class="text-music">${soundButton(p)}</div>`:'' }<button class="comment-link" data-action="comments">${p.stats.comments?'Ver los '+p.stats.comments+' comentarios':'Añadir comentario'}</button></article>`
 }
 function tile(p) {
- return `<a class="tile" href="#${p.reel?'reels':'post'}/${p.id}" aria-label="Ver publicación de ${esc(p.author.name)}">${p.reel?`<video src="/reel/${p.id}" muted playsinline preload="metadata"></video><i>${icon('film')}</i>`:p.image?`<img loading="lazy" src="${esc(p.image)}" alt="">${p.photos?.length>1?'<i>'+icon('layers')+'</i>':''}`:`<span>${esc(p.text)}</span>`}</a>`
+ return `<a class="tile" href="#${p.reel?'reels':'post'}/${p.id}" aria-label="Ver publicación de ${esc(p.author.name)}">${p.reel?`<video src="/reel/${p.id}#t=0.1" ${p.poster?`poster="${esc(p.poster)}"`:''} muted playsinline preload="metadata"></video><i>${icon('film')}</i>`:p.image?`<img loading="lazy" src="${esc(p.image)}" alt="">${p.photos?.length>1?'<i>'+icon('layers')+'</i>':''}`:`<span>${esc(p.text)}</span>`}</a>`
 }
 const h=(text,back=false)=>`<header class="title">${back?'<a href="#home" aria-label="Volver al inicio">'+icon('back')+'</a>':''}<h1>${text}</h1></header>`
 const empty=(ic,heading,body)=>`<div class="empty">${icon(ic)}<h2>${heading}</h2><p>${body}</p></div>`
@@ -336,12 +336,12 @@ function profile(u,tab){
 function reelCard(p){
  posts.set(p.id,p)
  return `<article class="reel-stage" data-post="${p.id}">
- <video src="/reel/${p.id}" playsinline loop muted preload="metadata" aria-label="Reel de ${esc(p.author.name)}"></video>
+ <video src="/reel/${p.id}" ${p.poster?`poster="${esc(p.poster)}"`:''} playsinline loop muted preload="metadata" aria-label="Reel de ${esc(p.author.name)}"></video>
  <button class="reel-tap" data-action="reel-toggle" aria-label="Reproducir o pausar"></button>
  <div class="reel-top"><div class="reel-brand-row">${brand}<div class="tools"><a href="#inbox" aria-label="Mensajes">${icon('inbox')}</a><a href="#saved" aria-label="Guardados">${icon('save')}</a></div></div><div class="reel-top-progress"><i></i></div><div class="reel-top-row"><b>${icon('film')} Reels</b><a class="reel-filter" href="#reels/all/${pageOf()[2]==='following'?'all':'following'}">${pageOf()[2]==='following'?'Siguiendo':'Para ti'} ⌄</a><button data-action="new-reel" aria-label="Crear reel">${icon('plus')}</button></div></div>
  <div class="reel-play-indicator" aria-hidden="true">${icon('play')}</div>
  <div class="reel-side"><div class="interact">${actions(p)}</div>${button('reel-sound','Activar o silenciar audio','volume')}${button('post-menu','Opciones','more')}</div>
- <div class="reel-caption"><div class="reel-author">${person(p.author,p.time)}${p.author.id!==state.me.id?`<button class="reel-follow" data-action="reel-follow" data-id="${p.author.id}" aria-pressed="${!!p.author.followed}">${p.author.followed?'Siguiendo':'Seguir'}</button>`:''}</div>${p.text?'<p class="copy">'+esc(p.text)+'</p>':''}<small class="reel-audio-chip">${icon('note')} Audio original · ${esc(p.author.name)}</small></div>
+ <div class="reel-caption"><div class="reel-author">${person(p.author,p.time)}${p.author.id!==state.me.id?`<button class="reel-follow" data-action="reel-follow" data-id="${p.author.id}" aria-pressed="${!!p.author.followed}">${p.author.followed?'Siguiendo':'Seguir'}</button>`:''}</div>${p.category?`<small class="reel-category">✦ ${esc(p.category)}</small>`:''}${p.text?'<p class="copy">'+esc(p.text)+'</p>':''}<small class="reel-audio-chip">${icon('note')} Audio original · ${esc(p.author.name)}</small></div>
  <div class="reel-progress"><i></i></div></article>`
 }
 function activateReel(stage){
@@ -590,6 +590,7 @@ const opt=(action,ico,label)=>`<button data-action="${action}">${icon(ico)}${lab
 async function updated(p) {
  const data=await api('feed?post='+p.id)
  const el=$('article[data-post="'+p.id+'"]')
+ if(musicSession?.post===p.id)stopPostMusic()
  if(el){if(el.classList.contains('reel-stage')){const fresh=data.posts[0];posts.set(fresh.id,fresh);$('.interact',el).innerHTML=actions(fresh)}else el.outerHTML=card(data.posts[0])}
 }
 function ask(title,info,fn){

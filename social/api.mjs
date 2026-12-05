@@ -26,6 +26,7 @@ export function routes(db,env,login,timmy,request,clock) {
     const p={...row,track:JSON.parse(row.track),author:account(row.user)}
     p.photos=[p.image,...all('SELECT image FROM albums WHERE post=? ORDER BY position',p.id).map(x=>x.image)].filter(Boolean)
     p.reel=!!get('SELECT 1 FROM reels WHERE post=?',p.id)
+    if(p.reel&&read('educationReel')===p.id){p.poster='/education.png';p.category='Educación'}
     if(p.story) return p
     p.author.followed=!!get('SELECT 1 FROM follows WHERE user=? AND target=?',user,row.user)
     p.stats=get(`SELECT

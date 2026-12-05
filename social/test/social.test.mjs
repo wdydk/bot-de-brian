@@ -326,3 +326,17 @@ test('Official Discord avatar persists independently of daily anime theme',async
  assert.equal(await syncTimmyAvatar(db,cfg,async()=>Response.json({id:b,bot:true,avatar:null})),false)
  assert.equal(db.get('SELECT avatar FROM users WHERE id=?','timmy').avatar,first.avatar)
 })
+
+import {seedEducationReel} from '../db.mjs'
+test('Educational reel is authored by Timmy and seeded once; deletion does not resurrect it',()=>{
+ const db=connect(':memory:',pool)
+ try{
+ const bytes=Buffer.concat([Buffer.from('0000001866747970','hex'),Buffer.alloc(64)])
+ assert.equal(seedEducationReel(db,Buffer.alloc(64)),null)
+ const id=seedEducationReel(db,bytes,Date.now());assert.ok(id)
+ assert.equal(db.get('SELECT user FROM posts WHERE id=?',id).user,'timmy')
+ assert.equal(db.get('SELECT length(bytes) n FROM reels WHERE post=?',id).n,bytes.length)
+ assert.equal(seedEducationReel(db,bytes),null)
+ db.tx(()=>db.removePost(id));assert.equal(seedEducationReel(db,bytes),null)
+ }finally{db.close()}
+})
