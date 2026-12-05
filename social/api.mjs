@@ -8,7 +8,7 @@ export function routes(db,env,login,timmy,request,clock) {
   function account(id) {
     const u=get('SELECT * FROM users WHERE id=?',id)
     check(u,'No se encontró el perfil.',404)
-    return {...u,owner:u.id===owner,...(id===bot?{avatar:'/anime/'+Math.floor(clock()/day)%7+'.svg',appearance:['Cíborg','Ninja','Hechicero','Espadachín','Explorador','Caballero','Piloto'][Math.floor(clock()/day)%7]}:{})}
+    return {...u,owner:u.id===owner,...(id===bot?{appearance:['Cíborg','Ninja','Hechicero','Espadachín','Explorador','Caballero','Piloto'][Math.floor(clock()/day)%7]}:{})}
   }
   function profile(id,viewer) {
     return {...account(id),stats:get(`SELECT
@@ -46,6 +46,8 @@ export function routes(db,env,login,timmy,request,clock) {
     if (query) {clauses.push('instr(lower(text),lower(?))>0');args.push(query)}
     if (mode==='saved') {clauses.push(`id IN(SELECT post FROM marks WHERE user=? AND kind='save')`);args.push(user)}
     if (mode==='following') {clauses.push('user IN(SELECT target FROM follows WHERE user=?)');args.push(user)}
+    const anchor=int(q.get('anchor'))
+    if(mode==='reels'&&anchor&&!q.has('before')){clauses.push('id<=?');args.push(anchor)}
     const before=int(q.get('before'))
     if(before) {clauses.push('id<? AND id<>1');args.push(before)}
     const rows=all('SELECT * FROM posts WHERE '+clauses.join(' AND ')+' ORDER BY (id=1) DESC,id DESC LIMIT 16',...args)

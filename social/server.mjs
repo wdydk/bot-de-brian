@@ -1,9 +1,9 @@
 import {createServer} from 'node:http'
 import {readFileSync,mkdirSync,existsSync} from 'node:fs'
 import {join} from 'node:path'
-import {connect,check,day} from './db.mjs'
+import {connect,check,day,bot} from './db.mjs'
 import {auth,discordId} from './auth.mjs'
-import {cleanTracks} from './music.mjs'
+import {cleanTracks,readJson} from './music.mjs'
 import {disciple} from './timmy.mjs'
 import {animeAvatar} from './anime.mjs'
 import {routes} from './api.mjs'
@@ -31,6 +31,18 @@ async function body(req,max) {
     if (b && typeof b==='object' && !Array.isArray(b)) return b
   } catch {}
   check(false,'Datos no válidos.')
+}
+export async function syncTimmyAvatar(db,env,request=fetch){
+ if(!env.SOCIAL_DISCORD_BOT_TOKEN)return false
+ try{
+  const u=await readJson('https://discord.com/api/v10/users/@me',{headers:{Authorization:'Bot '+env.SOCIAL_DISCORD_BOT_TOKEN},signal:AbortSignal.timeout(8000)},request)
+  if(u.id!==env.DISCORD_CLIENT_ID||u.bot!==true)return false
+  const h=u.avatar
+  const avatar=typeof h==='string'&&/^(?:a_)?[0-9a-f]{32}$/i.test(h)?'https://cdn.discordapp.com/avatars/'+u.id+'/'+h+(h.startsWith('a_')?'.gif':'.png')+'?size=256':h===null?'https://cdn.discordapp.com/embed/avatars/'+Number((BigInt(u.id)>>22n)%6n)+'.png':null
+  if(!avatar)return false
+  db.run('UPDATE users SET avatar=? WHERE id=?',avatar,bot)
+  return true
+ }catch{return false}
 }
 export function site(db,env,request=fetch,clock=Date.now) {
   db.tx(()=>db.ensureSenseiFollow(env.SOCIAL_OWNER))
@@ -140,8 +152,11 @@ if(import.meta.main) {
   const {server,timmy}=site(db,env)
   const tick=()=>timmy.tick().catch(()=>console.error('Se revisará la cola en el siguiente ciclo.'))
   const timer=setInterval(tick,30000)
+  const avatarTick=()=>syncTimmyAvatar(db,env).then(ok=>{if(ok)console.info('Timmy Social: avatar oficial de Discord sincronizado.')})
+  const avatarTimer=setInterval(avatarTick,300000)
+  avatarTick()
   tick()
   server.listen(Number(env.PORT)||8080,'0.0.0.0',()=>console.info('Timmy Social activo.'))
-  process.once('SIGTERM',()=>{clearInterval(timer);server.close(()=>process.exit(0))})
+  process.once('SIGTERM',()=>{clearInterval(timer);clearInterval(avatarTimer);server.close(()=>process.exit(0))})
 }
 

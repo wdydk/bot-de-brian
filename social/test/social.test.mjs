@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {once} from 'node:events'
 import {mkdtempSync,rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
-import {site} from '../server.mjs'
+import {site,syncTimmyAvatar} from '../server.mjs'
 import {connect,day,hour,intro,second,hash} from '../db.mjs'
 import {disciple} from '../timmy.mjs'
 import {parseLink,playlistItems} from '../music.mjs'
@@ -306,4 +306,23 @@ test('Video idea sends only to configured sensei and does not repeat automatical
   assert.deepEqual(calls[1].body.allowed_mentions,{parse:[]})
   assert.ok(db.get('SELECT sent FROM video_ideas').sent>0)
  }finally{db.close()}
+})
+
+test('Official Discord avatar persists independently of daily anime theme',async t=>{
+ const {db,api,advance}=await setup(t)
+ user(db,a)
+ const h='a_'+'f'.repeat(32),cfg={...env,SOCIAL_DISCORD_BOT_TOKEN:'test-token'}
+ assert.equal(await syncTimmyAvatar(db,cfg,async(url,opt)=>{
+  assert.equal(url,'https://discord.com/api/v10/users/@me')
+  assert.equal(opt.headers.Authorization,'Bot test-token')
+  return Response.json({id:env.DISCORD_CLIENT_ID,bot:true,avatar:h})
+ }),true)
+ const first=(await (await api(a,'start')).json()).timmy
+ assert.match(first.avatar,/cdn\.discordapp\.com\/avatars\/.*\.gif/)
+ advance(day)
+ const second=(await (await api(a,'start')).json()).timmy
+ assert.equal(first.avatar,second.avatar)
+ assert.notEqual(first.appearance,second.appearance)
+ assert.equal(await syncTimmyAvatar(db,cfg,async()=>Response.json({id:b,bot:true,avatar:null})),false)
+ assert.equal(db.get('SELECT avatar FROM users WHERE id=?','timmy').avatar,first.avatar)
 })
