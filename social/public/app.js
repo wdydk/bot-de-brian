@@ -1,0 +1,581 @@
+const $=(q,el=document)=>el.querySelector(q)
+const app=$('#app'),dialog=$('#dialog')
+const paths={
+ home:'M3 10 12 3l9 7v9a2 2 0 0 1-2 2h-5v-7h-4v7H5a2 2 0 0 1-2-2z',
+ search:'M20.5 20.5 16 16 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0',
+ inbox:'M21 11.5a9 9 0 0 1-12.6 8.7L3 21l.9-5.3A9 9 0 1 1 21 11.5Z M8 11.5h.2m3.7 0h.2m3.7 0h.2',
+ comment:'M21 11.5a9 9 0 0 1-12.6 8.7L3 21l.9-5.3A9 9 0 1 1 21 11.5Z',
+ save:'M5 21V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16l-7-4.5z',
+ user:'M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21v-2a8 6 0 0 1 16 0v2',
+ studio:'M3 7h7m5 0h6M3 17h3m5 0h10M15 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M11 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
+ clock:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3.5 2',
+ like:'M12 21C10.7 19.8 2 14.1 2 9.2A5.6 5.6 0 0 1 12 5.5 5.6 5.6 0 0 1 22 9.2C22 14.1 13.3 19.8 12 21Z',
+ send:'M22 2 9.3 14.7M22 2l-7.8 20-4.9-7.3L2 9.8z',
+ plus:'M12 4v16M4 12h16',x:'M5 5l14 14M5 19 19 5',back:'M20 12H4m7-7-7 7 7 7',
+ out:'M13 5h6v6M6 18 19 5',
+ more:'M4 12h.01M12 12h.01M20 12h.01',
+ right:'M9 5l7 7-7 7',
+ pin:'M9 3h6l-.6 7 3.6 3v1H6v-1l3.6-3L9 3Zm3 11v7',
+ play:'M8 5v14l11-7z',
+ wave:'M3 10v4m4-8v12m5-16v20m5-17v14m4-11v8',
+ note:'M9 18V5l12-2v13M9 9l12-2M9 18a3 2.5 0 1 0-6 0 3 2.5 0 1 0 6 0m12-2a3 2.5 0 1 0-6 0 3 2.5 0 1 0 6 0',
+ photo:'M4 3h16q1 0 1 1v16q0 1-1 1H4q-1 0-1-1V4q0-1 1-1ZM7 21l9-11 5 6M10 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+ trash:'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14m-8 4v6m4-6v6',
+ lock:'M5 10h14v11H5zM8 10V7a4 4 0 1 1 8 0v3m-4 4v3',
+ grid:'M3 3h8v8H3zM14 3h7v8h-7zM3 14h8v7H3zM14 14h7v7h-7z',
+ check:'M4 13l5 5L20 6',
+ exit:'M10 3H4v18h6m4-14 5 5-5 5M9 12h10',
+ book:'M12 5Q8 2 2 4v15q6-2 10 1 4-3 10-1V4q-6-2-10 1v15',
+ refresh:'M20 10A8 8 0 0 0 5 7L3 10m0-6v6h6m-5 4a8 8 0 0 0 15 3l2-3m0 6v-6h-6'
+}
+function icon(name){
+ return `<svg aria-hidden="true" class="ic ${name}" viewBox="0 0 24 24"><path d="${paths[name]}"/></svg>`
+}
+const spotify=`<svg viewBox="0 0 24 24" class="spotify" fill="currentColor" role="img" aria-label="Spotify"><path d="M12 0a12 12 0 1 0 0 24A12 12 0 0 0 12 0zm5.5 17.3a.75.75 0 0 1-1 .26c-2.82-1.72-6.37-2.11-10.55-1.16a.75.75 0 1 1-.33-1.46c4.57-1.04 8.49-.59 11.64 1.33.35.22.46.68.24 1.03zm1.48-3.27a.94.94 0 0 1-1.29.3c-3.23-1.98-8.17-2.56-11.99-1.4a.94.94 0 1 1-.54-1.8c4.36-1.32 9.81-.68 13.52 1.6.44.28.58.86.3 1.3zm.13-3.4C15.23 8.33 8.83 8.1 5.13 9.22a1.12 1.12 0 1 1-.65-2.15c4.25-1.29 11.31-1.03 15.76 1.62a1.13 1.13 0 0 1-1.13 1.94z"/></svg>`
+const discord=`<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M5 5Q7 4 9 4l.6 1.3q2.4-.5 4.8 0L15 4q2 0 4 1 3.5 5 3.5 12a12 12 0 0 1-5.5 3l-1.3-2 1.8-.9-.5-.4q-5 2.3-10 0l-.5.4 1.8.9L7 20a12 12 0 0 1-5.5-3Q1.5 10 5 5zm5 7.5a1.8 2.1 0 1 0-3.6 0 1.8 2.1 0 1 0 3.6 0m7.6 0a1.8 2.1 0 1 0-3.6 0 1.8 2.1 0 1 0 3.6 0"/></svg>`
+const badge=`<svg class="badge" viewBox="0 0 24 24" aria-label="Cuenta oficial" role="img"><path fill="currentColor" d="M12 1l3 1.9 3.6.3.9 3.5 2.5 2.5-1.1 3.4.2 3.6-3.2 1.7-1.9 3.1-3.6-.3L9 22l-2.5-2.6L3 18.5l-.2-3.6L1 12l1.9-3 .2-3.3 3.4-1.2L9 2Z"/><path stroke="#13161d" stroke-width="2.1" fill="none" stroke-linecap="round" stroke-linejoin="round" d="m7.6 12.2 2.6 2.6 6-6"/></svg>`
+const brand=`<a class="brand" href="#home" aria-label="Timmy Social"><img src="/icon.svg" alt="">timmy<span>social</span></a>`
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const button=(action,label,iconName,extra='')=>`<button type="button" class="ib" data-action="${action}" aria-label="${label}" title="${label}" ${extra}>${icon(iconName)}</button>`
+const avatar=(u,cls='')=>`<img class="avatar ${cls}" src="${esc(u.avatar)}" alt="">`
+const name=u=>`<bdi>${esc(u.name)}</bdi>${u.id==='timmy'?badge:u.owner?'<small class="sensei">Sensei</small>':''}`
+const profileLink=u=>'#profile/'+u.id
+function person(u,t) {
+ return `<a class="person" href="${profileLink(u)}">${avatar(u)}<span><strong>${name(u)}</strong><small>@${esc(u.username)}${t?' · '+relative(t):''}</small></span></a>`
+}
+const fmt=t=>new Date(t).toLocaleString('es',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
+function relative(t){
+ const min=Math.max(0,Math.floor((Date.now()-t)/60000))
+ return !min?'Ahora':min<60?min+' min':min<1440?Math.floor(min/60)+' h':new Date(t).toLocaleDateString('es',{day:'numeric',month:'short'})
+}
+let state, page, active, version=0, turn=0, to, moreParams, studio, photo
+const posts=new Map(), tracks=new Map()
+const pageOf=()=>location.hash.slice(1).split('/')
+function toast(t) {
+ const box=$('#toast');clearTimeout(to);box.textContent=t
+ if(dialog.open) dialog.append(box)
+ to=setTimeout(()=>{ box.textContent='' },4500)
+}
+function close() {
+ document.body.append($('#toast'))
+ if(dialog.open) dialog.close()
+ dialog.innerHTML=''
+ turn++
+}
+function modal(title,content,cls='') {
+ close()
+ dialog.className=cls
+ dialog.setAttribute('aria-label',title)
+ dialog.innerHTML=`<header><h2>${title}</h2>${button('close','Cerrar','x')}</header>${content}`
+ dialog.showModal()
+}
+dialog.addEventListener('cancel',e=>{e.preventDefault();close()})
+dialog.addEventListener('click',e=>{if(e.target===dialog && !e.target.contains(document.elementFromPoint(e.clientX,e.clientY)?.parentElement)) {
+ const r=dialog.getBoundingClientRect()
+ if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom) close()
+}})
+async function api(path,obj) {
+ const res=await fetch('/api/'+path,obj===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(obj)})
+ if(res.status===401) {close();state=null;loginView();throw Object.assign(new Error('Inicia sesión con Discord.'),{login:true})}
+ const data=await res.json()
+ if(!res.ok) throw new Error(data.error)
+ return data
+}
+function fail(e){if(!e.login) toast(e instanceof TypeError?'No hay conexión. Intenta de nuevo.':e.message)}
+function loginView() {
+ const post=location.hash.match(/^#post\/(\d+)$/)?.[1]
+ app.innerHTML=`<main class="entry">
+  <div class="entry-art"><span class="issue">01 <i></i> MIRADOR</span></div>
+  <div class="entry-copy">${brand}
+   <div class="welcome"><div class="eyebrow">TIMMY MAX <i></i> CIUDAD Z</div>
+    <h1>Diario de un<br><em>discípulo.</em></h1>
+    <p>Mi sensei dice que fue un día normal.<br>Yo tengo pruebas de lo contrario.</p>
+    <a class="btn discord" href="/auth/discord${post?'?post='+post:''}">${discord} Entrar con Discord</a>
+    <small>Usaremos tu foto, nombre y @usuario de Discord.</small>
+   </div>
+   <button class="muted foot" data-action="privacy">Tu privacidad ${icon('right')}</button>
+  </div>
+ </main>`
+}
+
+
+const nav=[
+ ['home','Inicio','home'],['explore','Explorar','search'],['inbox','Mensajes','inbox'],
+ ['saved','Guardados','save'],['profile','Perfil','user'],['studio','Estudio','studio']
+]
+const bio='Discípulo de Brian. Documento sus hazañas, incluso cuando dice que solo fue por pan.'
+function dot(){
+ const unread=state.latest>Number(localStorage.getItem('read'+state.me.id)||0)
+ return state.waiting||unread?`<i class="dot" aria-label="${unread?'Respuesta nueva':'Un turno en espera'}"></i>`:''
+}
+function navItem([id,label,ico]) {
+ const selected=active===id
+ return `<a class="navitem ${selected?'on':''}" href="#${id}" aria-label="${label}" ${selected?'aria-current="page"':''}>${icon(ico)}<span>${label}</span>${id==='inbox'?dot():''}</a>`
+}
+function follow(u) {
+ const yes=!!u.stats.follows
+ return `<button class="btn ${yes?'secondary':'accent'}" data-action="follow" data-id="${u.id}" aria-pressed="${yes}">${icon(yes?'check':'plus')} ${yes?'Siguiendo':'Seguir'}</button>`
+}
+function stats(u,all) {
+ return `<div class="stats"><div><b>${u.stats.posts}</b> Publicaciones</div><div><b>${u.stats.followers}</b> Seguidores</div>${all?'<div><b>'+u.stats.following+'</b> Siguiendo</div>':''}</div>`
+}
+function rail(){
+ const t=state.timmy
+ return `<div class="aside"><section class="panel mini">
+ <a class="cover" aria-label="Perfil de Timmy Max" href="#profile/timmy"></a>
+ <div class="inset"><a class="identity" href="#profile/timmy">${avatar(t)}<strong>${name(t)}</strong><small>@TimmyMax</small></a>
+ <p>${bio}</p>${stats(t)}<div class="pair">${follow(t)}<a href="#inbox" class="btn secondary">Mensaje</a></div></div></section>
+ ${state.tracks.length?`<section class="panel records"><header><h2>${icon('wave')} Esto queda</h2>${spotify}</header>
+ ${state.tracks.slice(0,3).map(trackRow).join('')}<button class="textlink" data-action="songs">Ver canciones ${icon('right')}</button></section>`:''}
+ ${state.waiting?`<a class="panel hint" href="#inbox">${icon('clock')} Tu turno · #${state.waiting.position} ${icon('right')}</a>`:''}
+ <footer>Timmy Social <b>·</b> <button data-action="privacy">Privacidad</button></footer></div>`
+}
+function shell(){
+ const me=state.me
+ app.innerHTML=`<div class="layout">
+ <aside class="side"><div class="sideinner">${brand}
+ <nav>${nav.filter(([id])=>id!=='studio'||me.owner).map(navItem).join('')}</nav>
+ <button class="btn primary publish" data-action="create">${icon('plus')}<span>Crear publicación</span></button>
+ <div class="self">${person(me)}${button('menu','Opciones de la cuenta','more')}</div></div></aside>
+ <main><div class="mobile-head">${brand} <div class="tools"><a href="#saved" aria-label="Guardados">${icon('save')}</a>${button('menu','Menú','more')}</div></div>
+ <div id="view"></div></main>${rail()}
+ <nav class="bar">${navItem(nav[0])}${navItem(nav[1])}${button('create','Crear publicación','plus')}${navItem(nav[2])}
+ <a class="navitem ${active==='profile'?'on':''}" href="#profile" aria-label="Mi perfil">${avatar(me)}</a></nav></div>`
+}
+function bubble(label,image,action,extra='') {
+ return `<button class="bubble" data-action="${action}" ${extra}>
+ <span class="ring"><img src="${esc(image)}" alt="">${action==='story'?icon('plus'):''}</span><span>${esc(label)}</span></button>`
+}
+const highlights=[
+ ['Timmy','/mirador.webp','Me hice discípulo de Brian para descubrir el secreto de su fuerza. Hoy me explicó cómo doblar una sábana ajustable.'],
+ ['Sensei','/sensei.webp','Alerta resuelta. Mi sensei ha vuelto del supermercado. Trajo suficientes provisiones para el dojo y un yogur para mí.'],
+ ['Esto queda','/ritmo.webp','Mi sensei elige las canciones. Yo anoto cuáles quedan con cada momento.'],
+ ['Mis notas','/notas.webp','Le pregunté a Brian cómo empezar el entrenamiento. Me pidió que primero soltara el cuaderno.']
+]
+function homeHead(){
+ return `<header class="tabs">${[['home','Para ti'],['following','Siguiendo'],['diary','Diario']].map(([id,label])=>
+  `<a href="#${id}" class="${id===page?'selected':''}">${label}</a>`).join('')}
+  ${button('refresh','Actualizar publicaciones','refresh')}</header>
+  <div class="stories">${bubble('Tu historia',state.me.avatar,'story')}
+  ${state.stories.map(p=>bubble(p.author.name,p.image||p.author.avatar,'see-story',`data-id="${p.id}"`)).join('')}
+  ${highlights.map(([label,image],i)=>bubble(label,image,'highlight',`data-id="${i}"`)).join('')}</div>`
+}
+function trackRow(t) {
+ tracks.set(t.id,t)
+ return `<button class="track-row" data-action="play" data-id="${t.id}"><span class="disc"></span>
+ <span><strong>${esc(t.title)}</strong><small>${esc(t.artist||'Spotify')}</small></span>${icon('play')}</button>`
+}
+function reco(t){
+ if(!t)return ''
+ tracks.set(t.id,t)
+ return `<button class="reco" data-action="play" data-id="${t.id}">
+ ${icon('wave')}<b>Esto queda</b><i></i><span>${esc(t.title)}${t.artist?' · '+esc(t.artist):''}</span>${spotify}${icon('play')}</button>`
+}
+function actions(p){
+ const s=p.stats
+ return `<button title="Me gusta" aria-label="Me gusta" aria-pressed="${!!s.liked}" data-action="like">${icon('like')}${s.likes}</button>
+ <button title="Comentarios" aria-label="Comentarios" data-action="comments">${icon('comment')}${s.comments}</button>
+ ${button('share','Compartir','send')}${button('save','Guardar publicación','save',`aria-pressed="${!!s.saved}"`)}`
+}
+function card(p) {
+ posts.set(p.id,p)
+ return `<article class="card panel" data-post="${p.id}"><header>${person(p.author,p.time)}
+ <div class="tools">${p.id===1?'<span class="pinbadge">'+icon('pin')+' Fijado</span>':''}${button('post-menu','Opciones de la publicación','more')}</div></header>
+ ${p.text?'<p class="copy" dir="auto">'+esc(p.text)+'</p>':''}
+ ${p.image?`<button class="picture" data-action="zoom" aria-label="Ampliar imagen"><img src="${p.image}" alt="${p.id===1?'Saitama frente al amanecer. Crédito theanimegallery.':'Imagen de la publicación'}" ${p.id===1?'fetchpriority="high"':'loading="lazy"'}></button>`:''}
+ ${reco(p.track)}<div class="interact">${actions(p)}</div></article>`
+}
+function tile(p) {
+ return `<a class="tile" href="#post/${p.id}" aria-label="Ver publicación de ${esc(p.author.name)}">${p.image?
+ '<img loading="lazy" src="'+p.image+'" alt="">':`<span>${esc(p.text)}</span>`}</a>`
+}
+const h=(text,back=false)=>`<header class="title">${back?'<a href="#home" aria-label="Volver al inicio">'+icon('back')+'</a>':''}<h1>${text}</h1></header>`
+const empty=(ic,heading,body)=>`<div class="empty">${icon(ic)}<h2>${heading}</h2><p>${body}</p></div>`
+function profile(u){
+ const self=u.id===state.me.id,t=u.id==='timmy'
+ return `<div class="panel pro"><div class="cover ${t?'':'abstract'}"></div><div class="inset">
+ <div class="identity">${avatar(u)}<strong>${name(u)}</strong><small>@${esc(u.username)}</small></div>
+ ${t?`<p>${bio}</p>`:u.owner?'<p>El sensei de Timmy Max.</p>':''}${stats(u,true)}
+ <div class="pair">${self?`<a href="/auth/discord" class="btn secondary">${icon('refresh')} Sincronizar</a>
+ ${u.owner?'<a class="btn accent" href="#studio">Estudio</a>':''}${button('menu','Opciones','more')}`:follow(u)}
+ ${t?'<a href="#inbox" class="btn secondary">Mensaje</a>':''}</div></div></div>
+ <div class="section-title">${icon('grid')} Publicaciones</div>`
+}
+async function fill(params,v){
+ const data=await api('feed?'+new URLSearchParams(params))
+ if(v!==version)return
+ const grid=page==='profile'||page==='explore'
+ if(data.users?.length && page==='explore') $('#results').innerHTML=data.users.map(u=>person(u)).join('')
+ const out=$('#feed')
+ out.className=grid&&data.posts.length?'grid':'stack'
+ out.insertAdjacentHTML('beforeend',data.posts.map(grid?tile:card).join(''))
+ moreParams=data.next?{...params,before:data.next}:null
+ $('#more').hidden=!moreParams
+ if(!out.children.length){
+  out.innerHTML=page==='saved'?empty('save','Todavía no guardas nada','Toca el marcador de una publicación para encontrarla aquí.'):
+   page==='following'?empty('user','Elige a quién seguir','<a href="#profile/timmy">Empieza por Timmy Max</a> o busca perfiles en Explorar.'):
+   empty('photo','Sin publicaciones',page==='explore'?'Prueba con otra búsqueda.':'Aquí aparecerán las publicaciones de este perfil.')
+ }
+}
+async function render(keep=false) {
+ const v=++version
+ const [route,param]=pageOf()
+ close()
+ if(!keep) window.scrollTo(0,0)
+ try {
+  const data=await api('start')
+  if(v!==version)return
+  state=data
+  page=['home','following','diary','saved','explore','profile','post','inbox','studio'].includes(route)?route:'home'
+  active=['following','diary','post'].includes(page)?'home':page
+  if(page==='inbox')localStorage.setItem('read'+state.me.id,String(state.latest))
+  posts.clear();tracks.clear();shell()
+  const view=$('#view')
+  let head='',params={}
+  if(page==='studio'){
+   studio=await api('studio')
+   if(v===version) view.innerHTML=studioView()
+   return
+  }
+  if(page==='inbox'){
+   const jobs=await api('jobs')
+   if(v===version) view.innerHTML=inbox(jobs)
+   return
+  }
+  switch(page){
+   case 'profile':{
+    params.user=param||state.me.id
+    head=h('Perfil',true)+profile(await api('profile?'+new URLSearchParams({id:params.user})));break
+   }
+   case 'saved':head=h('Guardados');params.mode='saved';break
+   case 'post':head=h('Publicación',true);params.post=param;break
+   case 'explore':
+    params.q=decodeURIComponent(param||'')
+    head=h('Explorar')+`<form class="searchbar" id="search"><input aria-label="Buscar" type="search" placeholder="Buscar personas o publicaciones" value="${esc(params.q)}" maxlength="64"><button aria-label="Buscar">${icon('search')}</button></form><div id="results"></div>`;break
+   default:
+    head=homeHead()
+    if(page==='following')params.mode='following'
+    if(page==='diary')params.user='timmy'
+  }
+  if(v!==version)return
+  view.innerHTML=head+`<div id="feed"></div><button hidden class="btn secondary" id="more" data-action="more">Ver más</button>`
+  await fill(params,v)
+ } catch(e) {
+  if(v!==version||e.login)return
+  const el=$('#view')||app
+  el.innerHTML=empty('book',esc(e.message),'<button class="btn secondary" data-action="restart">Volver al inicio</button>')
+ }
+}
+
+
+function pending(j) {
+ return `<div class="ticket">${icon('clock')}<div><strong>Turno #${j.position}</strong>
+ <small>Respuesta estimada · ${fmt(j.due)}</small></div>${button('cancel','Cancelar turno','x',`data-id="${j.id}"`)}</div>`
+}
+const consent=()=>state.ai?`<label class="toggle"><input name="ai" type="checkbox"> Permito que OpenAI procese este texto para responder.</label>`:''
+function inbox(jobs) {
+ return h('Mensajes',true)+`<section class="panel block">
+ <header>${person(state.timmy)}${button('refresh','Actualizar','refresh')}</header>
+ <p class="muted">Timmy suele tardar de 3 a 5 horas. Tu lugar en la lista de espera se conserva al salir. Puedes tener un turno a la vez.</p>
+ ${state.waiting?pending(state.waiting):`<form id="dm"><label for="dmtext">Mensaje privado</label>
+ <textarea id="dmtext" name="text" placeholder="¿Qué le dirías a Timmy?" maxlength="900" required></textarea>
+ ${consent()}<button class="btn primary">${icon('send')} Enviar a Timmy</button></form>`}</section>
+ ${jobs.length?'<h2 class="section-title">Tus conversaciones</h2>':''}
+ ${jobs.map(j=>`<section class="panel conversation">
+ <header>${j.comment?`<a class="textlink" href="#post/${j.post}">${icon('comment')} Comentario público</a>`:`<small>${icon('lock')} Privado</small>`}
+ <small>${fmt(j.time)}</small>${!j.comment&&j.completed?button('delete-dm','Eliminar conversación','trash',`data-id="${j.id}"`):''}</header>
+ <p class="sent">${esc(j.text)}</p>${j.answer?`<div class="received">${avatar(state.timmy)}<p>${esc(j.answer)}</p></div>`:'<small>En espera</small>'}</section>`).join('')}`
+}
+function choices(items,value){
+ return Object.entries(items).map(([id,label])=>`<option value="${id}" ${String(value)===id?'selected':''}>${label}</option>`).join('')
+}
+function studioView() {
+ const {settings:s,pool}=studio
+ return h('Estudio del sensei',true)+`<section class="panel block spaced"><header><h2>Diario de Timmy</h2>${icon('lock')}</header>
+ <form id="config">
+ <label>Publicación automática
+ <select name="frequency">${choices({0:'En pausa',1:'Una al día',3:'Cada tres días',7:'Una a la semana'},s.frequency)}</select></label>
+ <p class="muted">${s.frequency?'Próxima entrada · '+fmt(studio.last+s.frequency*86400000):'Puedes publicar a mano cuando quieras.'}</p>
+ <div class="rule"></div><h3>Inteligencia artificial</h3>
+ <p class="muted">El modo local usa frases e ilustraciones del diario y no gasta créditos.
+ ${studio.openai?'Las llamadas de texto incluyen publicaciones y respuestas autorizadas. El límite se reinicia a medianoche UTC.':'Para activar IA, agrega SOCIAL_OPENAI_KEY solo en el servicio timmy-social de Railway. Usa una clave de un proyecto aparte.'}</p>
+ ${studio.openai?`<label>Llamadas de texto al día
+ <select name="calls">${choices({0:'Modo local',1:'1 llamada',3:'3 llamadas',6:'6 llamadas'},s.calls)}</select></label>
+ <label class="toggle"><input name="images" type="checkbox" ${s.images?'checked':''}> Generar imágenes de pago, máximo una al día</label>
+ <label>Tema para los posts con IA <textarea maxlength="300" name="topic" placeholder="Solo ideas que se puedan publicar">${esc(s.topic)}</textarea></label>
+ <small>Intentos de hoy · ${studio.calls} de texto y ${studio.images} de imagen.</small>`:''}
+ <button class="btn accent">Guardar ajustes</button>
+ </form>
+ <button data-action="publish" class="btn secondary">Pedir una publicación ahora</button></section>
+ <section class="panel block spaced"><header><h2>Esto queda</h2>${spotify}</header>
+ <p>Timmy alterna las canciones de esta lista en sus publicaciones. Puedes cambiar la de cualquier entrada desde su menú ⋯.</p>
+ <form id="music"><label>Enlace de Spotify
+ <input name="link" required placeholder="https://open.spotify.com/…" maxlength="900" autocapitalize="none"></label>
+ <small>Una canción se añade a la lista. Una playlist tuya o en la que colaboras reemplaza la lista después de autorizar Spotify. Se leen hasta 200 entradas, sin cambiar las publicaciones anteriores.</small>
+ <button class="btn primary">${icon('plus')} Añadir música</button></form>
+ <details><summary>Ayuda para importar</summary>
+ <p>En Spotify toca ⋯ → Compartir → Copiar enlace. La importación es puntual. Repite el paso cuando cambies la playlist.</p>
+ <p>En la app del <a class="textlink" target="_blank" rel="noreferrer" href="https://developer.spotify.com/dashboard">panel de Spotify</a>, agrega esta dirección a Redirect URIs y autoriza tu cuenta si estás en modo de desarrollo.</p>
+ <code>${location.origin}/auth/spotify/callback</code>
+ <p>${studio.spotify?'Si Spotify no te permite importar, pega enlaces a canciones individuales.':'Falta SPOTIFY_CLIENT_ID en Railway para importar listas.'}</p>
+ </details>
+ <h3>Tu selección · ${pool.length}</h3>
+ ${pool.map(t=>`<div class="song-edit">${trackRow(t)}${button('drop','Quitar canción','x',`data-id="${t.id}"`)}</div>`).join('')}
+ </section>`
+}
+function openComposer(story){
+ photo=''
+ modal(story?'Nueva historia':'Nueva publicación',`<form id="compose" data-mode="${story?'story':'post'}">
+ ${person(state.me)}<textarea name="text" aria-label="Texto" maxlength="${story?220:1500}" placeholder="¿Qué quieres compartir?"></textarea>
+ <input hidden id="file" type="file" accept="image/*">
+ <div id="preview"></div>
+ <button class="btn secondary" type="button" data-action="upload">${icon('photo')} Elegir foto</button>
+ <small>Visible para quienes entren a Timmy Social. ${story?'Desaparece en 24 horas.':''}</small>
+ <button type="submit" class="btn primary">Publicar</button></form>`)
+}
+async function loadPhoto(file){
+ const v=turn
+ if(!file.type.startsWith('image/')||file.size>20000000) throw Error('Elige una foto de menos de 20 MB.')
+ const img=new Image(),src=URL.createObjectURL(file)
+ img.src=src
+ try{
+  await img.decode()
+  if(v!==turn)return
+  const ratio=Math.min(1,1440/Math.max(img.width,img.height))
+  const can=document.createElement('canvas')
+  can.width=Math.max(1,Math.round(img.width*ratio));can.height=Math.max(1,Math.round(img.height*ratio))
+  can.getContext('2d').drawImage(img,0,0,can.width,can.height)
+  photo=can.toDataURL('image/jpeg',0.83)
+  if(photo.length>1550000)photo=can.toDataURL('image/jpeg',0.54)
+  $('#preview').innerHTML=`<img alt="Vista previa" src="${photo}">${button('clear','Quitar foto','x')}`
+ } catch {throw Error('No se pudo abrir la foto. Prueba con JPEG o PNG.')}
+ finally {URL.revokeObjectURL(src)}
+}
+function comment(c) {
+ const reply=c.answer?`<div class="answer">${person(state.timmy,c.completed)}<p class="copy">${esc(c.answer)}</p></div>`:''
+ return `<div class="thread"><header>${person(c.author,c.time)}
+ ${state.me.owner||c.user===state.me.id?button('del-comment','Borrar comentario','trash',`data-id="${c.id}"`):''}</header>
+ <p class="copy">${esc(c.text)}</p>${reply}</div>`
+}
+async function showComments(p,before) {
+ const v=turn
+ const data=await api('thread?post='+p.id+(before?'&before='+before:''))
+ if(turn!==v)return
+ const list=(data.next?`<button class="textlink" data-action="older" data-id="${data.next}">Ver anteriores</button>`:'')+
+    (data.comments.map(comment).join('')||'<p class="muted">Sé el primero en comentar.</p>')
+ if(before){
+  $('[data-action=older]').remove()
+  $('#comments').insertAdjacentHTML('afterbegin',list)
+  return
+ }
+ modal('Comentarios',`<div data-post="${p.id}"><div id="comments">${list}</div><form id="comment"><label>Comentario público
+ <textarea name="text" maxlength="900" placeholder="Escribe un comentario…" required></textarea></label>
+ ${p.user==='timmy'?(state.waiting?'<a href="#inbox" class="textlink">Ya tienes un turno. Ver lista de espera</a>':
+ '<label class="toggle"><input type="checkbox" name="reply" checked> Pedir respuesta pública a Timmy · 3 a 5 h</label>'+consent()):''}
+ <button class="btn primary">Comentar</button></form></div>`)
+ $('#comments').scrollTop=$('#comments').scrollHeight
+}
+function player(t) {
+ modal('Esto queda',`<iframe title="Reproductor de Spotify" src="https://open.spotify.com/embed/track/${t.id}?theme=0"
+ width="100%" height="152" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"></iframe>
+ <p class="muted">Spotify ofrece un fragmento o el tema completo según tu acceso. Si no suena aquí, ábrelo en la app.</p>
+ <a class="btn secondary" href="https://open.spotify.com/track/${t.id}" rel="noreferrer" target="_blank">${spotify} Abrir en Spotify ${icon('out')}</a>`)
+}
+function privacy() {
+ modal('Tu privacidad',`<div class="prose">
+ <p>Al entrar, Discord comparte tu ID, nombre visible, @usuario y avatar. El perfil se actualiza en cada inicio de sesión. La web no solicita tu correo ni acceso a tus servidores.</p>
+ <p>Tu perfil, publicaciones, comentarios y respuestas públicas se ven dentro de Timmy Social. Solo tú ves tus guardados y mensajes privados en la web. Las historias duran 24 horas. Las conversaciones privadas se borran 90 días después de la respuesta.</p>
+ <p>Los datos se guardan en el servicio web. La sesión dura siete días. Si autorizas la IA, tu mensaje y la entrada de Timmy a la que respondes pueden enviarse a OpenAI. Spotify carga su reproductor cuando lo abres.</p>
+ <p>Timmy es un personaje ficticio. Puedes borrar tu contenido. El creador puede retirar publicaciones o comentarios públicos.</p>
+ ${state?'<button class="btn danger" data-action="delete-profile">Eliminar mi perfil y mis datos</button>':''}</div>`)
+}
+
+
+const opt=(action,ico,label)=>`<button data-action="${action}">${icon(ico)}${label}</button>`
+async function updated(p) {
+ const data=await api('feed?post='+p.id)
+ const el=$('article[data-post="'+p.id+'"]')
+ if(el)el.outerHTML=card(data.posts[0])
+}
+function ask(title,info,fn){
+ modal(title,`<p>${info}</p><div class="pair"><button class="btn secondary" data-action="close">Volver</button><button id="confirm" class="btn primary">Confirmar</button></div>`)
+ $('#confirm').addEventListener('click',()=>{close();fn().catch(fail)},{once:true})
+}
+function go(url) {
+ if(location.hash==='#'+url)render()
+ else location.hash=url
+}
+async function click(el){
+ const act=el.dataset.action,id=el.dataset.id
+ const p=posts.get(Number(el.closest('[data-post]')?.dataset.post))
+ switch(act){
+  case 'close':close();break
+  case 'restart':go('home');break
+  case 'refresh':await render(true);break
+  case 'more':await fill(moreParams,version);break
+  case 'menu':
+   modal('Mi cuenta',`<div class="options">${person(state.me)}
+    <a href="#saved">${icon('save')}Guardados</a>${state.me.owner?'<a href="#studio">'+icon('studio')+'Estudio del sensei</a>':''}
+    ${opt('privacy','lock','Privacidad')}${opt('logout','exit','Cerrar sesión')}</div>`);break
+  case 'privacy':privacy();break
+  case 'logout':await api('logout',{});location.assign('/');break
+  case 'delete-profile':
+   ask('Eliminar perfil','Se borrarán tus publicaciones, comentarios y conversaciones en esta web. Esta acción es permanente.',async()=>{
+    await api('delete-profile',{confirm:true});location.assign('/')
+   });break
+  case 'follow': {
+   const u=await api('follow',{target:id,active:el.getAttribute('aria-pressed')!=='true'})
+   if(id==='timmy'){state.timmy=u;$('.aside').outerHTML=rail()}
+   if(page==='profile'||page==='following') await render(true)
+   break
+  }
+  case 'story':case 'create':openComposer(act==='story');break
+  case 'upload':$('#file').click();break
+  case 'clear':photo='';$('#file').value='';$('#preview').replaceChildren();break
+  case 'highlight':{
+   const [label,img,text]=highlights[id]
+   modal(label,`<div class="feature">${person(state.timmy)}<img src="${img}" alt="${label}"><p>${esc(text)}</p>
+   ${id==='2'?'<button class="btn accent" data-action="songs">Ver canciones</button>':''}
+   <button class="textlink" data-action="highlight" data-id="${(Number(id)+1)%highlights.length}">Siguiente ${icon('right')}</button></div>`);break
+  }
+  case 'see-story':{
+   const s=state.stories.find(p=>p.id===Number(id))
+   if(!s||s.time+86400000<Date.now()) {await render(true);break}
+   modal('Historia',`<div class="feature">${person(s.author,s.time)}
+    ${s.image?'<img src="'+s.image+'" alt="">':''}<p class="copy">${esc(s.text)}</p>
+    ${state.me.owner||s.user===state.me.id?button('remove','Eliminar historia','trash','data-id="'+s.id+'"'):''}</div>`)
+   break
+  }
+  case 'zoom':modal('Imagen',`<img class="full" src="${p.image}" alt="Imagen de la publicación">`,'large');break
+  case 'post-menu':
+   modal('Publicación',`<div class="options" data-post="${p.id}">${opt('share','send','Compartir enlace')}
+   ${state.me.owner&&p.user==='timmy'?opt('change-song','note','Cambiar canción'):''}
+   ${(state.me.owner||p.user===state.me.id)&&p.id!==1?opt('remove','trash','Eliminar publicación'):''}
+   <small>${fmt(p.time)}${p.id===1?' · Ilustración de theanimegallery':''}</small></div>`);break
+  case 'remove':
+   ask('Eliminar publicación','Se eliminará de Timmy Social junto con sus comentarios.',async()=>{
+    await api('remove',{id:p?.id||id})
+    if(page==='post')go('home');else await render(true)
+   });break
+  case 'share':{
+   const url=location.origin+'/#post/'+p.id
+   if(navigator.share)await navigator.share({title:'Timmy Social',url}).catch(e=>{if(e.name!=='AbortError')throw e})
+   else {await navigator.clipboard.writeText(url);toast('Enlace copiado. Para abrirlo se necesita Discord.')}
+   break
+  }
+  case 'like':case 'save':{
+   const s=await api('mark',{post:p.id,kind:act,active:el.getAttribute('aria-pressed')!=='true'})
+   p.stats=s
+   el.closest('.interact').innerHTML=actions(p)
+   if(page==='saved'&&!s.saved)await render(true)
+   break
+  }
+  case 'comments':await showComments(p);break
+  case 'older':await showComments(p,id);break
+  case 'del-comment':
+   ask('Eliminar comentario','Se eliminarán también el turno y la respuesta vinculados.',async()=>{
+    await api('remove-comment',{id});await refreshState();await updated(p);await showComments(p)
+   });break
+  case 'cancel':case 'delete-dm':
+   ask(act==='cancel'?'Cancelar turno':'Borrar conversación','Se eliminará este intercambio de Mensajes. Los comentarios públicos se conservan.',async()=>{
+    await api('cancel',{id});await render(true)
+   });break
+  case 'songs':
+   modal('Esto queda',`<div class="songs">${state.tracks.map(trackRow).join('')||'<p>Todavía no hay canciones publicadas.</p>'}</div>`);break
+  case 'play':player(tracks.get(id));break
+  case 'change-song':{
+   const {pool}=await api('studio')
+   modal('Canción del post',`<form id="change-song" data-post="${p.id}">
+   <label>Tu selección<select name="song"><option value="">Sin canción</option>
+   ${pool.map(t=>`<option value="${t.id}" ${t.id===p.track?.id?'selected':''}>${esc(t.title)} · ${esc(t.artist)}</option>`).join('')}</select></label>
+   <a href="#studio" class="textlink">Añadir más canciones</a><button class="btn primary">Guardar</button></form>`)
+   break
+  }
+  case 'drop':await api('studio/drop',{song:id});await render(true);break
+  case 'publish':
+   el.textContent='Timmy está escribiendo…'
+   try{const data=await api('studio/publish',{});go('post/'+data.id)}
+   finally{el.textContent='Pedir una publicación ahora'}
+   break
+ }
+}
+async function refreshState(){
+ const data=await api('start')
+ if(!state)return
+ const finished=state.waiting&&!data.waiting&&data.latest>state.latest
+ state=data
+ if(finished && page==='inbox'&&!dialog.open) {await render(true);return}
+ if(finished)toast('Timmy te respondió. Abre Mensajes para leerlo.')
+ if($('.aside'))$('.aside').outerHTML=rail()
+ document.querySelectorAll('.navitem[href="#inbox"]').forEach(a=>{a.outerHTML=navItem(nav[2])})
+ if(state.waiting && $('.ticket'))$('.ticket').outerHTML=pending(state.waiting)
+}
+async function submit(form){
+ const data=new FormData(form)
+ const text=data.get('text'),ai=data.has('ai')
+ const p=posts.get(Number(form.closest('[data-post]')?.dataset.post))
+ switch(form.id){
+  case 'search':go('explore/'+encodeURIComponent($('input',form).value.trim()));break
+  case 'compose':{
+   const story=form.dataset.mode==='story'
+   const result=await api('post',{story,text,photo});photo=''
+   go(story?'home':'post/'+result.id);toast('Publicado');break
+  }
+  case 'comment':
+   await api('comment',{post:p.id,text,reply:data.has('reply'),ai})
+   await refreshState();await updated(p)
+   if(dialog.contains(form))await showComments(p)
+   toast(data.has('reply')?'Turno guardado. Consulta la hora en Mensajes.':'Comentario publicado.');break
+  case 'dm':await api('message',{text,ai});await render();break
+  case 'config':
+   await api('studio/config',{frequency:Number(data.get('frequency')),calls:Number(data.get('calls')),images:data.has('images'),topic:data.get('topic')||''})
+   await render(true);toast('Ajustes guardados');break
+  case 'music':{
+   const result=await api('studio/import',{link:data.get('link')})
+   if(result.url)location.assign(result.url)
+   else {await render(true);toast('Canción añadida')}
+   break
+  }
+  case 'change-song':
+   await api('studio/song',{post:p.id,song:data.get('song')||null})
+   close();await refreshState();await updated(p);toast('Canción actualizada');break
+ }
+}
+document.addEventListener('change',e=>{
+ if(e.target.id==='file'&&e.target.files[0]){
+  const btn=$('#compose [type=submit]')
+  btn.disabled=true
+  loadPhoto(e.target.files[0]).catch(fail).finally(()=>btn.disabled=false)
+ }
+})
+document.addEventListener('click',e=>{
+ const el=e.target.closest('[data-action]')
+ if(!el){
+  if(e.target.closest('a[href^="#"]')?.getAttribute('href')===location.hash){e.preventDefault();render()}
+  return
+ }
+ e.preventDefault()
+ el.disabled=true
+ click(el).catch(fail).finally(()=>{el.disabled=false})
+})
+document.addEventListener('submit',e=>{
+ e.preventDefault()
+ const btn=e.submitter
+ if(btn)btn.disabled=true
+ submit(e.target).catch(fail).finally(()=>{if(btn)btn.disabled=false})
+})
+window.addEventListener('hashchange',()=>render())
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state)refreshState().catch(fail)})
+setInterval(()=>{if(!document.hidden&&state?.waiting)refreshState().catch(fail)},60000)
+
+const notice=new URLSearchParams(location.search).get('notice')
+if(notice)history.replaceState(null,'',location.pathname+location.hash)
+await render()
+const notices={
+ discord:'No se pudo completar el acceso. Inicia de nuevo con Discord. Si se repite, revisa el Redirect del servicio.',
+ imported:'Playlist importada. Tu selección está en el Estudio.',
+ spotify:'No se completó la importación. Se conserva tu selección anterior. Revisa el enlace y la autorización.',
+ spotify403:'Spotify denegó el acceso. Revisa los usuarios autorizados de tu app y elige una playlist tuya o colaborativa.'
+}
+if(Object.hasOwn(notices,notice)) modal('Timmy Social','<p>'+notices[notice]+'</p>')
+

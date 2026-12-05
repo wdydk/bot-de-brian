@@ -1,0 +1,5 @@
+data/
+.env*
+*.db*
+node_modules/
+.git
