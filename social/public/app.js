@@ -309,7 +309,7 @@ function choices(items,value){
 }
 function studioView() {
  const {settings:s,pool}=studio
- return h('Estudio del sensei',true)+`<section class="panel block spaced"><header><h2>Diario de Timmy</h2>${icon('lock')}</header>
+ return h('Estudio del sensei',true)+creatorTools()+`<section class="panel block spaced"><header><h2>Diario de Timmy</h2>${icon('lock')}</header>
  <form id="config">
  <label>Publicación automática
  <select name="frequency">${choices({0:'En pausa',1:'Una al día',3:'Cada tres días',7:'Una a la semana'},s.frequency)}</select></label>
@@ -341,15 +341,22 @@ function studioView() {
  ${pool.map(t=>`<div class="song-edit">${trackRow(t)}${button('drop','Quitar canción','x',`data-id="${t.id}"`)}</div>`).join('')}
  </section>`
 }
-function openComposer(story){
- photo=''
- modal(story?'Nueva historia':'Nueva publicación',`<form id="compose" data-mode="${story?'story':'post'}">
- ${person(state.me)}<textarea name="text" aria-label="Texto" maxlength="${story?220:1500}" placeholder="¿Qué quieres compartir?"></textarea>
- <input hidden id="file" type="file" accept="image/*">
- <div id="preview"></div>
- <button class="btn secondary" type="button" data-action="upload">${icon('photo')} Elegir foto</button>
- <small>Visible para quienes entren a Timmy Social. ${story?'Desaparece en 24 horas.':''}</small>
- <button type="submit" class="btn primary">Publicar</button></form>`)
+function creatorTools(){
+ return `<section class="studio-hero panel block"><span class="appearance">🔒 Panel privado del creador</span><h2>✦ Crea con Timmy</h2><p>Publica como Timmy y prepara historias y reels.</p><div class="pair"><button class="btn accent" data-action="timmy-post">Publicación</button><button class="btn secondary" data-action="timmy-story">Historia</button><button class="btn secondary" data-action="timmy-reel">Reel</button></div></section>
+ <section class="panel block spaced"><h2>Borradores IA · ${studio.drafts.length}</h2><form id="draft-form"><label>Idea o tema <textarea name="topic" maxlength="300" placeholder="¿Qué debería publicar Timmy?"></textarea></label><select name="kind"><option value="post">Publicación</option><option value="story">Historia</option></select><button class="btn accent">Generar borrador</button></form>
+ ${studio.drafts.map(d=>`<form class="draft" id="draft-action" data-id="${d.id}"><img src="${esc(d.scene)}" alt="Vista previa"><label>${d.kind==='story'?'Historia':'Publicación'}${d.due?' · '+fmt(d.due):''}<textarea name="text" maxlength="${d.kind==='story'?220:1500}">${esc(d.text)}</textarea></label><label>Programar <input type="datetime-local" name="due"></label><div class="pair"><button name="action" value="publish" class="btn accent">Publicar</button><button name="action" value="schedule" class="btn secondary">Programar</button><button name="action" value="delete" class="btn secondary">Borrar</button></div></form>`).join('')}</section>
+ <section class="panel block spaced"><h2>Ideas de video</h2><p>Timmy escribe el prompt, tú haces el video. Sin generación de video de pago.</p><button class="btn accent" data-action="new-idea">✦ Nueva idea</button><small>${studio.dm?'Envío a tu Discord configurado.':'Para enviar DMs falta SOCIAL_DISCORD_BOT_TOKEN en Railway.'}</small>
+ ${studio.ideas.map(i=>`<div class="draft"><p class="copy">${esc(i.prompt)}</p><small>${i.sent===-1?'Envío sin confirmar':i.sent?'Enviado '+fmt(i.sent):'Pendiente'}</small>${!i.sent?`<button class="btn secondary" data-action="send-idea" data-id="${i.id}">Enviar por DM</button>`:''}</div>`).join('')}</section>
+ <section class="panel block spaced"><h2>Automatización</h2><form id="frequencies"><label>Historias al día<select name="story">${choices({0:'Pausa',1:'Una',3:'Tres',7:'Siete'},studio.storyFrequency)}</select></label><label>Ideas de video<select name="video">${choices({0:'Pausa',3:'Cada 3 días',7:'Semanal'},studio.videoFrequency)}</select></label><button class="btn primary">Guardar frecuencias</button></form></section>`
+}
+function openComposer(mode,asTimmy=false){
+ photo=[];video=''
+ const story=mode==='story',reel=mode==='reel'
+ modal(story?'Nueva historia':reel?'Nuevo reel':'Nueva publicación',`<form id="compose" data-mode="${mode}" data-timmy="${asTimmy}">
+ ${person(asTimmy?state.timmy:state.me)}<textarea name="text" aria-label="Texto" maxlength="${story?220:1500}" placeholder="¿Qué quieres compartir?"></textarea>
+ <input hidden id="file" type="file" accept="${reel?'video/mp4':'image/*'}" ${!story&&!reel?'multiple':''}>
+ <div id="preview"></div><button class="btn secondary" type="button" data-action="upload">${icon(reel?'film':'photo')} ${reel?'Elegir MP4 (máx. 12 MB)':story?'Elegir foto':'Elegir hasta 5 fotos'}</button>
+ <small>Visible en Timmy Social. ${story?'Desaparece en 24 horas.':''}</small><button type="submit" class="btn primary">Publicar</button></form>`)
 }
 async function loadPhoto(file){
  const v=turn
@@ -363,17 +370,20 @@ async function loadPhoto(file){
   const can=document.createElement('canvas')
   can.width=Math.max(1,Math.round(img.width*ratio));can.height=Math.max(1,Math.round(img.height*ratio))
   can.getContext('2d').drawImage(img,0,0,can.width,can.height)
-  photo=can.toDataURL('image/jpeg',0.83)
-  if(photo.length>1550000)photo=can.toDataURL('image/jpeg',0.54)
-  $('#preview').innerHTML=`<img alt="Vista previa" src="${photo}">${button('clear','Quitar foto','x')}`
- } catch {throw Error('No se pudo abrir la foto. Prueba con JPEG o PNG.')}
- finally {URL.revokeObjectURL(src)}
+  let pic=can.toDataURL('image/jpeg',0.83)
+  if(pic.length>1550000)pic=can.toDataURL('image/jpeg',0.54)
+  photo.push(pic);previewPhotos()
+ }catch{throw Error('No se pudo abrir la foto. Prueba con JPEG o PNG.')}
+ finally{URL.revokeObjectURL(src)}
+}
+function previewPhotos(){
+ $('#preview').innerHTML=photo.map((src,i)=>`<div><img alt="Vista previa ${i+1}" src="${src}">${button('clear','Quitar foto','x',`data-id="${i}"`)}</div>`).join('')
 }
 function comment(c) {
  const reply=c.answer?`<div class="answer">${person(state.timmy,c.completed)}<p class="copy">${esc(c.answer)}</p></div>`:''
  return `<div class="thread"><header>${person(c.author,c.time)}
  ${state.me.owner||c.user===state.me.id?button('del-comment','Borrar comentario','trash',`data-id="${c.id}"`):''}</header>
- <p class="copy">${esc(c.text)}</p>${reply}</div>`
+ <p class="copy">${c.parent?'↳ ':''}${esc(c.text)}</p><div class="comment-actions"><button data-action="comment-like" data-id="${c.id}" aria-pressed="${c.liked}">${icon('like')} ${c.likes}</button><button data-action="reply-comment" data-id="${c.id}">Responder</button></div>${reply}</div>`
 }
 async function showComments(p,before) {
  const v=turn
@@ -386,11 +396,11 @@ async function showComments(p,before) {
   $('#comments').insertAdjacentHTML('afterbegin',list)
   return
  }
- modal('Comentarios',`<div data-post="${p.id}"><div id="comments">${list}</div><form id="comment"><label>Comentario público
+ replyParent=null;modal('Comentarios · '+p.stats.comments,`<div data-post="${p.id}"><div id="comments">${list}</div><form id="comment"><small id="reply-target"></small><label>Comentario público
  <textarea name="text" maxlength="900" placeholder="Escribe un comentario…" required></textarea></label>
  ${p.user==='timmy'?(state.waiting?'<a href="#inbox" class="textlink">Ya tienes un turno. Ver lista de espera</a>':
  '<label class="toggle"><input type="checkbox" name="reply" checked> Pedir respuesta pública a Timmy · 3 a 5 h</label>'+consent()):''}
- <button class="btn primary">Comentar</button></form></div>`)
+ <button class="btn primary">Comentar</button></form></div>`,'comments-sheet')
  $('#comments').scrollTop=$('#comments').scrollHeight
 }
 function player(t,el) {
@@ -456,10 +466,18 @@ async function click(el){
    if(page==='profile'||page==='following') await render(true)
    break
   }
-  case 'story':case 'create':openComposer(act==='story');break
-  case 'upload':$('#file').click();break
-  case 'clear':photo='';$('#file').value='';$('#preview').replaceChildren();break
-  case 'highlight':{
+  case 'story':openComposer('story');break
+ case 'create':modal('Crear',`<div class="options">${opt('new-post','photo','Publicación')}${opt('story','plus','Historia')}${opt('new-reel','film','Reel')}</div>`);break
+ case 'new-post':openComposer('post');break
+ case 'new-reel':openComposer('reel');break
+ case 'timmy-post':case 'timmy-story':case 'timmy-reel':openComposer(act.slice(6),true);break
+ case 'upload':$('#file').click();break
+ case 'clear':photo.splice(Number(id)||0,1);video='';$('#file').value='';previewPhotos();break
+ case 'new-idea':await api('studio/idea',{});await render(true);break
+ case 'send-idea':await api('studio/send-idea',{id:Number(id)});await render(true);toast('Prompt enviado');break
+ case 'comment-like':await api('comment-like',{id:Number(id),active:el.getAttribute('aria-pressed')!=='true'});await showComments(p);break
+ case 'reply-comment':replyParent=Number(id);$('#reply-target').textContent='Respondiendo al comentario';$('#comment textarea').focus();break
+ case 'highlight':{
    const [label,img,text]=highlights[id]
    modal(label,`<div class="feature">${person(state.timmy)}<img src="${img}" alt="${label}"><p>${esc(text)}</p>
    ${id==='2'?'<button class="btn accent" data-action="songs">Ver canciones</button>':''}
@@ -538,7 +556,7 @@ async function refreshState(){
  document.querySelectorAll('.navitem[href="#inbox"]').forEach(a=>{a.outerHTML=navItem(nav[2])})
  if(state.waiting && $('.ticket'))$('.ticket').outerHTML=pending(state.waiting)
 }
-async function submit(form){
+async function submit(form,submitter){
  const data=new FormData(form)
  const text=data.get('text'),ai=data.has('ai')
  const p=posts.get(Number(form.closest('[data-post]')?.dataset.post))
@@ -546,17 +564,20 @@ async function submit(form){
   case 'search':go('explore/'+encodeURIComponent($('input',form).value.trim()));break
   case 'compose':{
    const story=form.dataset.mode==='story'
-   const result=await api('post',{story,text,photo});photo=''
+   if(form.dataset.mode==='reel'&&!video)throw Error('Elige un video MP4.');const result=await api(form.dataset.timmy==='true'?'studio/post':'post',{story,text,photos:photo,video});photo=[];video=''
    go(story?'home':'post/'+result.id);toast('Publicado');break
   }
   case 'comment':
-   await api('comment',{post:p.id,text,reply:data.has('reply'),ai})
+   await api('comment',{post:p.id,text,reply:data.has('reply')&&!replyParent,ai,parent:replyParent});replyParent=null
    await refreshState();await updated(p)
    if(dialog.contains(form))await showComments(p)
    toast(data.has('reply')?'Turno guardado. Consulta la hora en Mensajes.':'Comentario publicado.');break
   case 'dm':await api('message',{text,ai});await render();break
   case 'theme-form':await api('theme',{theme:data.get('theme')});await render(true);break
-   case 'config':
+   case 'draft-form':await api('studio/draft',{kind:data.get('kind'),topic:data.get('topic')||''});await render(true);break
+ case 'draft-action':await api('studio/draft-action',{id:Number(form.dataset.id),action:submitter?.value,text:data.get('text'),due:new Date(data.get('due')).getTime()});await render(true);break
+ case 'frequencies':await api('studio/frequencies',{story:Number(data.get('story')),video:Number(data.get('video'))});await render(true);break
+ case 'config':
    await api('studio/config',{frequency:Number(data.get('frequency')),calls:Number(data.get('calls')),images:data.has('images'),topic:data.get('topic')||''})
    await render(true);toast('Ajustes guardados');break
   case 'music':{
@@ -574,7 +595,20 @@ document.addEventListener('change',e=>{
  if(e.target.id==='file'&&e.target.files[0]){
   const btn=$('#compose [type=submit]')
   btn.disabled=true
-  loadPhoto(e.target.files[0]).catch(fail).finally(()=>btn.disabled=false)
+  const files=[...e.target.files],mode=$('#compose').dataset.mode,v=turn
+  const work=async()=>{
+   if(mode==='reel'){
+    const file=files[0]
+    if(file.size>12000000||(!file.name.toLowerCase().endsWith('.mp4')&&file.type!=='video/mp4'))throw Error('Elige un MP4 de hasta 12 MB.')
+    const result=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).replace(/^data:[^;]*;base64,/,'data:video/mp4;base64,'));r.onerror=reject;r.readAsDataURL(file)})
+    if(v!==turn)return;video=result
+    $('#preview').innerHTML='<div><p>Video seleccionado ✓</p>'+button('clear','Quitar video','x')+'</div>'
+   }else{
+    photo=[]
+    for(const file of files.slice(0,mode==='story'?1:5)){if(v!==turn)return;await loadPhoto(file)}
+   }
+  }
+  work().catch(fail).finally(()=>btn.disabled=false)
  }
 })
 document.addEventListener('click',e=>{
@@ -591,7 +625,7 @@ document.addEventListener('submit',e=>{
  e.preventDefault()
  const btn=e.submitter
  if(btn)btn.disabled=true
- submit(e.target).catch(fail).finally(()=>{if(btn)btn.disabled=false})
+ submit(e.target,e.submitter).catch(fail).finally(()=>{if(btn)btn.disabled=false})
 })
 window.addEventListener('hashchange',()=>render())
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&state)refreshState().catch(fail)})
