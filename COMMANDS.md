@@ -130,9 +130,21 @@ Las delegaciones de moderación admiten las siete capacidades enumeradas en el [
 | `>sorteos` o `/sorteos` | Muestra en privado los próximos diez sorteos abiertos en canales que puedes leer. También puedes preguntar «¿Qué sorteos hay activos?». |
 | `>giveaway #giveaway hours: 5 prize: 5k Robux winners: 2` | Prepara el embed y el botón de entrada. Admite `minutes`, `hours` y `days`. |
 | `@Timmy Max crea un sorteo en #giveaway de 2 días, premio: VIP, ganadores: 2 y anúncialo en #evento` | Prepara el sorteo y el anuncio en los dos canales indicados. |
+| `/server evento` o `>evento` | Prepara un evento de Discord con horario y enlace. |
 | `>ask hazme un evento en #evento diciendo que el torneo TSB empieza el sábado a las 6` | Abre el borrador del anuncio con el texto indicado. |
 
 El dueño o un administrador publica. Si Timmy pregunta cuántos ganadores habrá, basta responder `>ask 2`. Si solo falta el premio, responde por ejemplo `>ask 5k Robux`. Comprueba el borrador y pulsa **Publicar**. Cada miembro puede entrar una vez. Los resultados aparecen en el embed al finalizar.
+
+### Programar un evento
+
+En `/server evento`, completa `nombre`, `inicio` y `fin`. Usa `lugar` para indicar dónde se celebra o selecciona el canal en `voz`. Añade `aviso` y `descripcion` si los necesitas. En el comando de prefijo, selecciona las menciones reales de Discord al indicar un canal. Usa `-` si quieres escribir una descripción sin publicar un aviso.
+
+```text
+>evento "nombre" inicio fin "lugar o #voz" [#avisos|-] ["descripción"]
+>evento "Torneo TSB" 2026-12-19T18:00-06:00 2026-12-19T20:00-06:00 "Roblox" - "Trae a tu equipo"
+```
+
+Usa fechas futuras con un desplazamiento horario explícito o con `Z` para UTC. Revisa los datos y pulsa **Crear evento**. Los miembros pueden pulsar **Interesado** en Discord para recibir una notificación al inicio. Para voz restringida, usa `/server evento` y deja `aviso` vacío. Consulta los permisos y el inicio de eventos de voz en el [README](README.md#agenda-del-servidor).
 
 ## Niveles, boosts y verificación
 

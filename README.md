@@ -4,9 +4,19 @@ Timmy recibe a tus miembros, celebra sus niveles y agradece cada boost. También
 
 ## Sorteos y eventos con Timmy
 
-Un dueño o administrador puede escribir `@Timmy Max créame un giveaway en #giveaway de 5 horas, premio: 5k Robux, ganadores: 2 y anúncialo en #evento`. Selecciona los canales reales al escribir. Timmy muestra ambos destinos antes de **Publicar**. También entiende minutos y días. Para un evento independiente, prueba `>ask hazme un evento en #evento diciendo que el torneo TSB empieza el sábado a las 6`.
+Un dueño o administrador puede escribir `@Timmy Max créame un giveaway en #giveaway de 5 horas, premio: 5k Robux, ganadores: 2 y anúncialo en #evento`. Selecciona los canales reales al escribir. Timmy muestra ambos destinos antes de **Publicar**. También entiende minutos y días.
 
 Los miembros pulsan **Entrar** y reciben una confirmación privada. Timmy guarda las entradas, el plazo y los resultados en `giveaways.sqlite`. Si se reinicia en mitad del sorteo, retoma el cierre. Sortea personas distintas y actualiza el embed original. El organizador se encarga de entregar el premio.
+
+### Agenda del servidor
+
+Como dueño o administrador, abre `/server evento`. Completa `nombre`, `inicio` y `fin`, y elige un solo destino entre `lugar` y `voz`. Puedes añadir una `descripcion` y elegir un canal en `aviso` para compartir el enlace. Para un canal de voz restringido, usa `/server evento` y deja `aviso` vacío.
+
+Escribe las fechas con su zona horaria, como `2026-12-19T18:00-06:00` o `2026-12-20T00:00Z`. La vista previa muestra las horas según tu zona. Revísala y pulsa **Crear evento**. Los miembros pueden abrir el enlace o buscarlo en **Eventos** y pulsar **Interesado** para recibir una notificación cuando empiece.
+
+Discord inicia y termina automáticamente los eventos con `lugar`. Para uno de voz, inicia el evento desde **Eventos** cuando llegue la hora. Timmy necesita **Crear eventos** en el servidor para un evento con `lugar`. En voz necesita **Crear eventos**, **Ver canal** y **Conectar** en el canal elegido.
+
+Para preparar un anuncio como mensaje, prueba `>ask hazme un evento en #evento diciendo que el torneo TSB empieza el sábado a las 6`.
 
 ## Primeros pasos con la comunidad
 

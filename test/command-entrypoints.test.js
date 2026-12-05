@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
-const { ChannelType, PermissionsBitField, Collection, ActivityType } = require('discord.js');
+const { ChannelType, PermissionsBitField, Collection, ActivityType, MessageFlags } = require('discord.js');
 const { createAudioPlayer, NoSubscriberBehavior, VoiceConnectionStatus } = require('@discordjs/voice');
 const { buildBot } = require('../index');
 const { Store } = require('../src/core');
@@ -201,12 +201,15 @@ test('a single shared link reaches the play handler once in the music channel', 
     assert.deepEqual(played,[audius,SPOTIFY]);
 });
 
-const grouped=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole']);
+const eventStart = new Date(Date.now() + 86400000).toISOString().slice(0, 16) + 'Z';
+const eventEnd = new Date(Date.parse(eventStart) + 3600000).toISOString().slice(0, 16) + 'Z';
+const grouped=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole','evento']);
 const musicGrouped=new Set(['play','join','stop','skip','pause','resume','shuffle','volume','bass','slowed','loop','queue','nowplaying','djrole']);
 const inputs={
     stealemoji:['prueba'],stealsticker:['prueba'],serverpro:['check'],gif:['normal','1'],media:['sticker'],speechbubble:[],mt:[],
     help:['play'],official:['plan'],levelmessage:['view'],boostmessage:['view'],ask:['¿Qué es una playlist?'],
     cumple:['31/12'],giveaway:[CHANNEL,'5 horas','premio','1'],staffconfig:['list'],
+    evento:['Copa de prueba',eventStart,eventEnd,'Roblox TSB'],
     customcmd:['text saludo Hola'],dado:['6'],'8ball':['¿Jugamos?'],vc:['limit 3'],socialconfig:['on'],
     hug:[OTHER],kiss:[OTHER],slap:[OTHER],ship:[OTHER],marry:[OTHER],socialprivacy:['status'],
     roblox:['42'],translate:['es','hello'],support:['Cómo uso play'],recuerda:['lista'],
@@ -219,7 +222,8 @@ const inputs={
     role:[OTHER,ROLE,'add'],slowmode:['5'],say:['Hola mundo'],ticketsetup:[CATEGORY,SUPPORT],
     play:[SPOTIFY],volume:['25'],loop:['off']
 };
-const prefixForms={access:'fakepermissions list',giveaway:'<#'+CHANNEL+'> hours: 5 prize: premio winners: 1'};
+const prefixForms={access:'fakepermissions list',giveaway:'<#'+CHANNEL+'> hours: 5 prize: premio winners: 1',
+    evento:'"Copa de prueba" '+eventStart+' '+eventEnd+' "Roblox TSB" - "Una descripción"'};
 const musicOrder=['join','spotify','play','queue','nowplaying','pause','resume','volume','bass','slowed','loop','shuffle','skip','audiotest','stop','musicdiag'];
 for(const surface of ['prefix','slash']){
     test('ejecuta el catálogo completo por '+surface+' con los transportes de prueba',async t=>{
@@ -371,6 +375,93 @@ test('native slash configuration saves role, text and action fields, and blocks 
  out=await nativeCall('color',{valor:'#a2d67c'});assert.equal(out.at(-1).embeds[0].description,'#A2D67C');
  await nativeCall('autorole',{estado:'off'});assert.equal(store.guild(G).autorole,null);
 });
+test('programa un evento tras confirmar /server evento y vuelve a comprobar al organizador', async t => {
+    const { app, nativeCall, member, messages } = fixture(t);
+    const guild = app.client.guilds.cache.get(G);
+    const channel = guild.channels.cache.get(CHANNEL);
+    const announcements = guild.channels.cache.get(ANNOUNCEMENTS);
+    const eventId = '610000000000000001';
+    const eventUrl = 'https://discord.com/events/' + G + '/' + eventId;
+    const requests = [], notices = [];
+
+    app.client.token = 'mock-discord-token';
+    app.client.rest = {
+        options: {
+            makeRequest: async (url, options) => {
+                requests.push({ url, method: options.method, body: JSON.parse(options.body) });
+                return Response.json({ id: eventId }, { status: 201 });
+            }
+        }
+    };
+    announcements.send = async payload => notices.push(payload);
+
+    const server = app.slashDefinitions().find(definition => definition.name === 'server');
+    const eventOptions = server.options.find(option => option.name === 'evento').options;
+    assert.deepEqual(eventOptions.map(option => option.name), ['nombre', 'inicio', 'fin', 'lugar', 'voz', 'aviso', 'descripcion']);
+    assert.deepEqual(eventOptions.find(option => option.name === 'voz').channel_types, [ChannelType.GuildVoice]);
+    assert.deepEqual(eventOptions.find(option => option.name === 'aviso').channel_types, [ChannelType.GuildText, ChannelType.GuildAnnouncement]);
+    const fields = {
+        nombre: 'Copa de prueba', inicio: eventStart, fin: eventEnd,
+        lugar: 'Roblox TSB', aviso: ANNOUNCEMENTS, descripcion: 'Eliminación directa'
+    };
+
+    let flags;
+    const prepare = who => nativeCall('server', fields, who, 'evento', null, null, {
+        async deferReply(options) {
+            this.deferred = true;
+            flags = options.flags;
+        }
+    });
+    const receive = app.client.listeners('interactionCreate')[0];
+    async function confirm(preview, message, who) {
+        const customId = preview.components[0].components[0].custom_id;
+        assert.match(customId, /^tm:event:create:[a-f0-9]{24}$/);
+        const replies = [];
+        const reply = async payload => replies.push(payload);
+        await receive({
+            guild, guildId: G, channel, channelId: CHANNEL, user: member(who).user, message, customId,
+            isButton: () => true, isChatInputCommand: () => false, reply, editReply: reply, followUp: reply,
+            async deferUpdate() { this.deferred = true; }
+        });
+        return replies.at(-1);
+    }
+
+    const refused = await prepare(OTHER);
+    assert.match(refused.at(-1).content, /administrador/i);
+    const conflicting = await nativeCall('server', { ...fields, voz: VOICE }, OWNER, 'evento');
+    assert.match(conflicting.at(-1).content, /solo una de las dos/);
+
+    const [preview] = await prepare(OWNER);
+    const previewMessage = messages.last();
+    assert.equal(flags, MessageFlags.Ephemeral);
+    assert.equal(preview.embeds[0].title, fields.nombre);
+    assert.equal(preview.embeds[0].description, fields.descripcion);
+    assert.equal(requests.length, 0);
+    assert.equal(notices.length, 0);
+    assert.match((await confirm(preview, previewMessage, OTHER)).content, /❌/);
+    assert.equal(requests.length, 0);
+
+    const outcomes = await Promise.all([confirm(preview, previewMessage, OWNER), confirm(preview, previewMessage, OWNER)]);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].method, 'POST');
+    assert.equal(new URL(requests[0].url).pathname, '/api/v10/guilds/' + G + '/scheduled-events');
+    assert.equal(requests[0].body.name, fields.nombre);
+    assert.equal(requests[0].body.description, fields.descripcion);
+    assert.equal(requests[0].body.entity_metadata.location, fields.lugar);
+    const created = outcomes.find(outcome => outcome.components?.[0]?.components[0]?.url === eventUrl);
+    assert.ok(created);
+    assert.deepEqual(created.embeds, []);
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].components[0].components[0].url, eventUrl);
+
+    member(OTHER).permissions.add('Administrator');
+    const [revokedPreview] = await prepare(OTHER);
+    member(OTHER).permissions.remove('Administrator');
+    assert.match((await confirm(revokedPreview, messages.last(), OTHER)).content, /ya no tiene permiso/i);
+    assert.equal(requests.length, 1);
+    assert.equal(notices.length, 1);
+});
+
 test('native tournament route renders, enrolls through button, updates one board and announces champion',async t=>{
  const {app,store,nativeCall,member,messages}=fixture(t);
  const REF='210000000000000004';

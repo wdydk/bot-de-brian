@@ -15,6 +15,7 @@ const hints = {
     nowplaying:'suena sonando actualmente escuchando cancion',
     ticket:'abrir abro ticket soporte ayuda privada', sorteos:'sorteos activos abiertos participar',
     ticketpanel:'publicar publico panel tickets', giveaway:'crear sorteo sortear premio',
+    evento:'programar agenda agendar crear evento calendario discord aviso horario interesado',
     greroll:'elegir otro ganador sorteo repetir', gend:'terminar finalizar cerrar sorteo',
     robloxlink:'vincular vinculo enlazar cuenta roblox verificar',
     translate:'traducir traduzco traduccion idioma', profile:'perfil competitivo tsb roblox',
