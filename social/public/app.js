@@ -56,7 +56,10 @@ function toast(t) {
  if(dialog.open) dialog.append(box)
  to=setTimeout(()=>{ box.textContent='' },4500)
 }
+let storyTimer,storyList=[],storyAt=0,storyElapsed=0,storyHeld=false
 function close() {
+ clearInterval(storyTimer)
+ storyHeld=false
  document.body.append($('#toast'))
  if(dialog.open) dialog.close()
  dialog.innerHTML=''
@@ -152,12 +155,52 @@ const highlights=[
  ['Esto queda','/ritmo.webp','Mi sensei elige las canciones. Yo anoto cuáles quedan con cada momento.'],
  ['Mis notas','/notas.webp','Le pregunté a Brian cómo empezar el entrenamiento. Me pidió que primero soltara el cuaderno.']
 ]
+function storyBubbles(){
+ const mine=state.stories.filter(s=>s.user===state.me.id)
+ const grouped=new Map()
+ for(const s of state.stories)if(s.user!==state.me.id&&!grouped.has(s.user))grouped.set(s.user,s)
+ return `<div class="own-story ${mine.length?'has-story':''}">${bubble('Tu historia',state.me.avatar,mine.length?'see-story':'story',mine.length?'data-id="'+mine.at(-1).id+'"':'')}${mine.length?button('story','Añadir historia','plus'):''}</div>`+
+ [...grouped.values()].map(s=>bubble(s.author.name,s.author.avatar,'see-story',`data-id="${s.id}"`)).join('')
+}
+function openStories(id){
+ const first=state.stories.find(s=>s.id===Number(id))
+ if(!first)return
+ const groups=new Map()
+ for(const s of state.stories.filter(s=>s.time+86400000>Date.now()).sort((a,b)=>a.time-b.time)){
+  if(!groups.has(s.user))groups.set(s.user,[])
+  groups.get(s.user).push(s)
+ }
+ const own=groups.get(first.user)||[]
+ const remaining=[...groups.entries()].filter(([u])=>u!==first.user&&u!==state.me.id).flatMap(([,list])=>list)
+ storyList=[...own,...remaining];storyAt=0
+ if(storyList.length)drawStory()
+}
+function drawStory(){
+ const s=storyList[storyAt]
+ if(!s){close();return}
+ const group=storyList.filter(x=>x.user===s.user),index=group.findIndex(x=>x.id===s.id),own=s.user===state.me.id
+ modal('Historia',`<div class="story-screen">
+ <div class="story-progress">${group.map((_,i)=>`<span class="${i<index?'done':i===index?'current':''}"><i></i></span>`).join('')}</div>
+ <div class="story-top">${avatar(s.author)}<div><b>${own?'Tu historia':esc(s.author.name)}</b><small>${relative(s.time)}</small></div>${button('close','Cerrar historia','x')}</div>
+ <div class="story-media">${s.image?'<img src="'+esc(s.image)+'" alt="Historia">':''}${s.text?'<p class="story-caption">'+esc(s.text)+'</p>':''}
+ <button class="story-zone prev" data-action="story-prev" aria-label="Historia anterior"></button><button class="story-zone next" data-action="story-next" aria-label="Historia siguiente"></button></div>
+ <div class="story-bottom">${own?'<button data-action="story">'+icon('plus')+' Añadir historia</button>':'<a href="#profile/'+s.user+'">'+icon('user')+' Ver perfil</a>'}${own||state.me.owner?button('remove','Eliminar historia','trash','data-id="'+s.id+'"'):''}</div></div>`,'story-full')
+ storyElapsed=0;storyHeld=false
+ let last=performance.now()
+ storyTimer=setInterval(()=>{
+  const now=performance.now()
+  if(!storyHeld&&!document.hidden)storyElapsed+=Math.min(150,now-last)
+  last=now
+  const bar=$('.story-progress .current i',dialog)
+  if(bar)bar.style.width=Math.min(100,storyElapsed/70)+'%'
+  if(storyElapsed>=7000){storyAt++;drawStory()}
+ },50)
+}
 function homeHead(){
  return `<header class="tabs">${[['home','Para ti'],['following','Siguiendo'],['diary','Diario']].map(([id,label])=>
   `<a href="#${id}" class="${id===page?'selected':''}">${label}</a>`).join('')}
   ${button('refresh','Actualizar publicaciones','refresh')}</header>
-  <div class="stories">${bubble('Tu historia',state.me.avatar,'story')}
-  ${state.stories.map(p=>bubble(p.author.name,p.image||p.author.avatar,'see-story',`data-id="${p.id}"`)).join('')}
+  <div class="stories">${storyBubbles()}
   </div>${state.reels?.length?`<section class="reel-discovery"><a href="#reels"><b>${icon('film')} Reels del día</b><small>Videos de la comunidad</small></a><div>${state.reels.map(p=>`<a class="reel-peek" href="#post/${p.id}"><video src="/reel/${p.id}" preload="metadata" muted playsinline></video>${icon('play')}</a>`).join('')}</div></section>`:''}`
 }
 function trackRow(t) {
@@ -182,7 +225,7 @@ function actions(p){
 }
 function media(p){
  const photos=p.photos||[p.image].filter(Boolean)
- if(p.reel)return `<video class="reel-video" src="/reel/${p.id}" controls playsinline loop preload="metadata"></video>`
+ if(p.reel)return `<div class="feed-reel"><video class="reel-video" src="/reel/${p.id}" controls playsinline loop preload="metadata"></video></div>`
  if(!photos.length)return ''
  return `<div class="album"><div class="album-scroll" tabindex="0" aria-label="Fotos de la publicación">${photos.map((src,i)=>`<button class="picture" data-action="zoom" data-image="${i}" aria-label="Ampliar foto ${i+1}"><img src="${esc(src)}" alt="Foto ${i+1}" loading="lazy"></button>`).join('')}</div>${photos.length>1?`<span class="album-count">1/${photos.length}</span><div class="album-dots">${photos.map((_,i)=>`<button type="button" data-action="slide" data-id="${i}" class="${i===0?'selected':''}" aria-label="Foto ${i+1}"></button>`).join('')}</div>`:''}</div>`
 }
@@ -204,7 +247,7 @@ function profile(u,tab){
  const stories=state.stories.filter(s=>s.user===u.id)
  return `<div class="panel pro"><div class="cover ${t?'':'abstract'}"></div><div class="inset">
  <div class="profile-top">${avatar(u)}<div class="profile-info"><strong>${name(u)}</strong><small>@${esc(u.username)}</small>${stats(u,true)}</div></div>
- ${t?`<p>${bio}</p><small class="appearance">✦ Anime de hoy: ${esc(u.appearance||'Discípulo')}</small>`:u.owner?'<p>El sensei de Timmy Max.</p>':''}
+ ${t?`<p>${bio}</p><small class="appearance">✦ Estilo de contenido de hoy: ${esc(u.appearance||'Discípulo')}</small>`:u.owner?'<p>El sensei de Timmy Max.</p>':''}
  <div class="pair">${self?`<a href="/auth/discord" class="btn secondary">${icon('refresh')} Sincronizar</a>${u.owner?'<a class="btn accent" href="#studio">Estudio</a>':''}<a class="btn secondary" href="#settings" aria-label="Configuración">${icon('studio')}</a>`:follow(u)}
  ${t?'<a href="#inbox" class="btn secondary">Mensaje</a>':''}</div></div></div>
  <div class="stories profile-stories">${self?bubble('Nueva',u.avatar,'story'):''}${stories.map(p=>bubble('Historia',p.image||u.avatar,'see-story',`data-id="${p.id}"`)).join('')}${t?highlights.map(([label,img],i)=>bubble(label,img,'highlight',`data-id="${i}"`)).join(''):''}</div>
@@ -227,6 +270,7 @@ async function fill(params,v){
  out.insertAdjacentHTML('beforeend',data.posts.map(grid?tile:card).join(''))
  moreParams=data.next?{...params,before:data.next}:null
  $('#more').hidden=!moreParams
+ out.querySelectorAll('.album-scroll').forEach(sizeAlbum)
  if(!out.children.length){
   out.innerHTML=page==='saved'?empty('save','Todavía no guardas nada','Toca el marcador de una publicación para encontrarla aquí.'):
    page==='following'?empty('user','Elige a quién seguir','<a href="#profile/timmy">Empieza por Timmy Max</a> o busca perfiles en Explorar.'):
@@ -483,14 +527,9 @@ async function click(el){
    ${id==='2'?'<button class="btn accent" data-action="songs">Ver canciones</button>':''}
    <button class="textlink" data-action="highlight" data-id="${(Number(id)+1)%highlights.length}">Siguiente ${icon('right')}</button></div>`);break
   }
-  case 'see-story':{
-   const s=state.stories.find(p=>p.id===Number(id))
-   if(!s||s.time+86400000<Date.now()) {await render(true);break}
-   modal('Historia',`<div class="feature">${person(s.author,s.time)}
-    ${s.image?'<img src="'+s.image+'" alt="">':''}<p class="copy">${esc(s.text)}</p>
-    ${state.me.owner||s.user===state.me.id?button('remove','Eliminar historia','trash','data-id="'+s.id+'"'):''}</div>`)
-   break
-  }
+  case 'see-story':openStories(id);break
+  case 'story-prev':storyAt=Math.max(0,storyAt-1);drawStory();break
+  case 'story-next':storyAt++;drawStory();break
   case 'zoom':modal('Imagen',`<img class="full" src="${esc((p.photos||[p.image])[Number(el.dataset.image)||0])}" alt="Imagen de la publicación">`,'large');break
   case 'post-menu':
    modal('Publicación',`<div class="options" data-post="${p.id}">   ${state.me.owner&&p.user==='timmy'?opt('change-song','note','Cambiar canción'):''}
@@ -642,5 +681,19 @@ const notices={
 if(Object.hasOwn(notices,notice)) modal('Timmy Social','<p>'+notices[notice]+'</p>')
 
 
-document.addEventListener('scroll',e=>{const el=e.target;if(!el?.classList?.contains('album-scroll'))return;const n=Math.round(el.scrollLeft/el.clientWidth),parent=el.closest('.album'),dots=[...parent.querySelectorAll('.album-dots button')];if(dots.length){parent.querySelector('.album-count').textContent=(n+1)+'/'+dots.length;dots.forEach((d,i)=>d.classList.toggle('selected',i===n))}},true)
+function sizeAlbum(scroll){
+ if(!scroll?.clientWidth)return
+ const i=Math.max(0,Math.round(scroll.scrollLeft/scroll.clientWidth)),img=scroll.children[i]?.querySelector('img')
+ if(img?.naturalWidth){const height=Math.min(scroll.clientWidth*img.naturalHeight/img.naturalWidth,Math.max(160,window.innerHeight*.76));scroll.style.height=height+'px'}
+ const dots=[...scroll.parentElement.querySelectorAll('.album-dots button')]
+ if(dots.length){scroll.parentElement.querySelector('.album-count').textContent=(i+1)+'/'+dots.length;dots.forEach((d,j)=>d.classList.toggle('selected',i===j))}
+}
+document.addEventListener('scroll',e=>{const el=e.target;if(el?.classList?.contains('album-scroll'))sizeAlbum(el)},true)
+document.addEventListener('load',e=>{if(e.target.tagName==='IMG'&&e.target.closest('.album-scroll'))sizeAlbum(e.target.closest('.album-scroll'))},true)
+window.addEventListener('resize',()=>document.querySelectorAll('.album-scroll').forEach(sizeAlbum))
 document.addEventListener('play',e=>{if(e.target.tagName==='VIDEO')document.querySelectorAll('video').forEach(v=>{if(v!==e.target)v.pause()})},true)
+dialog.addEventListener('pointerdown',e=>{if(e.target.closest('.story-media')){storyHeld=true;storyPressed=performance.now()}})
+let storyPressed=0
+window.addEventListener('pointerup',()=>storyHeld=false)
+window.addEventListener('pointercancel',()=>storyHeld=false)
+dialog.addEventListener('click',e=>{if(e.target.closest('.story-zone')&&performance.now()-storyPressed>400){e.stopPropagation();e.preventDefault()}},true)
