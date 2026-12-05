@@ -289,3 +289,21 @@ test('V2 albums, theme per account, creator-only reels and drafts',async t=>{
  advance(day);await timmy.tick()
  assert.equal(db.get('SELECT count(*) n FROM posts WHERE story=1').n,1)
 })
+
+test('Video idea sends only to configured sensei and does not repeat automatically',async()=>{
+ const db=connect(':memory:',pool)
+ const calls=[]
+ try{
+  db.set('storyFrequency',0);db.set('config',{frequency:0,calls:0,images:false,topic:''})
+  const t=disciple(db,{...env,SOCIAL_DISCORD_BOT_TOKEN:'test-token'},async(url,opt)=>{
+   calls.push({url,body:JSON.parse(opt.body)})
+   return Response.json({id:'100000000000000099'})
+  },Date.now)
+  await t.tick();await t.tick()
+  assert.equal(calls.length,2)
+  assert.equal(calls[0].body.recipient_id,a)
+  assert.match(calls[1].body.content,/Sensei/)
+  assert.deepEqual(calls[1].body.allowed_mentions,{parse:[]})
+  assert.ok(db.get('SELECT sent FROM video_ideas').sent>0)
+ }finally{db.close()}
+})

@@ -79,7 +79,7 @@ export function routes(db,env,login,timmy,request,clock) {
       case '/api/studio':
         check(id===owner,'Acceso privado.',403)
         return {pool:read('pool',[]),settings:timmy.config(),openai:!!env.SOCIAL_OPENAI_KEY,spotify:!!env.SPOTIFY_CLIENT_ID,
-          calls:timmy.budget('text'),images:timmy.budget('image'),last:read('lastPost'),drafts:all('SELECT * FROM drafts ORDER BY id DESC LIMIT 40'),ideas:all('SELECT * FROM video_ideas ORDER BY id DESC LIMIT 30'),dm:!!env.SOCIAL_DISCORD_BOT_TOKEN,storyFrequency:read('storyFrequency',1),videoFrequency:read('videoFrequency',0)}
+          calls:timmy.budget('text'),images:timmy.budget('image'),last:read('lastPost'),drafts:all('SELECT * FROM drafts ORDER BY id DESC LIMIT 40'),ideas:all('SELECT * FROM video_ideas ORDER BY id DESC LIMIT 30'),dm:!!env.SOCIAL_DISCORD_BOT_TOKEN,storyFrequency:read('storyFrequency',1),videoFrequency:read('videoFrequency',env.SOCIAL_DISCORD_BOT_TOKEN?7:0)}
       default: check(false,'Ruta desconocida.',404)
     }
   }

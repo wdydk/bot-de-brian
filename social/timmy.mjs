@@ -126,7 +126,11 @@ export function disciple(db,env,request=fetch,clock=Date.now) {
       const [scene,base]=localPost(index)
       const text=generate ? await prose((prefs.topic || base)+' ('+date(now)+')',
         'Escribe una entrada nueva del diario inspirada en este tema.',base) : base
-      const id=tx(()=>db.addPost(bot,text,'/'+scene+'.webp',nextSong(),clock()))
+      const id=tx(()=>{
+        const pid=db.addPost(bot,text,'/'+scene+'.webp',nextSong(),clock())
+        if(index%3===1 && !prefs.images)run('INSERT INTO albums VALUES(?,?,?)',pid,0,scene==='mirador'?'/notas.webp':'/mirador.webp')
+        return pid
+      })
       if (tx(()=>reserve('image'))) {
         try {
           const result=await ai('images/generations',{
@@ -169,7 +173,11 @@ export function disciple(db,env,request=fetch,clock=Date.now) {
       check(/^\d{15,21}$/.test(channel.id),'Canal no válido.')
       await readJson('https://discord.com/api/v10/channels/'+channel.id+'/messages',{method:'POST',headers,body:JSON.stringify({content:idea.prompt,allowed_mentions:{parse:[]}}),signal:AbortSignal.timeout(10000)},request)
       run('UPDATE video_ideas SET sent=? WHERE id=?',clock(),id)
-    }catch{check(false,'No se confirmó el envío por Discord. Revisa tus DMs.',502)}
+      console.info('Timmy Social: prompt enviado al creador por Discord.')
+    }catch(e){
+      if([400,401,403,404,429].includes(e.upstream))run('UPDATE video_ideas SET sent=NULL WHERE id=?',id)
+      check(false,'No se confirmó el envío por Discord. Revisa tus DMs.',502)
+    }
   }
   function publishStories(){
     const freq=read('storyFrequency',1),now=clock()
@@ -189,7 +197,7 @@ export function disciple(db,env,request=fetch,clock=Date.now) {
       db.cleanup(clock())
       publishStories()
       for(const d of db.all('SELECT * FROM drafts WHERE due IS NOT NULL AND due<=? ORDER BY due LIMIT 10',clock()))tx(()=>{db.addPost(bot,d.text,d.scene,null,clock(),Number(d.kind==='story'));run('DELETE FROM drafts WHERE id=?',d.id)})
-      const freq=read('videoFrequency',0)
+      const freq=read('videoFrequency',env.SOCIAL_DISCORD_BOT_TOKEN?7:0)
       if(freq&&clock()-read('lastIdea',0)>=freq*day){
         set('lastIdea',clock())
         try{const id=await videoIdea();if(env.SOCIAL_DISCORD_BOT_TOKEN)await sendIdea(id)}catch{console.warn('Timmy Social: idea guardada o envío no confirmado.')}

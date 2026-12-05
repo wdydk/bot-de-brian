@@ -343,7 +343,7 @@ function studioView() {
 }
 function creatorTools(){
  return `<section class="studio-hero panel block"><span class="appearance">🔒 Panel privado del creador</span><h2>✦ Crea con Timmy</h2><p>Publica como Timmy y prepara historias y reels.</p><div class="pair"><button class="btn accent" data-action="timmy-post">Publicación</button><button class="btn secondary" data-action="timmy-story">Historia</button><button class="btn secondary" data-action="timmy-reel">Reel</button></div></section>
- <section class="panel block spaced"><h2>Borradores IA · ${studio.drafts.length}</h2><form id="draft-form"><label>Idea o tema <textarea name="topic" maxlength="300" placeholder="¿Qué debería publicar Timmy?"></textarea></label><select name="kind"><option value="post">Publicación</option><option value="story">Historia</option></select><button class="btn accent">Generar borrador</button></form>
+ <section class="panel block spaced"><h2>Borradores · ${studio.drafts.length}</h2><small>${studio.openai&&studio.settings.calls?'IA activada, con límite diario.':'Modo local: configura una clave de IA exclusiva y el límite diario para usar OpenAI.'}</small><form id="draft-form"><label>Idea o tema <textarea name="topic" maxlength="300" placeholder="¿Qué debería publicar Timmy?"></textarea></label><select name="kind"><option value="post">Publicación</option><option value="story">Historia</option></select><button class="btn accent">Generar borrador</button></form>
  ${studio.drafts.map(d=>`<form class="draft" id="draft-action" data-id="${d.id}"><img src="${esc(d.scene)}" alt="Vista previa"><label>${d.kind==='story'?'Historia':'Publicación'}${d.due?' · '+fmt(d.due):''}<textarea name="text" maxlength="${d.kind==='story'?220:1500}">${esc(d.text)}</textarea></label><label>Programar <input type="datetime-local" name="due"></label><div class="pair"><button name="action" value="publish" class="btn accent">Publicar</button><button name="action" value="schedule" class="btn secondary">Programar</button><button name="action" value="delete" class="btn secondary">Borrar</button></div></form>`).join('')}</section>
  <section class="panel block spaced"><h2>Ideas de video</h2><p>Timmy escribe el prompt, tú haces el video. Sin generación de video de pago.</p><button class="btn accent" data-action="new-idea">✦ Nueva idea</button><small>${studio.dm?'Envío a tu Discord configurado.':'Para enviar DMs falta SOCIAL_DISCORD_BOT_TOKEN en Railway.'}</small>
  ${studio.ideas.map(i=>`<div class="draft"><p class="copy">${esc(i.prompt)}</p><small>${i.sent===-1?'Envío sin confirmar':i.sent?'Enviado '+fmt(i.sent):'Pendiente'}</small>${!i.sent?`<button class="btn secondary" data-action="send-idea" data-id="${i.id}">Enviar por DM</button>`:''}</div>`).join('')}</section>
@@ -493,8 +493,7 @@ async function click(el){
   }
   case 'zoom':modal('Imagen',`<img class="full" src="${esc((p.photos||[p.image])[Number(el.dataset.image)||0])}" alt="Imagen de la publicación">`,'large');break
   case 'post-menu':
-   modal('Publicación',`<div class="options" data-post="${p.id}">${opt('share','send','Compartir enlace')}
-   ${state.me.owner&&p.user==='timmy'?opt('change-song','note','Cambiar canción'):''}
+   modal('Publicación',`<div class="options" data-post="${p.id}">   ${state.me.owner&&p.user==='timmy'?opt('change-song','note','Cambiar canción'):''}
    ${(state.me.owner||p.user===state.me.id)&&p.id!==1?opt('remove','trash','Eliminar publicación'):''}
    <small>${fmt(p.time)}${p.id===1?' · Ilustración de theanimegallery':''}</small></div>`);break
   case 'remove':
