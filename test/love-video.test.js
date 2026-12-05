@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { matchesLove, matchesMujer, createLoveVideo } = require('../src/love-video');
+const { matchesLove, matchesMujer, matchesPendejo, createLoveVideo } = require('../src/love-video');
 test('love phrases are case-insensitive and respect word boundaries', () => {
     for (const text of ['I love','i love','ilove','ilv','ILV','I LOVE you','Timmy ilove','<@123> i love','wow, ilove!','i   love']) assert.equal(matchesLove(text), true, text);
     for (const text of ['olive','ilover','xilv','ilv2','i lovely','https://example.com/ilv','\x60ilv\x60','']) assert.equal(matchesLove(text), false, text);
@@ -52,4 +52,33 @@ test('mujer replies with the GIF, without pinging or replying to bots', async ()
     assert.equal(await respond({...msg,author:{bot:true}}),false);
     assert.equal(await respond({...msg,webhookId:'w'}),false);
     assert.equal(sent.length,2);
+});
+
+test('pendejo matches anywhere, regardless of case, including plural and stretched o', () => {
+    for (const text of ['pendejo', 'eres pendejo', 'PENDEJO!', '¿pendejo?', 'pendejooo', 'pendejos', 'hola, pendejo, ven']) assert.equal(matchesPendejo(text), true, text);
+    for (const text of ['', 'pendejada', 'superpendejo', 'pendejote', 'pendejo2']) assert.equal(matchesPendejo(text), false, text);
+});
+test('pendejo replies with the local MP4 each time without pinging or bot loops', async () => {
+    const sent = [];
+    const msg = {guild:{id:'g'},channel:{id:'c'},author:{bot:false},content:'eres pendejo',reply:async payload=>sent.push(payload)};
+    const respond = createLoveVideo({pendejoFile:'/tmp/pendejo.mp4',stat:async()=>({isFile:()=>true,size:1067639})});
+    assert.equal(await respond(msg),true);
+    assert.equal(await respond({...msg,content:'PENDEJO!'}),true);
+    assert.equal(sent.length,2);
+    assert.equal(sent[0].files[0].attachment,'/tmp/pendejo.mp4');
+    assert.equal(sent[0].files[0].name,'pendejo.mp4');
+    assert.equal(sent[0].allowedMentions.repliedUser,false);
+    assert.equal(await respond({...msg,author:{bot:true}}),false);
+    assert.equal(await respond({...msg,webhookId:'w'}),false);
+    assert.equal(await respond({...msg,guild:null}),false);
+    assert.equal(sent.length,2);
+});
+test('missing pendejo asset does not interrupt existing triggers', async () => {
+    const sent = [];
+    const respond = createLoveVideo({stat:async()=>{throw Error('missing');}});
+    const msg = {guild:{id:'g'},channel:{id:'c'},author:{bot:false},content:'pendejo',reply:async payload=>sent.push(payload)};
+    assert.equal(await respond(msg),false);
+    assert.equal(await respond({...msg,content:'pendejo mujer'}),true);
+    assert.equal(sent.length,1);
+    assert.ok(sent[0].embeds[0].image.url);
 });
