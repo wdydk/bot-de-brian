@@ -31,6 +31,13 @@ export function connect(file, songs = []) {
     CREATE TABLE IF NOT EXISTS posts(
       id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT REFERENCES users, text TEXT, image TEXT, track TEXT, time INTEGER, story INTEGER DEFAULT 0
     );
+    CREATE TABLE IF NOT EXISTS albums(post INTEGER REFERENCES posts ON DELETE CASCADE, position INTEGER, image TEXT NOT NULL, PRIMARY KEY(post,position));
+    CREATE TABLE IF NOT EXISTS reels(post INTEGER PRIMARY KEY REFERENCES posts ON DELETE CASCADE, bytes BLOB NOT NULL);
+    CREATE TABLE IF NOT EXISTS preferences(user TEXT PRIMARY KEY REFERENCES users ON DELETE CASCADE, theme TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS drafts(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, text TEXT NOT NULL, scene TEXT NOT NULL, due INTEGER);
+    CREATE TABLE IF NOT EXISTS video_ideas(id INTEGER PRIMARY KEY AUTOINCREMENT, prompt TEXT NOT NULL, time INTEGER NOT NULL, sent INTEGER);
+    CREATE TABLE IF NOT EXISTS comment_likes(comment INTEGER REFERENCES comments ON DELETE CASCADE, user TEXT REFERENCES users ON DELETE CASCADE, PRIMARY KEY(comment,user));
+    CREATE TABLE IF NOT EXISTS comment_replies(comment INTEGER PRIMARY KEY REFERENCES comments ON DELETE CASCADE, parent INTEGER REFERENCES comments ON DELETE CASCADE);
     CREATE INDEX IF NOT EXISTS timeline ON posts(story,id);
     CREATE INDEX IF NOT EXISTS author ON posts(user,id);
     CREATE TABLE IF NOT EXISTS marks(
@@ -90,8 +97,9 @@ export function connect(file, songs = []) {
     return '/media/' + run('INSERT INTO media(bytes) VALUES(?)',image).lastInsertRowid
   }
   function removePost(id) {
+    const extra=all('SELECT image FROM albums WHERE post=?',id)
     const p = get('DELETE FROM posts WHERE id=? RETURNING image',id)
-    if (p?.image.startsWith('/media/')) run('DELETE FROM media WHERE id=?',p.image.slice(7))
+    for(const image of new Set([p?.image,...extra.map(x=>x.image)])) if(image?.startsWith('/media/')) run('DELETE FROM media WHERE id=?',image.slice(7))
   }
   function cleanup(now) {
     run('DELETE FROM sessions WHERE expires<=?',now)

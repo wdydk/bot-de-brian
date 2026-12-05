@@ -1,0 +1,6 @@
+// Original local anime-style avatars; no daily image API cost.
+const palettes=[['#e5c36b','#31343c','#f0b940'],['#293e78','#151c36','#7aafff'],['#c1c9e2','#423367','#bda6ff'],['#502b41','#25212e','#f384a3'],['#247a68','#182f33','#6be7b3'],['#8e452d','#38241c','#ff9970'],['#282837','#223a57','#8ed4ff']]
+export function animeAvatar(i){
+ const [hair,bg,accent]=palettes[i]||palettes[0]
+ return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160"><rect width="160" height="160" fill="${bg}"/><circle cx="80" cy="78" r="64" fill="${accent}" opacity=".18"/><path d="M20 160q5-40 40-47h40q35 7 40 47" fill="#171c27" stroke="${accent}" stroke-width="4"/><path d="M55 111v17l25 14 25-14v-17" fill="#dba88e"/><path d="M45 49q35-28 70 0v41q-4 20-35 36-31-16-35-36z" fill="#f0c5a8" stroke="#22202a" stroke-width="3"/><path d="M38 79l-5-34 15 6-2-21 21 9 14-20 9 15 25-7-6 18 20 1-10 39-13-26-14 14-7-16-18 24 1-21-19 16z" fill="${hair}" stroke="#20222b" stroke-width="3"/><path d="M51 83l22 4-19 4zm58 0-22 4 19 4z" fill="#23222b"/><path d="M61 86v4m38-4v4" stroke="${accent}" stroke-width="5"/><path d="M72 107q8 4 16 0" fill="none" stroke="#754b48" stroke-width="2"/><path d="M80 139l-8 21h16z" fill="${accent}"/></svg>`
+}

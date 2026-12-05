@@ -8,7 +8,7 @@ export function routes(db,env,login,timmy,request,clock) {
   function account(id) {
     const u=get('SELECT * FROM users WHERE id=?',id)
     check(u,'No se encontró el perfil.',404)
-    return {...u,owner:u.id===owner}
+    return {...u,owner:u.id===owner,...(id===bot?{avatar:'/anime/'+Math.floor(clock()/day)%7+'.svg',appearance:['Cíborg','Ninja','Hechicero','Espadachín','Explorador','Caballero','Piloto'][Math.floor(clock()/day)%7]}:{})}
   }
   function profile(id,viewer) {
     return {...account(id),stats:get(`SELECT
@@ -24,6 +24,8 @@ export function routes(db,env,login,timmy,request,clock) {
   }
   function hydrate(row,user) {
     const p={...row,track:JSON.parse(row.track),author:account(row.user)}
+    p.photos=[p.image,...all('SELECT image FROM albums WHERE post=? ORDER BY position',p.id).map(x=>x.image)].filter(Boolean)
+    p.reel=!!get('SELECT 1 FROM reels WHERE post=?',p.id)
     if(p.story) return p
     p.stats=get(`SELECT
       (SELECT count(*) FROM comments WHERE post=?) +
@@ -38,6 +40,8 @@ export function routes(db,env,login,timmy,request,clock) {
     if(q.has('post')) return {posts:[hydrate(lookup(q.get('post')),user)]}
     const target=q.get('user'),mode=q.get('mode'),query=q.get('q')?.trim().slice(0,64)
     const args=[], clauses=['story=0']
+    if(mode==='reels') clauses.push('id IN(SELECT post FROM reels)')
+    if(mode==='photos') clauses.push('id NOT IN(SELECT post FROM reels)')
     if (target) {clauses.push('user=?');args.push(target)}
     if (query) {clauses.push('instr(lower(text),lower(?))>0');args.push(query)}
     if (mode==='saved') {clauses.push(`id IN(SELECT post FROM marks WHERE user=? AND kind='save')`);args.push(user)}
@@ -48,12 +52,12 @@ export function routes(db,env,login,timmy,request,clock) {
     const users=query && !before ? all('SELECT id FROM users WHERE instr(lower(name || username),lower(?))>0 LIMIT 8',query.replace(/^@/, '')).map(u=>account(u.id)) : []
     return {users, posts:rows.slice(0,15).map(p=>hydrate(p,user)),next:rows.length===16?rows[14].id:null}
   }
-  function thread(q) {
+  function thread(q,viewer) {
     const id=lookup(q.get('post')).id
     const before=int(q.get('before'))||Number.MAX_SAFE_INTEGER
     const rows=all(`SELECT c.*,j.answer,j.completed FROM comments c
       LEFT JOIN jobs j ON j.comment=c.id WHERE c.post=? AND c.id<? ORDER BY c.id DESC LIMIT 51`,id,before)
-    return {comments:rows.slice(0,50).reverse().map(c=>({...c,author:account(c.user)})),next:rows.length===51?rows[49].id:null}
+    return {comments:rows.slice(0,50).reverse().map(c=>({...c,author:account(c.user),parent:get('SELECT parent FROM comment_replies WHERE comment=?',c.id)?.parent||null,likes:get('SELECT count(*) n FROM comment_likes WHERE comment=?',c.id).n,liked:!!get('SELECT 1 FROM comment_likes WHERE comment=? AND user=?',c.id,viewer)})),next:rows.length===51?rows[49].id:null}
   }
   const recentTracks=()=>cleanTracks(all("SELECT track FROM posts WHERE user=? AND track!='null' ORDER BY (id=1) DESC,id DESC LIMIT 100",bot)
     .map(p=>JSON.parse(p.track)))
@@ -62,19 +66,20 @@ export function routes(db,env,login,timmy,request,clock) {
     switch(route) {
       case '/api/start': {
         const jobs=timmy.inbox(id)
-        return {me:account(id),timmy:profile(bot,id),tracks:recentTracks(),
+        return {me:account(id),timmy:profile(bot,id),tracks:recentTracks(),theme:get('SELECT theme FROM preferences WHERE user=?',id)?.theme||'#ffc45a',
+          reels:all('SELECT p.* FROM posts p JOIN reels r ON r.post=p.id ORDER BY p.id DESC LIMIT 8').map(p=>hydrate(p,id)),
           stories:all('SELECT * FROM posts WHERE story=1 AND time>? ORDER BY id DESC LIMIT 40',clock()-day).map(p=>hydrate(p,id)),
           waiting:jobs.find(j=>j.completed===null) || null, latest:jobs.find(j=>j.completed)?.id || 0,
           ai:!!env.SOCIAL_OPENAI_KEY && timmy.config().calls>0}
       }
       case '/api/profile': return profile(q.get('id')||id,id)
       case '/api/feed': return timeline(q,id)
-      case '/api/thread': return thread(q)
+      case '/api/thread': return thread(q,id)
       case '/api/jobs': return timmy.inbox(id)
       case '/api/studio':
         check(id===owner,'Acceso privado.',403)
         return {pool:read('pool',[]),settings:timmy.config(),openai:!!env.SOCIAL_OPENAI_KEY,spotify:!!env.SPOTIFY_CLIENT_ID,
-          calls:timmy.budget('text'),images:timmy.budget('image'),last:read('lastPost')}
+          calls:timmy.budget('text'),images:timmy.budget('image'),last:read('lastPost'),drafts:all('SELECT * FROM drafts ORDER BY id DESC LIMIT 40'),ideas:all('SELECT * FROM video_ideas ORDER BY id DESC LIMIT 30'),dm:!!env.SOCIAL_DISCORD_BOT_TOKEN,storyFrequency:read('storyFrequency',1),videoFrequency:read('videoFrequency',0)}
       default: check(false,'Ruta desconocida.',404)
     }
   }
@@ -84,20 +89,60 @@ export function routes(db,env,login,timmy,request,clock) {
     const mine=(who)=>check(id===who||id===owner,'Acceso privado.',403)
     switch(route) {
       case '/api/logout': login.logout(req,res); break
+      case '/api/theme':
+        check(typeof b.theme==='string' && /^#[0-9a-f]{6}$/i.test(b.theme),'Color inválido.')
+        run('INSERT OR REPLACE INTO preferences VALUES(?,?)',id,b.theme);break
+      case '/api/studio/post':
       case '/api/post': {
+        const author=route==='/api/studio/post'?bot:id
         const story=b.story===true ? 1 : 0
-        const text=words(b.text,story?220:1500,!!b.photo)
-        check(get('SELECT count(*) n FROM posts WHERE user=? AND time>?',id,clock()-day).n<24,'Límite de 24 publicaciones e historias por día.',429)
+        const photos=b.photos??(b.photo?[b.photo]:[])
+        check(Array.isArray(photos)&&photos.length<=(story?1:5),'Máximo cinco fotos, una por historia.')
+        const text=words(b.text,story?220:1500,!!(photos.length||b.video))
+        check(!b.video||(!story&&!photos.length),'El reel debe ser un video sin fotos adicionales.')
+        check(get('SELECT count(*) n FROM posts WHERE user=? AND time>?',author,clock()-day).n<24,'Límite de 24 publicaciones e historias por día.',429)
         const newId=tx(()=>{
-          let image=''
-          if(b.photo) {
-            check(typeof b.photo==='string' && b.photo.startsWith('data:image/jpeg;base64,'),'Imagen no válida.')
-            image=db.attach(Buffer.from(b.photo.slice(23),'base64'))
+          const images=photos.map(photo=>{
+            check(typeof photo==='string' && photo.startsWith('data:image/jpeg;base64,'),'Imagen no válida.')
+            return db.attach(Buffer.from(photo.slice(23),'base64'))
+          })
+          const pid=db.addPost(author,text,images[0]||'',null,clock(),story)
+          images.slice(1).forEach((image,i)=>run('INSERT INTO albums VALUES(?,?,?)',pid,i,image))
+          if(b.video){
+            check(typeof b.video==='string'&&b.video.startsWith('data:video/mp4;base64,'),'Se necesita un MP4.')
+            const bytes=Buffer.from(b.video.slice(22),'base64')
+            check(bytes.length>32&&bytes.length<=12000000&&bytes.subarray(4,8).toString()==='ftyp','MP4 no válido o mayor de 12 MB.')
+            check(get('SELECT coalesce(sum(length(bytes)),0) n FROM reels').n+bytes.length<=60000000,'Almacenamiento de reels lleno.',507)
+            run('INSERT INTO reels VALUES(?,?)',pid,bytes)
           }
-          return db.addPost(id,text,image,null,clock(),story)
+          return pid
         })
         return {id:newId}
       }
+      case '/api/comment-like': {
+        const c=get('SELECT id FROM comments WHERE id=?',int(b.id))
+        check(c&&typeof b.active==='boolean','Comentario no válido.')
+        run(b.active?'INSERT OR IGNORE INTO comment_likes VALUES(?,?)':'DELETE FROM comment_likes WHERE comment=? AND user=?',c.id,id);break
+      }
+      case '/api/studio/draft': return {id:await timmy.draft(b.kind,b.topic)}
+      case '/api/studio/draft-action': {
+        const d=get('SELECT * FROM drafts WHERE id=?',int(b.id))
+        check(d,'Borrador no encontrado.',404)
+        if(b.action==='delete')run('DELETE FROM drafts WHERE id=?',d.id)
+        else {
+          const text=words(b.text,d.kind==='story'?220:1500)
+          if(b.action==='schedule'){
+            check(Number.isSafeInteger(b.due)&&b.due>clock()&&b.due<clock()+30*day,'Fecha inválida.')
+            run('UPDATE drafts SET text=?,due=? WHERE id=?',text,b.due,d.id)
+          }else if(b.action==='publish')tx(()=>{db.addPost(bot,text,d.scene,null,clock(),Number(d.kind==='story'));run('DELETE FROM drafts WHERE id=?',d.id)})
+          else check(false,'Acción inválida.')
+        }break
+      }
+      case '/api/studio/idea': return {id:await timmy.videoIdea()}
+      case '/api/studio/send-idea': await timmy.sendIdea(int(b.id));break
+      case '/api/studio/frequencies':
+        check([0,1,3,7].includes(b.story)&&[0,3,7].includes(b.video),'Frecuencia no válida.')
+        set('storyFrequency',b.story);set('videoFrequency',b.video);break
       case '/api/remove': {
         const p=lookup(b.id,true)
         mine(p.user)
@@ -122,6 +167,10 @@ export function routes(db,env,login,timmy,request,clock) {
         const text=words(b.text,900)
         tx(()=>{
           const cid=run('INSERT INTO comments(post,user,text,time) VALUES(?,?,?,?)',p.id,id,text,clock()).lastInsertRowid
+          if(b.parent){
+            check(get('SELECT id FROM comments WHERE id=? AND post=?',int(b.parent),p.id),'Respuesta no válida.')
+            run('INSERT INTO comment_replies VALUES(?,?)',cid,int(b.parent))
+          }
           if (b.reply===true) {
             check(p.user===bot,'Timmy responde en su propio diario y en Mensajes.')
             timmy.enqueue(id,text,cid,b.ai===true)

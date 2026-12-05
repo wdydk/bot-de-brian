@@ -5,6 +5,7 @@ import {connect,check,day} from './db.mjs'
 import {auth,discordId} from './auth.mjs'
 import {cleanTracks} from './music.mjs'
 import {disciple} from './timmy.mjs'
+import {animeAvatar} from './anime.mjs'
 import {routes} from './api.mjs'
 
 const files = new Map(Object.entries({
@@ -12,7 +13,7 @@ const files = new Map(Object.entries({
   '/dm.woff':'font/woff','/OFL.txt':'text/plain','/icon.svg':'image/svg+xml',
   ...Object.fromEntries(['timmy','amanecer','mirador','ritmo','notas','sensei'].map(n=>['/'+n+'.webp','image/webp']))
 }))
-const csp="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://cdn.discordapp.com; font-src 'self'; connect-src 'self'; frame-src https://open.spotify.com; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+const csp="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://cdn.discordapp.com; font-src 'self'; connect-src 'self'; media-src 'self'; frame-src https://open.spotify.com; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
 const json=(res,data,status=200)=>res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(data))
 const redirect=(res,url)=>res.writeHead(302,{Location:url}).end()
 async function body(req,max) {
@@ -54,6 +55,11 @@ export function site(db,env,request=fetch,clock=Date.now) {
       const {pathname:path,searchParams:q}=new URL(req.url,env.APP_URL)
       const get=req.method==='GET'
       if(path==='/health') return json(res,{ok:!!db.get('SELECT 1'),service:'timmy-social'})
+      if(get && /^\/anime\/[0-6]\.svg$/.test(path)){
+        res.setHeader('Content-Type','image/svg+xml')
+        res.setHeader('Cache-Control','public,max-age=86400')
+        return res.end(animeAvatar(Number(path[7])))
+      }
       if(files.has(path) && (get || req.method==='HEAD')) {
         if(!assets.has(path)) assets.set(path,readFileSync(new URL('./public'+(path==='/'?'/index.html':path),import.meta.url)))
         res.setHeader('Content-Type',files.get(path))
@@ -82,20 +88,35 @@ export function site(db,env,request=fetch,clock=Date.now) {
       check(user,'Inicia sesión con Discord para continuar.',401)
       if(get && /^\/media\/\d+$/.test(path)) {
         const row=db.get(`SELECT bytes FROM media WHERE id=? AND EXISTS (
-          SELECT 1 FROM posts WHERE image=? AND (story=0 OR time>?))`,path.slice(7),path,clock()-day)
+          SELECT 1 FROM posts p WHERE (p.image=? OR EXISTS(SELECT 1 FROM albums a WHERE a.post=p.id AND a.image=?)) AND (p.story=0 OR p.time>?))`,path.slice(7),path,path,clock()-day)
         check(row,'Imagen no disponible.',404)
         res.setHeader('Content-Type','image/jpeg')
         return res.end(row.bytes)
+      }
+      if(get && /^\/reel\/\d+$/.test(path)){
+        const row=db.get('SELECT bytes FROM reels WHERE post=?',path.slice(6))
+        check(row,'Video no disponible.',404)
+        const bytes=Buffer.from(row.bytes),size=bytes.length
+        res.setHeader('Content-Type','video/mp4');res.setHeader('Accept-Ranges','bytes')
+        const range=req.headers.range
+        if(range){
+          const m=/^bytes=(\d+)-(\d*)$/.exec(range)
+          const start=m?Number(m[1]):-1,end=m?Math.min(size-1,m[2]?Number(m[2]):size-1):-1
+          if(start<0||start>=size||end<start){res.writeHead(416,{'Content-Range':'bytes */'+size});return res.end()}
+          res.writeHead(206,{'Content-Range':`bytes ${start}-${end}/${size}`,'Content-Length':end-start+1})
+          return res.end(bytes.subarray(start,end+1))
+        }
+        res.setHeader('Content-Length',size);return res.end(bytes)
       }
       if(get) return json(res,apiGet(path,q,user))
       check(req.method==='POST','Método no admitido.',405)
       check(req.headers.origin===env.APP_URL,'Origen no permitido.',403)
       limit(user.id,70)
       if(['/api/post','/api/comment','/api/message','/api/studio/import'].includes(path)) limit('write:'+user.id,10)
-      const large=path==='/api/post'
+      const large=path==='/api/post'||path==='/api/studio/post'
       if(large) {check(uploads<6,'La web está ocupada. Intenta de nuevo.',429);uploads++}
       try {
-        const b=await body(req,large?1620000:12000)
+        const b=await body(req,large?16200000:12000)
         json(res,await apiPost(path,b,user,req,res))
       } finally {if(large) uploads--}
     } catch(e) {
