@@ -82,3 +82,17 @@ test('missing pendejo asset does not interrupt existing triggers', async () => {
     assert.equal(sent.length,1);
     assert.ok(sent[0].embeds[0].image.url);
 });
+
+test('pendejo prefers the converted MP4 and falls back to the original MOV', async () => {
+    const sent = [];
+    const msg = {guild:{id:'g'},channel:{id:'c'},author:{bot:false},content:'pendejo',reply:async payload=>sent.push(payload)};
+    const respond = createLoveVideo({stat:async()=>({isFile:()=>true,size:1068085})});
+    assert.equal(await respond(msg),true);
+    assert.equal(sent[0].files[0].name,'pendejo.mp4');
+    const fallback = createLoveVideo({stat:async file=>{
+        if(file.endsWith('.mp4')) throw Error('missing');
+        return {isFile:()=>true,size:1068085};
+    }});
+    assert.equal(await fallback(msg),true);
+    assert.equal(sent[1].files[0].name,'pendejo.mov');
+});

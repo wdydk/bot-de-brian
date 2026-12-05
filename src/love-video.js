@@ -15,20 +15,26 @@ function matchesMujer(content) {
     return mujerTrigger.test(String(content || ''));
 }
 const pendejoVideoPath = path.join(__dirname, 'pendejo.mp4');
+const originalPendejoVideoPath = path.join(__dirname, 'pendejo.mov');
 const pendejoTrigger = /(?<![\p{L}\p{M}\p{N}_])pendejo+s?(?![\p{L}\p{M}\p{N}_])/iu;
 function matchesPendejo(content) {
     return pendejoTrigger.test(String(content || ''));
 }
-function createLoveVideo({ file = videoPath, fallback = file === videoPath ? originalVideoPath : null, pendejoFile = pendejoVideoPath, stat = fs.stat, cooldown = new ExpiringCache(20000, 5000) } = {}) {
+function createLoveVideo({ file = videoPath, fallback = file === videoPath ? originalVideoPath : null, pendejoFile = pendejoVideoPath, pendejoFallback = pendejoFile === pendejoVideoPath ? originalPendejoVideoPath : null, stat = fs.stat, cooldown = new ExpiringCache(20000, 5000) } = {}) {
     return async function respond(message) {
         if (!message.guild || message.author?.bot || message.webhookId) return false;
         if (matchesPendejo(message.content)) {
             // If the asset is not installed, leave the other triggers operational.
-            let info;
-            try { info = await stat(pendejoFile); } catch { /* not installed */ }
-            if (info?.isFile() && info.size > 0 && info.size <= 10 * 1024 * 1024) {
+            let selected;
+            for (const candidate of [pendejoFile, pendejoFallback].filter(Boolean)) {
                 try {
-                    await message.reply({ files: [{ attachment: pendejoFile, name: 'pendejo.mp4' }], allowedMentions: { parse: [], repliedUser: false } });
+                    const info = await stat(candidate);
+                    if (info.isFile() && info.size > 0 && info.size <= 10 * 1024 * 1024) { selected = candidate; break; }
+                } catch { /* try the original MOV */ }
+            }
+            if (selected) {
+                try {
+                    await message.reply({ files: [{ attachment: selected, name: path.basename(selected) }], allowedMentions: { parse: [], repliedUser: false } });
                 } catch (error) {
                     console.warn('[PENDEJO VIDEO]', error.code || 'send failed');
                 }
