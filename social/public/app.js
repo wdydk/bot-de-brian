@@ -174,7 +174,7 @@ function openStories(id){
  }
  const own=groups.get(first.user)||[]
  const remaining=[...groups.entries()].filter(([u])=>u!==first.user&&u!==state.me.id).flatMap(([,list])=>list)
- storyList=[...own,...remaining];storyAt=0
+ storyList=first.user===state.me.id?own:[...own,...remaining];storyAt=0
  if(storyList.length)drawStory()
 }
 function drawStory(){
@@ -252,7 +252,7 @@ function profile(u,tab){
  ${t?`<p>${bio}</p><small class="appearance">✦ Estilo de contenido de hoy: ${esc(u.appearance||'Discípulo')}</small>`:u.owner?'<p>El sensei de Timmy Max.</p>':''}
  <div class="pair">${self?`<a href="/auth/discord" class="btn secondary">${icon('refresh')} Sincronizar</a>${u.owner?'<a class="btn accent" href="#studio">Estudio</a>':''}<a class="btn secondary" href="#settings" aria-label="Configuración">${icon('studio')}</a>`:follow(u)}
  ${t?'<a href="#inbox" class="btn secondary">Mensaje</a>':''}</div></div></div>
- <div class="stories profile-stories">${self?bubble('Nueva',u.avatar,'story'):''}${stories.map(p=>bubble('Historia',p.image||u.avatar,'see-story',`data-id="${p.id}"`)).join('')}${t?highlights.map(([label,img],i)=>bubble(label,img,'highlight',`data-id="${i}"`)).join(''):''}</div>
+ <div class="stories profile-stories">${self?bubble('Nueva',u.avatar,'story'):''}${stories.length?bubble('Historia',u.avatar,'see-story',`data-id="${stories[0].id}"`):''}${t?highlights.map(([label,img],i)=>bubble(label,img,'highlight',`data-id="${i}"`)).join(''):''}</div>
  <div class="profile-tabs"><a class="${tab!=='reels'?'selected':''}" href="#profile/${u.id}">${icon('grid')} Publicaciones</a><a class="${tab==='reels'?'selected':''}" href="#profile/${u.id}/reels">${icon('film')} Reels</a></div>`
 }
 function reelCard(p){
@@ -654,7 +654,7 @@ async function submit(form,submitter){
   case 'compose':{
    const story=form.dataset.mode==='story'
    if(form.dataset.mode==='reel'&&!video)throw Error('Elige un video MP4.');const result=await api(form.dataset.timmy==='true'?'studio/post':'post',{story,text,photos:photo,video});photo=[];video=''
-   go(story?'home':'post/'+result.id);toast('Publicado');break
+   go(story?'home':form.dataset.mode==='reel'?'reels/'+result.id:'post/'+result.id);toast('Publicado');break
   }
   case 'comment':
    await api('comment',{post:p.id,text,reply:data.has('reply')&&!replyParent,ai,parent:replyParent});replyParent=null
