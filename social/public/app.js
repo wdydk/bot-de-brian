@@ -16,7 +16,7 @@ const paths={
  more:'M4 12h.01M12 12h.01M20 12h.01',
  right:'M9 5l7 7-7 7',
  pin:'M9 3h6l-.6 7 3.6 3v1H6v-1l3.6-3L9 3Zm3 11v7',
- play:'M8 5v14l11-7z',
+ play:'M8 5v14l11-7z',film:'M3 4h18v16H3zM3 8h18M8 4l3 4m4-4 3 4M10 11v6l5-3z',layers:'M4 4h13v13H4zM7 20h13V7',
  wave:'M3 10v4m4-8v12m5-16v20m5-17v14m4-11v8',
  note:'M9 18V5l12-2v13M9 9l12-2M9 18a3 2.5 0 1 0-6 0 3 2.5 0 1 0 6 0m12-2a3 2.5 0 1 0-6 0 3 2.5 0 1 0 6 0',
  photo:'M4 3h16q1 0 1 1v16q0 1-1 1H4q-1 0-1-1V4q0-1 1-1ZM7 21l9-11 5 6M10 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
@@ -48,7 +48,7 @@ function relative(t){
  const min=Math.max(0,Math.floor((Date.now()-t)/60000))
  return !min?'Ahora':min<60?min+' min':min<1440?Math.floor(min/60)+' h':new Date(t).toLocaleDateString('es',{day:'numeric',month:'short'})
 }
-let state, page, active, version=0, turn=0, to, moreParams, studio, photo
+let state, page, active, version=0, turn=0, to, moreParams, studio, photo=[], video='',replyParent=null
 const posts=new Map(), tracks=new Map()
 const pageOf=()=>location.hash.slice(1).split('/')
 function toast(t) {
@@ -101,7 +101,7 @@ function loginView() {
 
 const nav=[
  ['home','Inicio','home'],['explore','Explorar','search'],['inbox','Mensajes','inbox'],
- ['saved','Guardados','save'],['profile','Perfil','user'],['studio','Estudio','studio']
+ ['saved','Guardados','save'],['profile','Perfil','user'],['studio','Estudio','studio'],['reels','Reels','film'],['settings','Configuración','studio']
 ]
 const bio='Discípulo de Brian. Documento sus hazañas, incluso cuando dice que solo fue por pan.'
 function dot(){
@@ -137,9 +137,9 @@ function shell(){
  <nav>${nav.filter(([id])=>id!=='studio'||me.owner).map(navItem).join('')}</nav>
  <button class="btn primary publish" data-action="create">${icon('plus')}<span>Crear publicación</span></button>
  <div class="self">${person(me)}${button('menu','Opciones de la cuenta','more')}</div></div></aside>
- <main><div class="mobile-head">${brand} <div class="tools"><a href="#saved" aria-label="Guardados">${icon('save')}</a>${button('menu','Menú','more')}</div></div>
+ <main><div class="mobile-head">${brand} <div class="tools"><a href="#inbox" aria-label="Mensajes">${icon('inbox')}</a><a href="#saved" aria-label="Guardados">${icon('save')}</a>${button('menu','Menú','more')}</div></div>
  <div id="view"></div></main>${rail()}
- <nav class="bar">${navItem(nav[0])}${navItem(nav[1])}${button('create','Crear publicación','plus')}${navItem(nav[2])}
+ <nav class="bar">${navItem(nav[0])}${navItem(nav[1])}${button('create','Crear publicación','plus')}${navItem(nav[6])}
  <a class="navitem ${active==='profile'?'on':''}" href="#profile" aria-label="Mi perfil">${avatar(me)}</a></nav></div>`
 }
 function bubble(label,image,action,extra='') {
@@ -158,7 +158,7 @@ function homeHead(){
   ${button('refresh','Actualizar publicaciones','refresh')}</header>
   <div class="stories">${bubble('Tu historia',state.me.avatar,'story')}
   ${state.stories.map(p=>bubble(p.author.name,p.image||p.author.avatar,'see-story',`data-id="${p.id}"`)).join('')}
-  ${highlights.map(([label,image],i)=>bubble(label,image,'highlight',`data-id="${i}"`)).join('')}</div>`
+  </div>${state.reels?.length?`<section class="reel-discovery"><a href="#reels"><b>${icon('film')} Reels del día</b><small>Videos de la comunidad</small></a><div>${state.reels.map(p=>`<a class="reel-peek" href="#post/${p.id}"><video src="/reel/${p.id}" preload="metadata" muted playsinline></video>${icon('play')}</a>`).join('')}</div></section>`:''}`
 }
 function trackRow(t) {
  tracks.set(t.id,t)
@@ -178,31 +178,44 @@ function actions(p){
  const s=p.stats
  return `<button title="Me gusta" aria-label="Me gusta" aria-pressed="${!!s.liked}" data-action="like">${icon('like')}${s.likes}</button>
  <button title="Comentarios" aria-label="Comentarios" data-action="comments">${icon('comment')}${s.comments}</button>
- ${button('share','Compartir','send')}${button('save','Guardar publicación','save',`aria-pressed="${!!s.saved}"`)}`
+ ${button('save','Guardar publicación','save',`aria-pressed="${!!s.saved}"`)}`
+}
+function media(p){
+ const photos=p.photos||[p.image].filter(Boolean)
+ if(p.reel)return `<video class="reel-video" src="/reel/${p.id}" controls playsinline loop preload="metadata"></video>`
+ if(!photos.length)return ''
+ return `<div class="album"><div class="album-scroll" tabindex="0" aria-label="Fotos de la publicación">${photos.map((src,i)=>`<button class="picture" data-action="zoom" data-image="${i}" aria-label="Ampliar foto ${i+1}"><img src="${esc(src)}" alt="Foto ${i+1}" loading="lazy"></button>`).join('')}</div>${photos.length>1?`<span class="album-count">1/${photos.length}</span><div class="album-dots">${photos.map((_,i)=>`<button type="button" data-action="slide" data-id="${i}" class="${i===0?'selected':''}" aria-label="Foto ${i+1}"></button>`).join('')}</div>`:''}</div>`
 }
 function card(p) {
  posts.set(p.id,p)
- return `<article class="card panel" data-post="${p.id}"><header>${person(p.author,p.time)}
+ return `<article class="card panel ${p.reel?'reel-card':''}" data-post="${p.id}"><header>${person(p.author,p.time)}
  <div class="tools">${p.id===1?'<span class="pinbadge">'+icon('pin')+' Fijado</span>':''}${button('post-menu','Opciones de la publicación','more')}</div></header>
- ${p.text?'<p class="copy" dir="auto">'+esc(p.text)+'</p>':''}
- ${p.image?`<button class="picture" data-action="zoom" aria-label="Ampliar imagen"><img src="${p.image}" alt="${p.id===1?'Saitama frente al amanecer. Crédito theanimegallery.':'Imagen de la publicación'}" ${p.id===1?'fetchpriority="high"':'loading="lazy"'}></button>`:''}
- ${reco(p.track)}<div class="interact">${actions(p)}</div></article>`
+ ${media(p)}<div class="interact">${actions(p)}</div>
+ ${p.text?'<p class="copy" dir="auto"><b>'+esc(p.author.name)+'</b> '+esc(p.text)+'</p>':''}
+ ${reco(p.track)}<button class="comment-link" data-action="comments">${p.stats.comments?'Ver los '+p.stats.comments+' comentarios':'Añadir comentario'}</button></article>`
 }
 function tile(p) {
- return `<a class="tile" href="#post/${p.id}" aria-label="Ver publicación de ${esc(p.author.name)}">${p.image?
- '<img loading="lazy" src="'+p.image+'" alt="">':`<span>${esc(p.text)}</span>`}</a>`
+ return `<a class="tile" href="#post/${p.id}" aria-label="Ver publicación de ${esc(p.author.name)}">${p.reel?`<video src="/reel/${p.id}" muted playsinline preload="metadata"></video><i>${icon('film')}</i>`:p.image?`<img loading="lazy" src="${esc(p.image)}" alt="">${p.photos?.length>1?'<i>'+icon('layers')+'</i>':''}`:`<span>${esc(p.text)}</span>`}</a>`
 }
 const h=(text,back=false)=>`<header class="title">${back?'<a href="#home" aria-label="Volver al inicio">'+icon('back')+'</a>':''}<h1>${text}</h1></header>`
 const empty=(ic,heading,body)=>`<div class="empty">${icon(ic)}<h2>${heading}</h2><p>${body}</p></div>`
-function profile(u){
+function profile(u,tab){
  const self=u.id===state.me.id,t=u.id==='timmy'
+ const stories=state.stories.filter(s=>s.user===u.id)
  return `<div class="panel pro"><div class="cover ${t?'':'abstract'}"></div><div class="inset">
- <div class="identity">${avatar(u)}<strong>${name(u)}</strong><small>@${esc(u.username)}</small></div>
- ${t?`<p>${bio}</p>`:u.owner?'<p>El sensei de Timmy Max.</p>':''}${stats(u,true)}
- <div class="pair">${self?`<a href="/auth/discord" class="btn secondary">${icon('refresh')} Sincronizar</a>
- ${u.owner?'<a class="btn accent" href="#studio">Estudio</a>':''}${button('menu','Opciones','more')}`:follow(u)}
+ <div class="profile-top">${avatar(u)}<div class="profile-info"><strong>${name(u)}</strong><small>@${esc(u.username)}</small>${stats(u,true)}</div></div>
+ ${t?`<p>${bio}</p><small class="appearance">✦ Anime de hoy: ${esc(u.appearance||'Discípulo')}</small>`:u.owner?'<p>El sensei de Timmy Max.</p>':''}
+ <div class="pair">${self?`<a href="/auth/discord" class="btn secondary">${icon('refresh')} Sincronizar</a>${u.owner?'<a class="btn accent" href="#studio">Estudio</a>':''}<a class="btn secondary" href="#settings" aria-label="Configuración">${icon('studio')}</a>`:follow(u)}
  ${t?'<a href="#inbox" class="btn secondary">Mensaje</a>':''}</div></div></div>
- <div class="section-title">${icon('grid')} Publicaciones</div>`
+ <div class="stories profile-stories">${self?bubble('Nueva',u.avatar,'story'):''}${stories.map(p=>bubble('Historia',p.image||u.avatar,'see-story',`data-id="${p.id}"`)).join('')}${t?highlights.map(([label,img],i)=>bubble(label,img,'highlight',`data-id="${i}"`)).join(''):''}</div>
+ <div class="profile-tabs"><a class="${tab!=='reels'?'selected':''}" href="#profile/${u.id}">${icon('grid')} Publicaciones</a><a class="${tab==='reels'?'selected':''}" href="#profile/${u.id}/reels">${icon('film')} Reels</a></div>`
+}
+function applyTheme(value){
+ if(/^#[0-9a-f]{6}$/i.test(value)){document.documentElement.style.setProperty('--gold',value);document.documentElement.style.setProperty('--warm','color-mix(in srgb, '+value+' 14%, #17181d)')}
+}
+function settingsView(){
+ const colors=[['Oro','#ffc45a'],['Azul','#72b0ff'],['Morado','#bc94ff'],['Rojo','#ff7373'],['Verde','#69db9b'],['Rosa','#f490cc']]
+ return h('Configuración',true)+`<section class="panel block spaced"><h2>Personalización</h2><p>Tu color no cambia el de los demás.</p><div class="theme-grid">${colors.map(([name,color])=>`<button class="btn secondary" data-action="theme" data-id="${color}" aria-pressed="${state.theme===color}">${name}${state.theme===color?' ✓':''}</button>`).join('')}</div><form id="theme-form"><label>Color personalizado <input name="theme" type="color" value="${esc(state.theme)}"></label><button class="btn primary">Guardar color</button></form><div class="theme-preview"><b>✦ timmy social</b><p>Vista previa de tu color</p><span class="btn accent">Tu estilo</span></div></section>`
 }
 async function fill(params,v){
  const data=await api('feed?'+new URLSearchParams(params))
@@ -222,19 +235,20 @@ async function fill(params,v){
 }
 async function render(keep=false) {
  const v=++version
- const [route,param]=pageOf()
+ const [route,param,tab]=pageOf()
  close()
  if(!keep) window.scrollTo(0,0)
  try {
   const data=await api('start')
   if(v!==version)return
-  state=data
-  page=['home','following','diary','saved','explore','profile','post','inbox','studio'].includes(route)?route:'home'
+  state=data;applyTheme(data.theme)
+  page=['home','following','diary','saved','explore','profile','post','inbox','studio','reels','settings'].includes(route)?route:'home'
   active=['following','diary','post'].includes(page)?'home':page
   if(page==='inbox')localStorage.setItem('read'+state.me.id,String(state.latest))
   posts.clear();tracks.clear();shell()
   const view=$('#view')
   let head='',params={}
+  if(page==='settings'){view.innerHTML=settingsView();return}
   if(page==='studio'){
    studio=await api('studio')
    if(v===version) view.innerHTML=studioView()
@@ -248,8 +262,9 @@ async function render(keep=false) {
   switch(page){
    case 'profile':{
     params.user=param||state.me.id
-    head=h('Perfil',true)+profile(await api('profile?'+new URLSearchParams({id:params.user})));break
+    params.mode=tab==='reels'?'reels':'photos';head=h('Perfil',true)+profile(await api('profile?'+new URLSearchParams({id:params.user})),tab);break
    }
+   case 'reels':head=h('Reels');params.mode='reels';break
    case 'saved':head=h('Guardados');params.mode='saved';break
    case 'post':head=h('Publicación',true);params.post=param;break
    case 'explore':
@@ -420,12 +435,14 @@ async function click(el){
  const p=posts.get(Number(el.closest('[data-post]')?.dataset.post))
  switch(act){
   case 'close':close();break
+   case 'theme':await api('theme',{theme:id});await render(true);break
+   case 'slide':{const scroll=el.closest('.album').querySelector('.album-scroll');scroll.scrollTo({left:scroll.clientWidth*Number(id),behavior:'smooth'});break}
   case 'restart':go('home');break
   case 'refresh':await render(true);break
   case 'more':await fill(moreParams,version);break
   case 'menu':
    modal('Mi cuenta',`<div class="options">${person(state.me)}
-    <a href="#saved">${icon('save')}Guardados</a>${state.me.owner?'<a href="#studio">'+icon('studio')+'Estudio del sensei</a>':''}
+    <a href="#settings">${icon('studio')}Configuración</a><a href="#saved">${icon('save')}Guardados</a>${state.me.owner?'<a href="#studio">'+icon('studio')+'Estudio del sensei</a>':''}
     ${opt('privacy','lock','Privacidad')}${opt('logout','exit','Cerrar sesión')}</div>`);break
   case 'privacy':privacy();break
   case 'logout':await api('logout',{});location.assign('/');break
@@ -456,7 +473,7 @@ async function click(el){
     ${state.me.owner||s.user===state.me.id?button('remove','Eliminar historia','trash','data-id="'+s.id+'"'):''}</div>`)
    break
   }
-  case 'zoom':modal('Imagen',`<img class="full" src="${p.image}" alt="Imagen de la publicación">`,'large');break
+  case 'zoom':modal('Imagen',`<img class="full" src="${esc((p.photos||[p.image])[Number(el.dataset.image)||0])}" alt="Imagen de la publicación">`,'large');break
   case 'post-menu':
    modal('Publicación',`<div class="options" data-post="${p.id}">${opt('share','send','Compartir enlace')}
    ${state.me.owner&&p.user==='timmy'?opt('change-song','note','Cambiar canción'):''}
@@ -538,7 +555,8 @@ async function submit(form){
    if(dialog.contains(form))await showComments(p)
    toast(data.has('reply')?'Turno guardado. Consulta la hora en Mensajes.':'Comentario publicado.');break
   case 'dm':await api('message',{text,ai});await render();break
-  case 'config':
+  case 'theme-form':await api('theme',{theme:data.get('theme')});await render(true);break
+   case 'config':
    await api('studio/config',{frequency:Number(data.get('frequency')),calls:Number(data.get('calls')),images:data.has('images'),topic:data.get('topic')||''})
    await render(true);toast('Ajustes guardados');break
   case 'music':{
@@ -590,3 +608,6 @@ const notices={
 }
 if(Object.hasOwn(notices,notice)) modal('Timmy Social','<p>'+notices[notice]+'</p>')
 
+
+document.addEventListener('scroll',e=>{const el=e.target;if(!el?.classList?.contains('album-scroll'))return;const n=Math.round(el.scrollLeft/el.clientWidth),parent=el.closest('.album'),dots=[...parent.querySelectorAll('.album-dots button')];if(dots.length){parent.querySelector('.album-count').textContent=(n+1)+'/'+dots.length;dots.forEach((d,i)=>d.classList.toggle('selected',i===n))}},true)
+document.addEventListener('play',e=>{if(e.target.tagName==='VIDEO')document.querySelectorAll('video').forEach(v=>{if(v!==e.target)v.pause()})},true)
