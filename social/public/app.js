@@ -56,6 +56,7 @@ function toast(t) {
  if(dialog.open) dialog.append(box)
  to=setTimeout(()=>{ box.textContent='' },4500)
 }
+let reelObserver,reelSound=false,reelActive=null,reelLoading=false,reelPaused=false
 let storyTimer,storyList=[],storyAt=0,storyElapsed=0,storyHeld=false
 function close() {
  clearInterval(storyTimer)
@@ -66,6 +67,7 @@ function close() {
  turn++
 }
 function modal(title,content,cls='') {
+ if(page==='reels')document.querySelectorAll('.reel-stage video').forEach(v=>v.pause())
  close()
  dialog.className=cls
  dialog.setAttribute('aria-label',title)
@@ -201,7 +203,7 @@ function homeHead(){
   `<a href="#${id}" class="${id===page?'selected':''}">${label}</a>`).join('')}
   ${button('refresh','Actualizar publicaciones','refresh')}</header>
   <div class="stories">${storyBubbles()}
-  </div>${state.reels?.length?`<section class="reel-discovery"><a href="#reels"><b>${icon('film')} Reels del día</b><small>Videos de la comunidad</small></a><div>${state.reels.map(p=>`<a class="reel-peek" href="#post/${p.id}"><video src="/reel/${p.id}" preload="metadata" muted playsinline></video>${icon('play')}</a>`).join('')}</div></section>`:''}`
+  </div>${state.reels?.length?`<section class="reel-discovery"><a href="#reels"><b>${icon('film')} Reels del día</b><small>Videos de la comunidad</small></a><div>${state.reels.map(p=>`<a class="reel-peek" href="#reels/${p.id}"><video src="/reel/${p.id}" preload="metadata" muted playsinline></video>${icon('play')}</a>`).join('')}</div></section>`:''}`
 }
 function trackRow(t) {
  tracks.set(t.id,t)
@@ -225,7 +227,7 @@ function actions(p){
 }
 function media(p){
  const photos=p.photos||[p.image].filter(Boolean)
- if(p.reel)return `<div class="feed-reel"><video class="reel-video" src="/reel/${p.id}" controls playsinline loop preload="metadata"></video></div>`
+ if(p.reel)return `<div class="feed-reel"><video class="reel-video" src="/reel/${p.id}" controls playsinline loop preload="metadata"></video><a class="reel-open" href="#reels/${p.id}">${icon('film')} Ver reel</a></div>`
  if(!photos.length)return ''
  return `<div class="album"><div class="album-scroll" tabindex="0" aria-label="Fotos de la publicación">${photos.map((src,i)=>`<button class="picture" data-action="zoom" data-image="${i}" aria-label="Ampliar foto ${i+1}"><img src="${esc(src)}" alt="Foto ${i+1}" loading="lazy"></button>`).join('')}</div>${photos.length>1?`<span class="album-count">1/${photos.length}</span><div class="album-dots">${photos.map((_,i)=>`<button type="button" data-action="slide" data-id="${i}" class="${i===0?'selected':''}" aria-label="Foto ${i+1}"></button>`).join('')}</div>`:''}</div>`
 }
@@ -238,7 +240,7 @@ function card(p) {
  ${reco(p.track)}<button class="comment-link" data-action="comments">${p.stats.comments?'Ver los '+p.stats.comments+' comentarios':'Añadir comentario'}</button></article>`
 }
 function tile(p) {
- return `<a class="tile" href="#post/${p.id}" aria-label="Ver publicación de ${esc(p.author.name)}">${p.reel?`<video src="/reel/${p.id}" muted playsinline preload="metadata"></video><i>${icon('film')}</i>`:p.image?`<img loading="lazy" src="${esc(p.image)}" alt="">${p.photos?.length>1?'<i>'+icon('layers')+'</i>':''}`:`<span>${esc(p.text)}</span>`}</a>`
+ return `<a class="tile" href="#${p.reel?'reels':'post'}/${p.id}" aria-label="Ver publicación de ${esc(p.author.name)}">${p.reel?`<video src="/reel/${p.id}" muted playsinline preload="metadata"></video><i>${icon('film')}</i>`:p.image?`<img loading="lazy" src="${esc(p.image)}" alt="">${p.photos?.length>1?'<i>'+icon('layers')+'</i>':''}`:`<span>${esc(p.text)}</span>`}</a>`
 }
 const h=(text,back=false)=>`<header class="title">${back?'<a href="#home" aria-label="Volver al inicio">'+icon('back')+'</a>':''}<h1>${text}</h1></header>`
 const empty=(ic,heading,body)=>`<div class="empty">${icon(ic)}<h2>${heading}</h2><p>${body}</p></div>`
@@ -253,6 +255,39 @@ function profile(u,tab){
  <div class="stories profile-stories">${self?bubble('Nueva',u.avatar,'story'):''}${stories.map(p=>bubble('Historia',p.image||u.avatar,'see-story',`data-id="${p.id}"`)).join('')}${t?highlights.map(([label,img],i)=>bubble(label,img,'highlight',`data-id="${i}"`)).join(''):''}</div>
  <div class="profile-tabs"><a class="${tab!=='reels'?'selected':''}" href="#profile/${u.id}">${icon('grid')} Publicaciones</a><a class="${tab==='reels'?'selected':''}" href="#profile/${u.id}/reels">${icon('film')} Reels</a></div>`
 }
+function reelCard(p){
+ posts.set(p.id,p)
+ return `<article class="reel-stage" data-post="${p.id}">
+ <video src="/reel/${p.id}" playsinline loop muted preload="metadata" aria-label="Reel de ${esc(p.author.name)}"></video>
+ <button class="reel-tap" data-action="reel-toggle" aria-label="Reproducir o pausar"></button>
+ <div class="reel-top"><a href="#home" aria-label="Volver">${icon('back')}</a><b>Reels</b><button data-action="new-reel" aria-label="Crear reel">${icon('plus')}</button></div>
+ <div class="reel-play-indicator" aria-hidden="true">${icon('play')}</div>
+ <div class="reel-side"><div class="interact">${actions(p)}</div>${button('reel-sound','Activar o silenciar audio','wave')}${button('post-menu','Opciones','more')}</div>
+ <div class="reel-caption">${person(p.author,p.time)}${p.text?'<p class="copy">'+esc(p.text)+'</p>':''}<small>${icon('note')} Audio del video · ${esc(p.author.name)}</small></div>
+ <div class="reel-progress"><i></i></div></article>`
+}
+function activateReel(stage){
+ if(!stage||dialog.open||page!=='reels'||!stage.isConnected||document.hidden)return
+ if(reelActive!==stage){reelPaused=false;reelActive=stage}
+ for(const v of document.querySelectorAll('.reel-stage video')){
+  if(v.closest('.reel-stage')!==stage)v.pause()
+ }
+ const v=$('video',stage);v.muted=!reelSound
+ if(!reelPaused)v.play().catch(()=>{v.muted=true;v.play().catch(()=>{})})
+}
+function observeReels(){
+ reelObserver?.disconnect()
+ const feed=$('#feed')
+ if(page!=='reels'||!feed)return
+ reelObserver=new IntersectionObserver(entries=>{
+  for(const e of entries){
+   if(e.isIntersecting&&e.intersectionRatio>=.65){activateReel(e.target)
+    if(e.target===feed.lastElementChild&&moreParams&&!reelLoading){reelLoading=true;fill(moreParams,version).catch(fail).finally(()=>reelLoading=false)}
+   }else $('video',e.target)?.pause()
+  }
+ },{root:feed,threshold:[0,.65]})
+ feed.querySelectorAll('.reel-stage').forEach(s=>reelObserver.observe(s))
+}
 function applyTheme(value){
  if(/^#[0-9a-f]{6}$/i.test(value)){document.documentElement.style.setProperty('--gold',value);document.documentElement.style.setProperty('--warm','color-mix(in srgb, '+value+' 14%, #17181d)')}
 }
@@ -266,10 +301,11 @@ async function fill(params,v){
  const grid=page==='profile'||page==='explore'
  if(data.users?.length && page==='explore') $('#results').innerHTML=data.users.map(u=>person(u)).join('')
  const out=$('#feed')
- out.className=grid&&data.posts.length?'grid':'stack'
- out.insertAdjacentHTML('beforeend',data.posts.map(grid?tile:card).join(''))
+ out.className=page==='reels'?'reel-stream':grid&&data.posts.length?'grid':'stack'
+ out.insertAdjacentHTML('beforeend',data.posts.map(page==='reels'?reelCard:grid?tile:card).join(''))
  moreParams=data.next?{...params,before:data.next}:null
- $('#more').hidden=!moreParams
+ $('#more').hidden=page==='reels'||!moreParams
+ if(page==='reels')observeReels()
  out.querySelectorAll('.album-scroll').forEach(sizeAlbum)
  if(!out.children.length){
   out.innerHTML=page==='saved'?empty('save','Todavía no guardas nada','Toca el marcador de una publicación para encontrarla aquí.'):
@@ -279,6 +315,7 @@ async function fill(params,v){
 }
 async function render(keep=false) {
  const v=++version
+ reelObserver?.disconnect();reelActive=null;reelPaused=false;reelLoading=false
  const [route,param,tab]=pageOf()
  close()
  if(!keep) window.scrollTo(0,0)
@@ -289,7 +326,7 @@ async function render(keep=false) {
   page=['home','following','diary','saved','explore','profile','post','inbox','studio','reels','settings'].includes(route)?route:'home'
   active=['following','diary','post'].includes(page)?'home':page
   if(page==='inbox')localStorage.setItem('read'+state.me.id,String(state.latest))
-  posts.clear();tracks.clear();shell()
+  posts.clear();tracks.clear();shell();app.classList.toggle('reels-mode',page==='reels')
   const view=$('#view')
   let head='',params={}
   if(page==='settings'){view.innerHTML=settingsView();return}
@@ -308,7 +345,7 @@ async function render(keep=false) {
     params.user=param||state.me.id
     params.mode=tab==='reels'?'reels':'photos';head=h('Perfil',true)+profile(await api('profile?'+new URLSearchParams({id:params.user})),tab);break
    }
-   case 'reels':head=h('Reels');params.mode='reels';break
+   case 'reels':params.mode='reels';if(param)params.anchor=param;break
    case 'saved':head=h('Guardados');params.mode='saved';break
    case 'post':head=h('Publicación',true);params.post=param;break
    case 'explore':
@@ -474,7 +511,7 @@ const opt=(action,ico,label)=>`<button data-action="${action}">${icon(ico)}${lab
 async function updated(p) {
  const data=await api('feed?post='+p.id)
  const el=$('article[data-post="'+p.id+'"]')
- if(el)el.outerHTML=card(data.posts[0])
+ if(el){if(el.classList.contains('reel-stage')){const fresh=data.posts[0];posts.set(fresh.id,fresh);$('.interact',el).innerHTML=actions(fresh)}else el.outerHTML=card(data.posts[0])}
 }
 function ask(title,info,fn){
  modal(title,`<p>${info}</p><div class="pair"><button class="btn secondary" data-action="close">Volver</button><button id="confirm" class="btn primary">Confirmar</button></div>`)
@@ -488,7 +525,21 @@ async function click(el){
  const act=el.dataset.action,id=el.dataset.id
  const p=posts.get(Number(el.closest('[data-post]')?.dataset.post))
  switch(act){
-  case 'close':close();break
+  case 'close':close();if(reelActive)activateReel(reelActive);break
+  case 'reel-toggle':{
+   const stage=el.closest('.reel-stage'),v=$('video',stage)
+   reelPaused=!v.paused
+   if(reelPaused)v.pause();else activateReel(stage)
+   break
+  }
+  case 'reel-sound':{
+   const stage=el.closest('.reel-stage'),v=$('video',stage)
+   reelSound=v.muted;v.muted=!reelSound
+   el.setAttribute('aria-label',reelSound?'Silenciar audio':'Activar audio')
+   el.classList.toggle('sound-on',reelSound)
+   if(!reelPaused)v.play().catch(()=>{})
+   break
+  }
    case 'theme':await api('theme',{theme:id});await render(true);break
    case 'slide':{const scroll=el.closest('.album').querySelector('.album-scroll');scroll.scrollTo({left:scroll.clientWidth*Number(id),behavior:'smooth'});break}
   case 'restart':go('home');break
@@ -691,9 +742,13 @@ function sizeAlbum(scroll){
 document.addEventListener('scroll',e=>{const el=e.target;if(el?.classList?.contains('album-scroll'))sizeAlbum(el)},true)
 document.addEventListener('load',e=>{if(e.target.tagName==='IMG'&&e.target.closest('.album-scroll'))sizeAlbum(e.target.closest('.album-scroll'))},true)
 window.addEventListener('resize',()=>document.querySelectorAll('.album-scroll').forEach(sizeAlbum))
-document.addEventListener('play',e=>{if(e.target.tagName==='VIDEO')document.querySelectorAll('video').forEach(v=>{if(v!==e.target)v.pause()})},true)
+document.addEventListener('play',e=>{if(e.target.tagName==='VIDEO'){e.target.closest('.reel-stage')?.classList.add('playing');document.querySelectorAll('video').forEach(v=>{if(v!==e.target)v.pause()})}},true)
+document.addEventListener('pause',e=>{if(e.target.tagName==='VIDEO')e.target.closest('.reel-stage')?.classList.remove('playing')},true)
+document.addEventListener('timeupdate',e=>{const v=e.target,stage=v.closest?.('.reel-stage');if(stage&&v.duration)$('.reel-progress i',stage).style.width=(100*v.currentTime/v.duration)+'%'},true)
+dialog.addEventListener('close',()=>{if(!dialog.open&&reelActive)activateReel(reelActive)})
+document.addEventListener('visibilitychange',()=>{if(document.hidden)document.querySelectorAll('.reel-stage video').forEach(v=>v.pause());else if(reelActive)activateReel(reelActive)})
 dialog.addEventListener('pointerdown',e=>{if(e.target.closest('.story-media')){storyHeld=true;storyPressed=performance.now()}})
 let storyPressed=0
 window.addEventListener('pointerup',()=>storyHeld=false)
 window.addEventListener('pointercancel',()=>storyHeld=false)
-dialog.addEventListener('click',e=>{if(e.target.closest('.story-zone')&&performance.now()-storyPressed>400){e.stopPropagation();e.preventDefault()}},true)
+dialog.addEventListener('click',e=>{if(e.detail>0&&e.target.closest('.story-zone')&&performance.now()-storyPressed>400){e.stopPropagation();e.preventDefault()}},true)

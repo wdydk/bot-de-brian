@@ -309,3 +309,17 @@ dialog.story-full>header{display:none}dialog.story-full::backdrop{background:#00
 .story-zone{position:absolute;top:0;bottom:0;width:50%;touch-action:manipulation}.story-zone.prev{left:0}.story-zone.next{right:0}
 .story-bottom{display:flex;align-items:center;justify-content:space-between;min-height:55px;padding:10px 20px}.story-bottom button,.story-bottom a{display:flex;align-items:center;gap:8px;font-size:13px;color:#fff}
 @media(max-width:760px){.layout main{padding-top:env(safe-area-inset-top)}.own-story>.ib{top:calc(clamp(58px,16.3vw,74px) - 21px)}.card .album{margin-top:9px}.story-screen{max-height:100dvh}}
+
+/* Full-height reel stream, with one video and overlay controls per viewport. */
+.reel-open{display:flex;align-items:center;gap:5px;color:var(--gold);font-size:13px;padding:7px 0}.reel-open .ic{width:17px;height:17px}
+.reels-mode .mobile-head{display:none}.reels-mode #view{min-width:0}.reel-stream{height:calc(100dvh - 50px);overflow-y:auto;scroll-snap-type:y mandatory;overscroll-behavior-y:contain;scrollbar-width:none;background:#000;border-radius:14px}
+.reel-stage{height:100%;min-height:100%;scroll-snap-align:start;scroll-snap-stop:always;position:relative;isolation:isolate;background:#08090b;color:white;overflow:hidden}
+.reel-stage video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;background:#000}
+.reel-stage:after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,#0009 0%,transparent 17%,transparent 60%,#000b 85%,#000e 100%);pointer-events:none}
+.reel-tap{position:absolute;inset:0;z-index:1;touch-action:pan-y}.reel-top,.reel-caption,.reel-side,.reel-progress{position:absolute;z-index:2}
+.reel-top{top:0;left:0;right:0;display:flex;align-items:center;justify-content:space-between;padding:14px 17px}.reel-top b{font-size:20px}.reel-top .ic{width:24px;height:24px}
+.reel-caption{left:15px;bottom:22px;right:78px;pointer-events:none}.reel-caption a{pointer-events:auto}.reel-caption .avatar{width:34px;height:34px}.reel-caption .person small{color:#ddd}.reel-caption .copy{font-size:14px;margin:10px 0;max-height:100px;overflow:auto;pointer-events:auto}.reel-caption small{color:#eee;font-size:12px}.reel-caption small .ic{width:14px;height:14px}
+.reel-side{right:10px;bottom:25px;display:flex;flex-direction:column;align-items:center;gap:12px}.reel-side .interact{flex-direction:column;gap:12px;padding:0}.reel-side .interact button{display:flex;flex-direction:column;justify-content:center;gap:3px;min-height:38px;font-size:12px;color:white}.reel-side .interact button:last-child{margin:0}.reel-side .ic{width:27px;height:27px;filter:drop-shadow(0 1px 3px #0009)}.reel-side .ib{color:white}.reel-side .sound-on{color:var(--gold)}
+.reel-play-indicator{position:absolute;z-index:2;pointer-events:none;top:50%;left:50%;transform:translate(-50%,-50%);width:58px;height:58px;display:grid;place-items:center;background:#0007;border-radius:50%}.reel-play-indicator .ic{width:26px;height:26px}.reel-stage.playing .reel-play-indicator{display:none}
+.reel-progress{bottom:0;left:0;right:0;height:3px;background:#fff3}.reel-progress i{height:100%;width:0;background:var(--gold);display:block}
+@media(max-width:760px){.reels-mode .layout main{padding:0}.reels-mode .layout{max-width:none}.reel-stream{height:calc(100dvh - 68px - env(safe-area-inset-bottom));border-radius:0}.reel-top{padding-top:calc(10px + env(safe-area-inset-top))}.reels-mode .bar{bottom:env(safe-area-inset-bottom);left:0;right:0;border-radius:0;background:#0c0d10;border:0;border-top:1px solid #28292e}}
