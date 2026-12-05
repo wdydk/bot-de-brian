@@ -27,6 +27,7 @@ export function routes(db,env,login,timmy,request,clock) {
     p.photos=[p.image,...all('SELECT image FROM albums WHERE post=? ORDER BY position',p.id).map(x=>x.image)].filter(Boolean)
     p.reel=!!get('SELECT 1 FROM reels WHERE post=?',p.id)
     if(p.story) return p
+    p.author.followed=!!get('SELECT 1 FROM follows WHERE user=? AND target=?',user,row.user)
     p.stats=get(`SELECT
       (SELECT count(*) FROM comments WHERE post=?) +
       (SELECT count(*) FROM jobs j JOIN comments c ON c.id=j.comment WHERE c.post=? AND completed IS NOT NULL) comments,
@@ -40,7 +41,7 @@ export function routes(db,env,login,timmy,request,clock) {
     if(q.has('post')) return {posts:[hydrate(lookup(q.get('post')),user)]}
     const target=q.get('user'),mode=q.get('mode'),query=q.get('q')?.trim().slice(0,64)
     const args=[], clauses=['story=0']
-    if(mode==='reels') clauses.push('id IN(SELECT post FROM reels)')
+    if(mode==='reels'){clauses.push('id IN(SELECT post FROM reels)');if(q.get('following')==='1'){clauses.push('user IN(SELECT target FROM follows WHERE user=?)');args.push(user)}}
     if(mode==='photos') clauses.push('id NOT IN(SELECT post FROM reels)')
     if (target) {clauses.push('user=?');args.push(target)}
     if (query) {clauses.push('instr(lower(text),lower(?))>0');args.push(query)}

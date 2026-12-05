@@ -17,6 +17,7 @@ const paths={
  right:'M9 5l7 7-7 7',
  pin:'M9 3h6l-.6 7 3.6 3v1H6v-1l3.6-3L9 3Zm3 11v7',
  play:'M8 5v14l11-7z',film:'M3 4h18v16H3zM3 8h18M8 4l3 4m4-4 3 4M10 11v6l5-3z',layers:'M4 4h13v13H4zM7 20h13V7',
+ volume:'M3 9h4l5-4v14l-5-4H3zM16 9q3 3 0 6m3-9q6 6 0 12',mute:'M3 9h4l5-4v14l-5-4H3zM16 9l6 6m0-6-6 6',pause:'M9 5v14m6-14v14',
  wave:'M3 10v4m4-8v12m5-16v20m5-17v14m4-11v8',
  note:'M9 18V5l12-2v13M9 9l12-2M9 18a3 2.5 0 1 0-6 0 3 2.5 0 1 0 6 0m12-2a3 2.5 0 1 0-6 0 3 2.5 0 1 0 6 0',
  photo:'M4 3h16q1 0 1 1v16q0 1-1 1H4q-1 0-1-1V4q0-1 1-1ZM7 21l9-11 5 6M10 9a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
@@ -214,6 +215,83 @@ function spotifyEmbed(t){
  if(!t||!/^[a-zA-Z0-9]{22}$/.test(t.id))return ''
  return `<iframe class="spotify-embed" title="Reproductor de Spotify: ${esc(t.title)}" src="https://open.spotify.com/embed/track/${t.id}?theme=0" width="100%" height="152" loading="lazy" allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture"></iframe>`
 }
+let musicSession=null,spotifyReady=null
+function musicTrack(t){return t&&/^[a-zA-Z0-9]{22}$/.test(t.id)}
+function trackLine(t){
+ if(!musicTrack(t))return ''
+ return `<a class="track-line" href="https://open.spotify.com/track/${t.id}" target="_blank" rel="noopener noreferrer" title="${esc(t.title)} · ${esc(t.artist)}">${icon('note')}<span>${esc(t.title)}${t.artist?' · '+esc(t.artist):''}</span>${spotify}</a>`
+}
+function postPerson(p){
+ if(!musicTrack(p.track))return person(p.author,p.time)
+ return `<div class="post-identity"><a href="${profileLink(p.author)}">${avatar(p.author)}</a><div><a class="post-name" href="${profileLink(p.author)}"><strong>${name(p.author)}</strong></a>${trackLine(p.track)}</div></div>`
+}
+function soundButton(p){
+ if(!musicTrack(p.track)&&!p.reel)return ''
+ return `<button type="button" class="media-sound" data-action="${p.reel?'feed-sound':'post-music'}" aria-label="Reproducir audio" aria-pressed="false">${icon('volume')}</button>`
+}
+function musicButtonState(session,playing){
+ if(!session?.button)return
+ session.playing=playing
+ session.button.innerHTML=icon(playing?'pause':'volume')
+ session.button.setAttribute('aria-pressed',String(playing))
+ session.button.setAttribute('aria-label',playing?'Pausar música':'Reproducir música')
+}
+function stopPostMusic(){
+ const session=musicSession
+ if(!session)return
+ musicSession=null
+ try{session.controller?.destroy()}catch{}
+ session.panel.remove();musicButtonState(session,false)
+}
+function getSpotify(){
+ if(spotifyReady)return spotifyReady
+ spotifyReady=new Promise((resolve,reject)=>{
+  let script=document.createElement('script')
+  const timeout=setTimeout(()=>{spotifyReady=null;script.remove();reject(Error('Spotify no cargó'))},7000)
+  window.onSpotifyIframeApiReady=api=>{clearTimeout(timeout);resolve(api)}
+  script.src='https://open.spotify.com/embed/iframe-api/v1';script.async=true
+  script.onerror=()=>{clearTimeout(timeout);spotifyReady=null;script.remove();reject(Error('Spotify no cargó'))}
+  document.head.append(script)
+ })
+ return spotifyReady
+}
+function openPostMusic(p,el){
+ if(!musicTrack(p.track))return
+ if(musicSession?.post===p.id){
+  const session=musicSession
+  if(!session.controller||!session.ready){stopPostMusic();return}
+  try{if(session.playing)session.controller.pause();else session.controller.resume()}catch{stopPostMusic()}
+  return
+ }
+ stopPostMusic()
+ document.querySelectorAll('video').forEach(v=>v.pause())
+ const panel=document.createElement('section')
+ panel.className='post-music-player'
+ panel.innerHTML=`<div class="music-mini-top"><small>Escuchar en Spotify</small>${button('close-post-music','Cerrar reproductor','x')}</div><div class="spotify-slot"></div><small class="music-help">Si no empieza a sonar, toca Play en Spotify.</small>`
+ const article=el.closest('article')
+ const media=article.querySelector('.album,.feed-reel')
+ ;(media||article.querySelector('header')).after(panel)
+ const session={post:p.id,panel,button:el,controller:null,playing:false,ready:false}
+ musicSession=session
+ const fallback=()=>{if(musicSession!==session)return;panel.querySelector('.spotify-slot').innerHTML=spotifyEmbed(p.track).replace('height="152"','height="80"');musicButtonState(session,false)}
+ getSpotify().then(api=>{
+  if(musicSession!==session)return
+  const slot=panel.querySelector('.spotify-slot'),host=document.createElement('div');slot.append(host)
+  const timer=setTimeout(()=>{if(musicSession===session&&!session.ready){try{session.controller?.destroy()}catch{};session.controller=null;fallback()}},8000)
+  api.createController(host,{uri:'spotify:track:'+p.track.id,width:'100%',height:80},controller=>{
+   if(musicSession!==session){clearTimeout(timer);controller.destroy();return}
+   session.controller=controller
+   controller.addListener('ready',()=>{
+    clearTimeout(timer);if(musicSession!==session)return
+    session.ready=true
+    try{controller.play()}catch{}
+   })
+   controller.addListener('playback_update',e=>{
+    if(musicSession===session)musicButtonState(session,!e.data.isPaused&&!e.data.isBuffering)
+   })
+  })
+ }).catch(fallback)
+}
 function reco(t){
  if(!t)return ''
  return `<section class="inline-music" aria-label="Música de la publicación"><div class="reco">
@@ -227,17 +305,17 @@ function actions(p){
 }
 function media(p){
  const photos=p.photos||[p.image].filter(Boolean)
- if(p.reel)return `<div class="feed-reel"><video class="reel-video" src="/reel/${p.id}" controls playsinline loop preload="metadata"></video><a class="reel-open" href="#reels/${p.id}">${icon('film')} Ver reel</a></div>`
+ if(p.reel)return `<div class="feed-reel"><div class="media-frame"><video class="reel-video" src="/reel/${p.id}" playsinline loop muted preload="metadata" data-feed-video></video>${soundButton(p)}<button class="feed-play" type="button" data-action="feed-toggle" aria-label="Reproducir o pausar video">${icon('play')}</button></div><a class="reel-open" href="#reels/${p.id}">${icon('film')} Ver reel</a></div>`
  if(!photos.length)return ''
- return `<div class="album"><div class="album-scroll" tabindex="0" aria-label="Fotos de la publicación">${photos.map((src,i)=>`<button class="picture" data-action="zoom" data-image="${i}" aria-label="Ampliar foto ${i+1}"><img src="${esc(src)}" alt="Foto ${i+1}" loading="lazy"></button>`).join('')}</div>${photos.length>1?`<span class="album-count">1/${photos.length}</span><div class="album-dots">${photos.map((_,i)=>`<button type="button" data-action="slide" data-id="${i}" class="${i===0?'selected':''}" aria-label="Foto ${i+1}"></button>`).join('')}</div>`:''}</div>`
+ return `<div class="album"><div class="media-frame"><div class="album-scroll" tabindex="0" aria-label="Fotos de la publicación">${photos.map((src,i)=>`<button class="picture" data-action="zoom" data-image="${i}" aria-label="Ampliar foto ${i+1}"><img src="${esc(src)}" alt="Foto ${i+1}" loading="lazy"></button>`).join('')}</div>${soundButton(p)}</div>${photos.length>1?`<span class="album-count">1/${photos.length}</span><div class="album-dots">${photos.map((_,i)=>`<button type="button" data-action="slide" data-id="${i}" class="${i===0?'selected':''}" aria-label="Foto ${i+1}"></button>`).join('')}</div>`:''}</div>`
 }
 function card(p) {
  posts.set(p.id,p)
- return `<article class="card panel ${p.reel?'reel-card':''}" data-post="${p.id}"><header>${person(p.author,p.time)}
+ return `<article class="card panel ${p.reel?'reel-card':''}" data-post="${p.id}"><header>${postPerson(p)}
  <div class="tools">${p.id===1?'<span class="pinbadge">'+icon('pin')+' Fijado</span>':''}${button('post-menu','Opciones de la publicación','more')}</div></header>
  ${media(p)}<div class="interact">${actions(p)}</div>
  ${p.text?'<p class="copy" dir="auto"><b>'+esc(p.author.name)+'</b> '+esc(p.text)+'</p>':''}
- ${reco(p.track)}<button class="comment-link" data-action="comments">${p.stats.comments?'Ver los '+p.stats.comments+' comentarios':'Añadir comentario'}</button></article>`
+ ${musicTrack(p.track)&&!p.image&&!p.reel?`<div class="text-music">${soundButton(p)}</div>`:'' }<button class="comment-link" data-action="comments">${p.stats.comments?'Ver los '+p.stats.comments+' comentarios':'Añadir comentario'}</button></article>`
 }
 function tile(p) {
  return `<a class="tile" href="#${p.reel?'reels':'post'}/${p.id}" aria-label="Ver publicación de ${esc(p.author.name)}">${p.reel?`<video src="/reel/${p.id}" muted playsinline preload="metadata"></video><i>${icon('film')}</i>`:p.image?`<img loading="lazy" src="${esc(p.image)}" alt="">${p.photos?.length>1?'<i>'+icon('layers')+'</i>':''}`:`<span>${esc(p.text)}</span>`}</a>`
@@ -260,10 +338,10 @@ function reelCard(p){
  return `<article class="reel-stage" data-post="${p.id}">
  <video src="/reel/${p.id}" playsinline loop muted preload="metadata" aria-label="Reel de ${esc(p.author.name)}"></video>
  <button class="reel-tap" data-action="reel-toggle" aria-label="Reproducir o pausar"></button>
- <div class="reel-top"><a href="#home" aria-label="Volver">${icon('back')}</a><b>Reels</b><button data-action="new-reel" aria-label="Crear reel">${icon('plus')}</button></div>
+ <div class="reel-top"><div class="reel-brand-row">${brand}<div class="tools"><a href="#inbox" aria-label="Mensajes">${icon('inbox')}</a><a href="#saved" aria-label="Guardados">${icon('save')}</a></div></div><div class="reel-top-progress"><i></i></div><div class="reel-top-row"><b>${icon('film')} Reels</b><a class="reel-filter" href="#reels/all/${pageOf()[2]==='following'?'all':'following'}">${pageOf()[2]==='following'?'Siguiendo':'Para ti'} ⌄</a><button data-action="new-reel" aria-label="Crear reel">${icon('plus')}</button></div></div>
  <div class="reel-play-indicator" aria-hidden="true">${icon('play')}</div>
- <div class="reel-side"><div class="interact">${actions(p)}</div>${button('reel-sound','Activar o silenciar audio','wave')}${button('post-menu','Opciones','more')}</div>
- <div class="reel-caption">${person(p.author,p.time)}${p.text?'<p class="copy">'+esc(p.text)+'</p>':''}<small>${icon('note')} Audio del video · ${esc(p.author.name)}</small></div>
+ <div class="reel-side"><div class="interact">${actions(p)}</div>${button('reel-sound','Activar o silenciar audio','volume')}${button('post-menu','Opciones','more')}</div>
+ <div class="reel-caption"><div class="reel-author">${person(p.author,p.time)}${p.author.id!==state.me.id?`<button class="reel-follow" data-action="reel-follow" data-id="${p.author.id}" aria-pressed="${!!p.author.followed}">${p.author.followed?'Siguiendo':'Seguir'}</button>`:''}</div>${p.text?'<p class="copy">'+esc(p.text)+'</p>':''}<small class="reel-audio-chip">${icon('note')} Audio original · ${esc(p.author.name)}</small></div>
  <div class="reel-progress"><i></i></div></article>`
 }
 function activateReel(stage){
@@ -315,6 +393,7 @@ async function fill(params,v){
 }
 async function render(keep=false) {
  const v=++version
+ stopPostMusic()
  reelObserver?.disconnect();reelActive=null;reelPaused=false;reelLoading=false
  const [route,param,tab]=pageOf()
  close()
@@ -345,7 +424,7 @@ async function render(keep=false) {
     params.user=param||state.me.id
     params.mode=tab==='reels'?'reels':'photos';head=h('Perfil',true)+profile(await api('profile?'+new URLSearchParams({id:params.user})),tab);break
    }
-   case 'reels':params.mode='reels';if(param)params.anchor=param;break
+   case 'reels':params.mode='reels';if(/^\d+$/.test(param||''))params.anchor=param;if(tab==='following')params.following='1';break
    case 'saved':head=h('Guardados');params.mode='saved';break
    case 'post':head=h('Publicación',true);params.post=param;break
    case 'explore':
@@ -526,17 +605,36 @@ async function click(el){
  const p=posts.get(Number(el.closest('[data-post]')?.dataset.post))
  switch(act){
   case 'close':close();if(reelActive)activateReel(reelActive);break
+  case 'post-music':openPostMusic(p,el);break
+  case 'close-post-music':stopPostMusic();break
+  case 'feed-toggle':{
+   const v=el.closest('.media-frame').querySelector('video')
+   if(v.paused){stopPostMusic();v.play().catch(()=>toast('No se pudo reproducir el video.'))}else v.pause()
+   break
+  }
+  case 'feed-sound':{
+   const v=el.closest('.media-frame').querySelector('video')
+   stopPostMusic();v.muted=!v.muted;el.innerHTML=icon(v.muted?'mute':'volume');el.setAttribute('aria-pressed',String(!v.muted))
+   if(v.paused)v.play().catch(()=>toast('No se pudo reproducir el video.'))
+   break
+  }
   case 'reel-toggle':{
    const stage=el.closest('.reel-stage'),v=$('video',stage)
    reelPaused=!v.paused
    if(reelPaused)v.pause();else activateReel(stage)
    break
   }
+  case 'reel-follow':{
+   const u=await api('follow',{target:id,active:el.getAttribute('aria-pressed')!=='true'})
+   for(const item of document.querySelectorAll('.reel-follow'))if(item.dataset.id===id){item.setAttribute('aria-pressed',String(!!u.stats.follows));item.textContent=u.stats.follows?'Siguiendo':'Seguir'}
+   for(const post of posts.values())if(post.author.id===id)post.author.followed=!!u.stats.follows
+   break
+  }
   case 'reel-sound':{
    const stage=el.closest('.reel-stage'),v=$('video',stage)
    reelSound=v.muted;v.muted=!reelSound
    el.setAttribute('aria-label',reelSound?'Silenciar audio':'Activar audio')
-   el.classList.toggle('sound-on',reelSound)
+   el.classList.toggle('sound-on',reelSound);el.innerHTML=icon(reelSound?'volume':'mute')
    if(!reelPaused)v.play().catch(()=>{})
    break
   }
@@ -736,15 +834,15 @@ function sizeAlbum(scroll){
  if(!scroll?.clientWidth)return
  const i=Math.max(0,Math.round(scroll.scrollLeft/scroll.clientWidth)),img=scroll.children[i]?.querySelector('img')
  if(img?.naturalWidth){const height=Math.min(scroll.clientWidth*img.naturalHeight/img.naturalWidth,Math.max(160,window.innerHeight*.76));scroll.style.height=height+'px'}
- const dots=[...scroll.parentElement.querySelectorAll('.album-dots button')]
- if(dots.length){scroll.parentElement.querySelector('.album-count').textContent=(i+1)+'/'+dots.length;dots.forEach((d,j)=>d.classList.toggle('selected',i===j))}
+ const album=scroll.closest('.album'),dots=[...album.querySelectorAll('.album-dots button')]
+ if(dots.length){album.querySelector('.album-count').textContent=(i+1)+'/'+dots.length;dots.forEach((d,j)=>d.classList.toggle('selected',i===j))}
 }
 document.addEventListener('scroll',e=>{const el=e.target;if(el?.classList?.contains('album-scroll'))sizeAlbum(el)},true)
 document.addEventListener('load',e=>{if(e.target.tagName==='IMG'&&e.target.closest('.album-scroll'))sizeAlbum(e.target.closest('.album-scroll'))},true)
 window.addEventListener('resize',()=>document.querySelectorAll('.album-scroll').forEach(sizeAlbum))
-document.addEventListener('play',e=>{if(e.target.tagName==='VIDEO'){e.target.closest('.reel-stage')?.classList.add('playing');document.querySelectorAll('video').forEach(v=>{if(v!==e.target)v.pause()})}},true)
-document.addEventListener('pause',e=>{if(e.target.tagName==='VIDEO')e.target.closest('.reel-stage')?.classList.remove('playing')},true)
-document.addEventListener('timeupdate',e=>{const v=e.target,stage=v.closest?.('.reel-stage');if(stage&&v.duration)$('.reel-progress i',stage).style.width=(100*v.currentTime/v.duration)+'%'},true)
+document.addEventListener('play',e=>{if(e.target.tagName==='VIDEO'){stopPostMusic();e.target.closest('.media-frame')?.classList.add('playing');e.target.closest('.reel-stage')?.classList.add('playing');document.querySelectorAll('video').forEach(v=>{if(v!==e.target)v.pause()})}},true)
+document.addEventListener('pause',e=>{if(e.target.tagName==='VIDEO'){e.target.closest('.media-frame')?.classList.remove('playing');e.target.closest('.reel-stage')?.classList.remove('playing')}},true)
+document.addEventListener('timeupdate',e=>{const v=e.target,stage=v.closest?.('.reel-stage');if(stage&&v.duration){const w=(100*v.currentTime/v.duration)+'%';$('.reel-progress i',stage).style.width=w;$('.reel-top-progress i',stage).style.width=w}},true)
 dialog.addEventListener('close',()=>{if(!dialog.open&&reelActive)activateReel(reelActive)})
 document.addEventListener('visibilitychange',()=>{if(document.hidden)document.querySelectorAll('.reel-stage video').forEach(v=>v.pause());else if(reelActive)activateReel(reelActive)})
 dialog.addEventListener('pointerdown',e=>{if(e.target.closest('.story-media')){storyHeld=true;storyPressed=performance.now()}})

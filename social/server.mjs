@@ -13,7 +13,7 @@ const files = new Map(Object.entries({
   '/dm.woff':'font/woff','/OFL.txt':'text/plain','/icon.svg':'image/svg+xml',
   ...Object.fromEntries(['timmy','amanecer','mirador','ritmo','notas','sensei'].map(n=>['/'+n+'.webp','image/webp']))
 }))
-const csp="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://cdn.discordapp.com; font-src 'self'; connect-src 'self'; media-src 'self'; frame-src https://open.spotify.com; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
+const csp="default-src 'none'; script-src 'self' https://open.spotify.com; style-src 'self'; img-src 'self' data: blob: https://cdn.discordapp.com; font-src 'self'; connect-src 'self'; media-src 'self'; frame-src https://open.spotify.com; frame-ancestors 'none'; form-action 'self'; base-uri 'none'"
 const json=(res,data,status=200)=>res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'}).end(JSON.stringify(data))
 const redirect=(res,url)=>res.writeHead(302,{Location:url}).end()
 async function body(req,max) {
