@@ -30,6 +30,7 @@ const { Birthdays } = require('./src/birthdays');
 const { BoosterRoles, instructions: roleInstructions } = require('./src/booster-roles');
 const { intake } = require('./src/ticket-intake');
 const { Giveaways } = require('./src/giveaways');
+const { ScheduledEvents, usage: eventUsage } = require('./src/scheduled-events');
 const { parsePublication } = require('./src/giveaway-request');
 const { Verification } = require('./src/verification');
 const { Protection } = require('./src/protection');
@@ -137,6 +138,7 @@ function buildBot({ store, client, ai } = {}) {
     const bri = new (require('./src/bri-mode').BriMode)(store);
     const studio = new Studio();
     const giveaways = new Giveaways(store, client, studio);
+    const scheduledEvents = new ScheduledEvents(store, client);
     const rewards = new Rewards(store, log);
     const boosterRoles = new BoosterRoles(store);
     const birthdays = new Birthdays(store,client);
@@ -730,6 +732,8 @@ function buildBot({ store, client, ai } = {}) {
     add('rc', 'Diseña el nombre y el color de tu rol de booster', '>rc', { category: 'Comunidad', private: true }, ctx => boosterRoles.opener(ctx));
     add('sorteos', 'Consulta los sorteos abiertos que puedes ver', '>sorteos', { category: 'Comunidad', private: true },
         ctx => privateReply(ctx, giveaways.active(ctx.guild, ctx.member)));
+    add('evento', 'Programa un evento en el calendario de Discord', eventUsage,
+        { category: 'Comunidad', adminOnly: true, private: true }, (ctx, args) => scheduledEvents.prepare(ctx, args));
     add('giveaway', 'Prepara un sorteo con entradas privadas y cierre automático', '>giveaway #canal hours: 5 prize: 5k Robux winners: 2',
         { category: 'Comunidad', adminOnly: true, private: true, aliases: ['sorteo'], params: [
             { type: 7, name: 'canal', description: 'Canal del sorteo', required: true, channel_types: [0, 5] },
@@ -1199,7 +1203,7 @@ function buildBot({ store, client, ai } = {}) {
         return privateReply(ctx, { embeds });
     });
 
-    const serverSubcommands=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole']);
+    const serverSubcommands=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole','evento']);
     const musicSubcommands={play:'play',join:'join',stop:'stop',skip:'skip',pause:'pause',resume:'resume',shuffle:'shuffle',volume:'volume',bass:'bass',slowed:'slowed',loop:'loop',queue:'queue',nowplaying:'nowplaying',dj:'djrole'};
     const musicGrouped=new Set(Object.values(musicSubcommands));
     const tsbMenu=createTsbMenu({store,competitive,makeContext});
@@ -1627,6 +1631,7 @@ function buildBot({ store, client, ai } = {}) {
             if (await guided.handle(interaction)) return;
             if (await communityExpansion.interaction(interaction)) return;
             if (await giveaways.handle(interaction) || await boosterRoles.handle(interaction)) return;
+            if (await scheduledEvents.handle(interaction)) return;
             if (await community.handle(interaction) || await verification.handle(interaction)) return;
             if (await handleSetup(interaction)) return;
             if (await studio.handle(interaction)) return;
