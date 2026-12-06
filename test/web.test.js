@@ -9,8 +9,10 @@ const { P } = require('../src/permissions');
 const { Rewards } = require('../src/rewards');
 const { Birthdays } = require('../src/birthdays');
 const { communitySetup } = require('../src/community-setup');
+const { MusicCatalog } = require('../src/music-catalog');
+const { Roblox } = require('../src/roblox-integration');
 const A = '11111111111111111', B = '22222222222222222', U = '33333333333333333';
-async function harness(t, {legacyLocal=false, ownerDashboardId, ownerControl}={}) {
+async function harness(t, {legacyLocal=false, ownerDashboardId, ownerControl, spotifyRequest, robloxRequest}={}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'timmy-web-'));
     const store = new Store(dir);
     store.guild(A).knowledgePages = { 'solo-a': 'INFORMACION_A' };
@@ -29,21 +31,28 @@ async function harness(t, {legacyLocal=false, ownerDashboardId, ownerControl}={}
             return Response.json({ access_token: 'fake-user-token', scope: 'identify guilds', expires_in: 86400 });
         }
         assert.equal(options.headers.Authorization, 'Bearer fake-user-token');
-        if (url.endsWith('/users/@me')) return Response.json({ id: controls.identity, username: 'Usuario de prueba' });
+        if (url.endsWith('/users/@me')) {
+            await controls.beforeIdentity?.();
+            return Response.json({ id: controls.identity, username: 'Usuario de prueba' });
+        }
         if (url.includes('/users/@me/guilds')) return Response.json([{ id: A, name: 'Servidor A', permissions: controls.oauth.toString(), owner: controls.owner }, { id: B, name: 'Servidor B', permissions: '0', owner: false }]);
         throw Error('Unexpected URL');
     };
     const definitions = [{ name: 'ticketpanel', description: 'Publica tickets', usage: '>ticketpanel', category: 'Tickets', adminOnly: true, aliases: [] }];
     const rewards=new Rewards(store,async()=>{}), birthdays=new Birthdays(store,client);
-    const linked=new Set(), catalog={ ready:()=>true, linked:id=>linked.has(id), connectURL:(origin,state)=>'https://accounts.spotify.com/authorize?state='+state,
-        connect:async id=>linked.add(id), unlink:async id=>linked.delete(id) };
+    const linked=new Set();
+    const catalog = spotifyRequest ? new MusicCatalog(store, { SPOTIFY_CLIENT_ID: 'spotify-app', SPOTIFY_CLIENT_SECRET: 'spotify-test' }, spotifyRequest) : {
+        ready:()=>true, linked:id=>linked.has(id), connectURL:(origin,state)=>'https://accounts.spotify.com/authorize?state='+state,
+        connect:async id=>linked.add(id), unlink:async id=>linked.delete(id)
+    };
+    const roblox = robloxRequest && new Roblox(store, { ROBLOX_CLIENT_ID: 'roblox-app', ROBLOX_CLIENT_SECRET: 'roblox-test' }, robloxRequest);
     const community = communitySetup({ store, rewards: { reconcile: async () => {} }, getChannel: (ctx, id) => ctx.guild.channels.fetch(id) });
     const ai={customDraft:async()=>({name:'obliterar',type:'timeout',minutes:10})};
     const musicCalls=[],music={legacyLocal,library:{managed:{info:()=>({revision:0,playlists:[],trash:[],usage:0,quota:1073741824}),upload:async(req,input,verify)=>{await verify();for await(const chunk of req){};musicCalls.push({upload:input.title});return 'w-test';}},list:()=>[]},sessions:new Map(),snapshot:g=>({active:true,voice:'ready',player:'idle',volume:65,current:'<script>secret</script>',queue:[],total:0,diag:{last:'RATE_LIMIT',cooldownSeconds:900,suppressed:2},library:[],spotify:true,youtubeApi:false}),webAction:async(ctx,action,value)=>musicCalls.push({guild:ctx.guild.id,action,value})};
     music.sessions.set(A,{text:{guild:{id:A},permissionsFor:()=>new PermissionsBitField([P.ViewChannel,P.SendMessages])}});
-    const web = createWeb({ client, store, ownerControl, definitions, fetchImpl, rewards, birthdays, ai, music, catalog, community, env: { WEB_BASE_URL: 'https://timmy.example', DISCORD_CLIENT_ID: A, DISCORD_CLIENT_SECRET: 'fake-secret', NODE_ENV: 'production', OWNER_DASHBOARD_USER_ID: ownerDashboardId } });
+    const web = createWeb({ client, store, ownerControl, definitions, fetchImpl, rewards, birthdays, ai, music, catalog, roblox, community, env: { WEB_BASE_URL: 'https://timmy.example', DISCORD_CLIENT_ID: A, DISCORD_CLIENT_SECRET: 'fake-secret', NODE_ENV: 'production', OWNER_DASHBOARD_USER_ID: ownerDashboardId } });
     const address = await web.listen(0);
-    t.after(async () => { await web.close(); rewards.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+    t.after(async () => { await web.close(); rewards.close(); catalog.close?.(); roblox?.close(); fs.rmSync(dir, { recursive: true, force: true }); });
     const base = `http://127.0.0.1:${address.port}`;
     const request = (route, cookie, extra = {}) => fetch(base + route, { redirect: 'manual', ...extra, headers: { ...(cookie ? { Cookie: cookie } : {}), ...extra.headers } });
     async function login() {
@@ -59,7 +68,7 @@ async function harness(t, {legacyLocal=false, ownerDashboardId, ownerControl}={}
         assert.notEqual(auth, cookie);
         return { cookie: auth, state, anonymous: cookie, finish };
     }
-    return { web, store, controls, client, request, login, rewards, linked,musicCalls };
+    return { web, store, controls, client, request, login, rewards, linked, catalog, roblox, musicCalls };
 }
 test('URL pública rechaza protocolos inseguros, rutas y credenciales en producción', () => {
     for (const url of ['http://localhost:8080', 'https://user:password@example.com', 'https://example.com/path', 'javascript:alert(1)']) assert.equal(publicOrigin({ WEB_BASE_URL: url, NODE_ENV: 'production' }), '');
@@ -89,6 +98,29 @@ test('OAuth exige estado vinculado a cookie y rechaza reutilizar un callback', a
     assert.equal((await h.request(`/auth/callback?code=x&state=${state}`, cookie)).status, 403);
     assert.equal(h.controls.tokenCalls, 1);
     assert.match(complete.headers.get('set-cookie'), /HttpOnly/); assert.match(complete.headers.get('set-cookie'), /Secure/); assert.match(complete.headers.get('set-cookie'), /SameSite=Lax/);
+});
+test('a superseded Discord login cannot set a session after the identity request returns', async t => {
+    const h = await harness(t);
+    const start = await h.request('/auth/login');
+    const cookie = start.headers.get('set-cookie').split(';')[0];
+    const state = new URL(start.headers.get('location')).searchParams.get('state');
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    h.controls.beforeIdentity = async () => {
+        entered.resolve();
+        await release.promise;
+    };
+    const callback = h.request('/auth/callback?code=code123&state=' + state, cookie);
+    await entered.promise;
+    try {
+        const next = await h.request('/auth/login', cookie);
+        assert.equal(next.status, 303);
+    } finally {
+        release.resolve();
+    }
+    const result = await callback;
+    assert.equal(result.status, 403);
+    assert.equal(result.headers.get('set-cookie'), null);
 });
 test('admin A puede ver A; cambiar URL a B no revela datos de B', async t => {
     const h = await harness(t), { cookie } = await h.login();
@@ -129,19 +161,19 @@ test('contenido del servidor escapa HTML y catálogo no muestra textos de fichas
     assert.ok(html.includes('&lt;img')); assert.ok(!html.includes('<img src=x')); assert.ok(!html.includes('<script>alert'));
     assert.ok(!html.includes('INFORMACION_A'));
 });
-test('la portada y guía públicas muestran los ejemplos sin exponer ajustes ni ofrecer una instalación', async t => {
+test('la portada y guía públicas muestran ejemplos y conservan privados los ajustes', async t => {
     const h = await harness(t);
     const home = await (await h.request('/')).text();
     const response = await h.request('/guia'), guide = await response.text();
     assert.equal(response.status, 200);
     assert.equal((home.match(/role="tab"/g) || []).length, 5);
-    for (const [n,label] of ['Niveles','Boosts','Verificación','Música','Voz'].entries()) {
+    for (const [n,label] of ['Tickets','Eventos','Música','Niveles','Voz'].entries()) {
         assert.match(home,new RegExp('id="tab-'+n+'"[^>]*>'+label+'</button>'));
         assert.match(home,new RegExp('id="example-'+n+'"[^>]*role="tabpanel"[^>]*aria-labelledby="tab-'+n+'"'));
     }
     assert.match(home,/Tu música, en Discord/);
     assert.match(home,/Tu propia sala de voz/);
-    for (const id of ['niveles', 'boosts', 'verificacion', 'proteccion', 'bienvenidas', 'ask']) {
+    for (const id of ['niveles', 'boosts', 'verificacion', 'proteccion', 'bienvenidas', 'ask', 'agenda']) {
         assert.ok(home.includes('href="/guia#' + id + '"')); assert.ok(guide.includes('id="' + id + '"'));
     }
     for (const text of ['{boost.perks}', '{level}', '{xp}', '𝑙𝑒𝑣𝑒𝑙 100', 'Guía rápida']) assert.ok(guide.includes(text));
@@ -190,10 +222,73 @@ test('vinculación de Spotify funciona para un miembro y valida el estado una so
     const auth=await post(route);assert.equal(auth.status,303);
     const state=new URL(auth.headers.get('location')).searchParams.get('state');
     const cb=route+'/callback?state='+state+'&code=prueba';
+    assert.equal((await h.request(route+'/callback?code=prueba&state=inventado',cookie)).status,403);
     assert.equal((await h.request(cb,cookie)).status,303);assert.ok(h.linked.has(U));
     assert.equal((await h.request(cb,cookie)).status,403);
     assert.equal((await post(route+'/quitar')).status,303);assert.equal(h.linked.size,0);
     assert.equal((await h.request('/servers/'+A+'/panel',cookie)).status,403);
+});
+
+test('Spotify omite el guardado si se cierra la sesión o empieza otra vinculación durante el intercambio', async t => {
+    const route = '/musica/spotify';
+    for (const [label, dest] of [['cierre de sesión', '/logout'], ['nueva vinculación', route]]) {
+        await t.test(label, async sub => {
+            const started = Promise.withResolvers(), exchange = Promise.withResolvers();
+            const h = await harness(sub, { spotifyRequest: async (url, options) => {
+                assert.equal(url, 'https://accounts.spotify.com/api/token');
+                assert.equal(options.body.get('grant_type'), 'authorization_code');
+                started.resolve();
+                await exchange.promise;
+                return Response.json({ access_token: 'fake-access', refresh_token: 'fake-refresh', expires_in: 3600 });
+            } });
+            const { cookie } = await h.login();
+            const csrf = (await (await h.request('/panel/sesion', cookie)).json()).csrf;
+            const post = target => h.request(target, cookie, { method: 'POST', headers: { Origin: 'https://timmy.example' }, body: new URLSearchParams({ csrf }) });
+            const authorization = await post(route);
+            assert.equal(authorization.status, 303);
+            const callback = response => route + '/callback?code=mock&state=' + new URL(response.headers.get('location')).searchParams.get('state');
+            const completion = h.request(callback(authorization), cookie);
+            let invalidated;
+            try {
+                await Promise.race([started.promise, completion.then(() => assert.fail('Spotify no inició el intercambio'))]);
+                invalidated = await post(dest);
+                assert.equal(invalidated.status, 303);
+            } finally {
+                exchange.resolve();
+            }
+            assert.equal((await completion).status, 403);
+            assert.equal(h.catalog.linked(U), false);
+            if (dest === route) {
+                assert.equal((await h.request(callback(invalidated), cookie)).status, 303);
+                assert.equal(h.catalog.linked(U), true);
+            }
+        });
+    }
+});
+
+test('Roblox mantiene una vinculación pendiente si el estado no coincide y completa el estado válido una vez', async t => {
+    const paths = [];
+    const h = await harness(t, { robloxRequest: async url => {
+        const target = new URL(url);
+        assert.equal(target.origin, 'https://apis.roblox.com');
+        paths.push(target.pathname);
+        if (target.pathname === '/oauth/v1/token') return Response.json({ access_token: 'mock-access' });
+        if (target.pathname === '/oauth/v1/userinfo') return Response.json({ sub: '1234' });
+        if (target.pathname === '/oauth/v1/token/revoke') return new Response(null, { status: 204 });
+        assert.fail('Ruta Roblox inesperada');
+    } });
+    const { cookie } = await h.login();
+    const csrf = (await (await h.request('/panel/sesion', cookie)).json()).csrf;
+    const authorization = await h.request('/roblox', cookie, { method: 'POST', headers: { Origin: 'https://timmy.example' }, body: new URLSearchParams({ csrf }) });
+    assert.equal(authorization.status, 303);
+    const state = new URL(authorization.headers.get('location')).searchParams.get('state');
+    assert.equal((await h.request('/roblox/callback?code=mock&state=incorrecto', cookie)).status, 403);
+    assert.deepEqual(paths, []);
+    const callback = '/roblox/callback?code=mock&state=' + state;
+    assert.equal((await h.request(callback, cookie)).status, 303);
+    assert.equal(h.roblox.linked(U).roblox, '1234');
+    assert.equal((await h.request(callback, cookie)).status, 403);
+    assert.deepEqual(paths, ['/oauth/v1/token', '/oauth/v1/userinfo', '/oauth/v1/token/revoke']);
 });
 
 test('el editor visual conserva campos adicionales, actualiza la plantilla real y rechaza sobrescribir otra versión',async t=>{
@@ -301,7 +396,7 @@ test('Boosts permite retomar el mismo formulario tras caducar la sesión y guard
     assert.equal(saved.revision, 1);
 });
 
-test('the homepage uses live counts and opens the install planner while the legacy invite remains available', async t => {
+test('the homepage uses live counts and both install entries lead to the planner', async t => {
     const h = await harness(t);
     const page = await (await h.request('/')).text();
     assert.match(page, /href="\/instalar">Agregar a Discord/);
@@ -310,11 +405,10 @@ test('the homepage uses live counts and opens the install planner while the lega
     assert.doesNotMatch(page, /Servidor A|Servidor B|INFORMACION_A|fake-secret/);
     const invite = await h.request('/invite');
     assert.equal(invite.status,303);
-    const target = new URL(invite.headers.get('location'));
-    assert.equal(target.origin,'https://discord.com');
-    assert.equal(invite.headers.get('location'),'https://discord.com/oauth2/authorize?client_id=1422829801995243520&permissions=8&integration_type=0&scope=bot');
-    assert.equal(target.searchParams.get('scope'),'bot');
-    assert.equal(BigInt(target.searchParams.get('permissions')),P.Administrator);
+    assert.equal(invite.headers.get('location'), '/instalar');
+    const art = await h.request('/timmy-hero.webp');
+    assert.equal(art.status, 200);
+    assert.equal(art.headers.get('content-type'), 'image/webp');
     const {cookie}=await h.login();
     const servers=await (await h.request('/servers',cookie)).text();
     assert.match(servers,/43 miembros/);
@@ -371,9 +465,6 @@ test('el configurador solicita solo los permisos del plan y mantiene fijo el des
     const h = await harness(t);
     const basic = P.ViewChannel | P.SendMessages | P.EmbedLinks | P.ReadMessageHistory;
     const eventAndMusic = basic | P.CreateEvents | P.Connect | P.Speak;
-    const base = 'https://discord.com/oauth2/authorize?client_id=1422829801995243520&permissions=';
-    const suffix = '&integration_type=0&scope=bot+applications.commands';
-
     for (const [query, expected] of [
         ['', basic],
         ['?modulo=musica&modulo=eventos&modulo=eventos', eventAndMusic],
@@ -383,8 +474,12 @@ test('el configurador solicita solo los permisos del plan y mantiene fijo el des
         const response = await h.request('/instalar/discord' + query);
         assert.equal(response.status, 303);
         assert.equal(response.headers.get('set-cookie'), null);
-        assert.equal(response.headers.get('location'), base + expected + suffix);
         const target = new URL(response.headers.get('location'));
+        assert.equal(target.origin + target.pathname, 'https://discord.com/oauth2/authorize');
+        assert.deepEqual(Object.fromEntries(target.searchParams), {
+            client_id: '1422829801995243520', integration_type: '0',
+            permissions: String(expected), scope: 'bot applications.commands'
+        });
         assert.equal(BigInt(target.searchParams.get('permissions')) & P.Administrator, 0n);
     }
 
@@ -417,10 +512,10 @@ test('custom editor AI is a draft only; save validates reserved names and guild 
     assert.equal(forbidden.status,400);
 });
 
-test('public bot avatar is used in the header, hero and preview and redirects only to its own CDN image',async t=>{
+test('public bot avatar is used in the header and preview and redirects only to its own CDN image',async t=>{
     const h=await harness(t);
     const page=await (await h.request('/')).text();
-    assert.equal((page.match(/data-bot-avatar/g)||[]).length,3);
+    assert.equal((page.match(/data-bot-avatar/g)||[]).length,2);
     assert.match(page,/class="demo-author"[^]*?data-bot-avatar/);
     const fallback=await h.request('/bot-avatar');
     assert.equal(fallback.status,200);
@@ -513,7 +608,7 @@ test('polished public pages preserve honest status and real support destinations
  const status=await(await h.request('/status')).text();assert.match(status,/tm-status-metrics/);assert.match(status,/Discord: Conectado/);assert.match(status,/no verifica Supabase/);
  const support=await(await h.request('/support')).text();assert.match(support,/tm-support-grid/);assert.match(support,/href="\/guia#errores"/);
  const releases=await(await h.request('/updates')).text();assert.match(releases,/tm-release-card/);assert.doesNotMatch(releases,/github\.com\/wdydk/);
- const home=await(await h.request('/')).text();assert.match(home,/tm-community-strip/);assert.match(home,/data-bot-avatar/);
+ const home=await(await h.request('/')).text();assert.match(home,/class="home-status-link"/);assert.match(home,/href="\/support"/);assert.match(home,/data-bot-avatar/);
 });
 
 test('quick navigation and feature explorer preserve the anonymous shell',async t=>{

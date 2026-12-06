@@ -324,16 +324,15 @@ if('serviceWorker' in navigator && window.isSecureContext)navigator.serviceWorke
 
 // Aurora: cosmetic motion control and progressive navigation. Never change server data.
 (()=>{
-    const root=document.documentElement,nav=document.querySelector('.top nav');
+    const root=document.documentElement,appearanceForm=document.querySelector('#appearance form');
     const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
     let paused=false;
     try{paused=localStorage.getItem('timmy-motion')==='off';}catch{}
     const motion=document.createElement('button');motion.type='button';motion.className='quiet tm-motion-toggle';
     const apply=()=>{const off=paused||reduced.matches;root.dataset.motion=off?'off':'on';motion.textContent=reduced.matches?'Movimiento reducido (sistema)':paused?'Activar animaciones':'Pausar animaciones';motion.setAttribute('aria-pressed',String(off));motion.disabled=reduced.matches;};
     motion.addEventListener('click',()=>{paused=!paused;try{localStorage.setItem('timmy-motion',paused?'off':'on');}catch{}apply();});
-    reduced.addEventListener?.('change',apply);apply();nav?.append(motion);
-    const online=document.querySelector('.tm-public-stats>div:last-child');
-    if(online?.querySelector('strong')?.textContent.trim()==='Online')online.dataset.online='';
+    reduced.addEventListener?.('change',apply);apply();
+    appearanceForm?.insertBefore(motion,appearanceForm.querySelector('#reset-appearance'));
     if('IntersectionObserver' in window&&!paused&&!reduced.matches){
         const observer=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting){if(root.dataset.motion!=='off')entry.target.classList.add('tm-animate-once');observer.unobserve(entry.target);}}},{threshold:.12});
         for(const item of document.querySelectorAll('.module-index a,.tm-server-card,.tm-faq details'))observer.observe(item);
@@ -390,6 +389,13 @@ if('serviceWorker' in navigator && window.isSecureContext)navigator.serviceWorke
   explorer.hidden=false;refresh();
  }
  const guide=document.querySelector('.guide-index'),guideField=guide?.querySelector('[data-guide-search]');
+ const topics=guide?.closest('.tm-guide-topics');
+ if(topics){
+  const desktop=matchMedia('(min-width:741px)');
+  topics.open=desktop.matches;
+  desktop.addEventListener('change',e=>{topics.open=e.matches;});
+  topics.addEventListener('click',e=>{if(!desktop.matches&&e.target.closest('a'))topics.open=false;});
+ }
  if(guideField){
   const links=[...guide.querySelectorAll('a[href^="#"]')],empty=guide.querySelector('[data-guide-empty]');
   const refresh=()=>{const q=normalise(guideField.value.trim());let count=0;for(const a of links){a.hidden=!normalise(a.textContent).includes(q);if(!a.hidden)count++;}empty.hidden=count>0;};

@@ -45,10 +45,12 @@ class MusicCatalog {
         return data.access_token;
     }
     key() { return createHash('sha256').update('timmy-spotify\0'+this.env.SPOTIFY_CLIENT_SECRET).digest(); }
-    async connect(user, code, origin) {
+    async connect(user, code, origin, verify) {
         return this.locks.run(user,async () => {
+            verify?.();
             const data = await this.exchange({grant_type:'authorization_code',code,redirect_uri:origin+'/musica/spotify/callback'});
             if (!data.refresh_token) throw new UserError('Spotify no completó la vinculación. Vuelve a autorizar.');
+            verify?.();
             this.save(user,data);
         });
     }

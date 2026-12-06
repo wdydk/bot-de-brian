@@ -27,44 +27,107 @@ function sample(code) {
     return '<div class="guide-code"><code>' + text + '</code><button type="button" class="copy" data-copy="' + text + '">Copiar</button></div>';
 }
 function sampleTabs() {
-    return '<div class="event-demo"><div class="demo-head"><span class="demo-icon" aria-hidden="true">#</span><span>comunidad</span><small>Vista previa</small></div>' +
-        '<div role="tablist" aria-label="Mensaje de ejemplo" class="demo-tabs">' +
-        ['Niveles', 'Boosts', 'Verificación', 'Música', 'Voz'].map((label, n) => '<button type="button" id="tab-' + n + '" role="tab" aria-controls="example-' + n + '" aria-selected="' + (n === 0) + '" tabindex="' + (n === 0 ? '0' : '-1') + '">' + label + '</button>').join('') + '</div>' +
-        '<div class="demo-message"><div class="demo-author"><span class="mark tm-brand-avatar"><img src="/bot-avatar" data-bot-avatar alt="" width="36" height="36"></span><strong>Timmy Max</strong><small>APP</small></div>' +
-        [
-            ['@Papu', '¡Subiste de nivel!', 'Llegaste al <b>nivel 5</b> con <b>510 XP</b>.', '𝑙𝑒𝑣𝑒𝑙 5', '05', 'nivel'],
-            ['@Papu', '¡Gracias por el boost!', 'Tu boost te da acceso a la sala de boosters mientras esté activo.', 'Sala de boosters', '✦', 'boost'],
-            ['Acceso al servidor', 'Verifica tu cuenta', 'Abre un ticket privado. El equipo leerá tu solicitud y te avisará aquí.', 'Solicitar verificación', '✓', 'acceso'],
-            ['Música', 'Tu música, en Discord', 'Reproduce pistas remotas disponibles y controla la cola.', 'Streaming directo', '♫', 'música'],
-            ['VoiceMaster', 'Tu propia sala de voz', 'Entra a Join to Create y personaliza el nombre y límite de tu sala temporal.', 'Canal temporal', '◉', 'voz']
-        ].map(([name, title, desc, note, icon, caption], n) => '<section class="demo-panel demo-' + n + '" id="example-' + n + '" role="tabpanel" aria-labelledby="tab-' + n + '"' + (n ? ' hidden' : '') + '><div class="demo-body"><div><span class="demo-mention">' + name + '</span><h2>' + title + '</h2><p>' + desc + '</p></div><div class="demo-medal" aria-hidden="true"><b>' + icon + '</b><span>' + caption + '</span></div></div><div class="demo-reward"><i aria-hidden="true"></i>' + note + '</div></section>').join('') + '</div></div>';
+    const examples = [
+        ['Tickets', 'Nuevo ticket de soporte', 'Un miembro abre una solicitud en un canal privado para el equipo de soporte.', 'Soporte privado', 'bienvenidas'],
+        ['Eventos', 'Torneo de la comunidad', 'El evento aparece en Discord. Los miembros pueden marcar Interesado para recibir un aviso cuando empiece.', 'Agenda del servidor', 'agenda'],
+        ['Música', 'Tu música, en Discord', 'Reproduce pistas disponibles y consulta lo que sigue en la cola de voz.', 'Cola de reproducción', 'musica'],
+        ['Niveles', '¡Subiste de nivel!', 'Los miembros ganan XP al conversar y reciben recompensas al llegar a ciertos niveles.', 'Nivel 5 · 510 XP', 'niveles'],
+        ['Voz', 'Tu propia sala de voz', 'Los miembros pueden crear una sala temporal y elegir su nombre y límite.', 'Canal temporal', 'voicesocial']
+    ];
+    return `<div class="event-demo home-demo">
+        <div class="demo-head"><span>Timmy en acción</span><small>Vista previa</small></div>
+        <div role="tablist" aria-label="Flujos de ejemplo" class="demo-tabs">
+            ${examples.map(([label], n) => `<button type="button" id="tab-${n}" role="tab" aria-controls="example-${n}" aria-selected="${n === 0}" tabindex="${n === 0 ? '0' : '-1'}">${label}</button>`).join('')}
+        </div>
+        <div class="demo-message">
+            <div class="demo-author"><span class="mark tm-brand-avatar"><img src="/bot-avatar" data-bot-avatar alt="" width="36" height="36"></span><strong>Timmy Max</strong></div>
+            ${examples.map(([, title, description, note, anchor], n) => `
+                <section class="demo-panel demo-${n}" id="example-${n}" role="tabpanel" aria-labelledby="tab-${n}"${n ? ' hidden' : ''}>
+                    <div class="home-demo-message">
+                        ${icon(anchor)}
+                        <div><h3>${title}</h3><p>${description}</p></div>
+                    </div>
+                    <div class="home-demo-actions"><span>${note}</span><a href="/guia#${anchor}">Ver cómo funciona <span aria-hidden="true">→</span></a></div>
+                </section>`).join('')}
+        </div>
+    </div>`;
 }
-function demoResult(question){
-    if(question===null||question===undefined)return '';
-    const q=String(question).slice(0,200).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
-    if(/\bcanal\b/u.test(q)&&/\bprivad\w*\b/u.test(q)&&/\b(?:staff|moderadores?|equipo)\b/u.test(q))return '<div role="status" class="demo-reward"><strong>Vista previa: #staff-chat</strong><p>Staff (ejemplo): ver, leer historial y enviar mensajes. @everyone: sin acceso. Dueño y administradores conservan acceso. Se solicitaría confirmación antes de crear.</p></div>';
-    return '<p role="status">Esta demo admite el ejemplo de canal privado para staff. No consulta IA ni ejecuta cambios.</p>';
+
+function demoResult(question) {
+    if (question === null || question === undefined) return '';
+    const q = String(question).slice(0, 200).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    if (/\bcanal\b/u.test(q) && /\bprivad\w*\b/u.test(q) && /\b(?:staff|moderadores?|equipo)\b/u.test(q)) {
+        return '<div role="status" class="demo-reward"><strong>Vista previa: #staff-chat</strong><p>El staff puede ver, leer y escribir en el canal. El dueño y los administradores conservan acceso.</p></div>';
+    }
+    return '<p role="status">Elige una de las vistas previas para ver cómo funciona Timmy.</p>';
 }
+
 function homeContent(configured, canInvite = false, stats = {}, demo) {
-    return '<section class="cover tm-cover"><div class="tm-motion-scene" aria-hidden="true"><span class="tm-motion-orbit tm-motion-orbit-a"></span><span class="tm-motion-orbit tm-motion-orbit-b"></span><span class="tm-motion-spark tm-motion-spark-a"></span><span class="tm-motion-spark tm-motion-spark-b"></span><span class="tm-motion-spark tm-motion-spark-c"></span></div><div class="cover-copy"><div class="tm-orb tm-avatar"><img src="/bot-avatar" data-bot-avatar alt="Foto de perfil de Timmy Max" width="112" height="112"></div><div class="edition">BOT DE DISCORD <span class="tm-hero-status">'+(stats.online?'● Conectado':'Estado no disponible')+'</span></div><h1>Timmy <em>Max</em></h1>' +
-        '<p>Un solo lugar para proteger, personalizar y hacer crecer tu comunidad. Moderación, música e inteligencia artificial, integradas con Discord.</p>' +
-        '<div class="cover-actions">' + (canInvite ? '<a class="button primary" href="/instalar">Agregar a Discord <span aria-hidden="true">↗</span></a>' : '') + '<a class="button tm-demo-cta" href="#probar-timmy">Probar a Timmy</a><a class="button tm-secondary-cta" href="/commands">Buscar un comando</a><a class="button tm-secondary-cta" href="/guia">Guía rápida</a><a class="button tm-secondary-cta" href="/support">Servidor oficial</a>' +
-        (configured ? '<a class="button tm-panel-cta tm-secondary-cta" href="/servers">Abrir el panel <span aria-hidden="true">↗</span></a>' : '') +
-        '</div><div class="tm-public-stats"><div><strong>' + (Number.isSafeInteger(stats.servers) ? stats.servers.toLocaleString('es') : '—') + '</strong><span>Servidores conectados</span></div><div><strong>' + (Number.isSafeInteger(stats.members) ? stats.members.toLocaleString('es') : '—') + '</strong><span>Miembros en servidores*</span></div><div><strong>' + (stats.online ? 'Online' : 'Sin conexión') + '</strong><span>Estado del bot</span></div></div><p class="tm-stat-note">*Suma de miembros, no usuarios únicos. Datos de la instancia actual.</p><a class="tm-explore-link" href="#modulos">Explorar funciones <span aria-hidden="true">↓</span></a></div>' + sampleTabs() + '</section><section id="probar-timmy" class="plain tm-demo-lab"><h2>Prueba a Timmy</h2><p>Simulación local con roles de ejemplo, sin instalar el bot.</p><form action="/#probar-timmy" method="get"><label>¿Qué quieres hacer?<input name="demo" maxlength="200" required value="'+escape(String(demo||'quiero un canal privado para staff').slice(0,200))+'"></label><button class="button primary" type="submit">Ver plan de ejemplo</button></form>'+demoResult(demo)+'</section><section class="module-section" id="modulos"><div class="module-heading"><div><span class="eyebrow">EXPLORA TIMMY</span><h2>Un ecosistema de funciones.</h2><p>Encuentra las herramientas que necesita tu servidor.</p></div><a href="/guia">Ver guía completa →</a></div><div class="tm-explorer" hidden data-feature-explorer><label class="tm-explorer-search"><span>Buscar funciones</span><input type="search" placeholder="Música, seguridad, roles…" autocomplete="off" data-feature-search></label><div class="tm-explorer-filters" role="group" aria-label="Categorías de funciones"><button type="button" data-feature-filter="all" aria-pressed="true">Todas</button>'+groupItems(modules,featureGroups).map(([label],n)=>'<button type="button" data-feature-filter="'+n+'" aria-pressed="false">'+escape(label)+'</button>').join('')+'</div><p class="tm-explorer-count" role="status" data-feature-count></p></div>' +
-        groupItems(modules,featureGroups).map(([label,items],n)=>'<section class="tm-feature-group" data-feature-group="'+n+'"><h3>'+escape(label)+'</h3><div class="module-index">'+items.map(([anchor,title,desc])=>'<a href="/guia#'+anchor+'">'+icon(anchor)+'<h3>'+escape(title)+'</h3><p>'+escape(desc)+'</p><b aria-hidden="true">↗</b></a>').join('')+'</div></section>').join('')+'</section>' +
-        '<section class="tm-workflow" aria-label="Primeros pasos"><div><span class="eyebrow">EMPIEZA EN MINUTOS</span><h2>Tu servidor, a tu manera.</h2><p>Activa solo los módulos que necesites.</p></div><ol><li><span>01</span><strong>Agrega Timmy</strong><p>Revisa los permisos de instalación.</p></li><li><span>02</span><strong>Configura tu comunidad</strong><p>Usa /setup o el panel privado.</p></li><li><span>03</span><strong>Personaliza y prueba</strong><p>Revisa cada función antes de activarla.</p></li></ol><a class="button" href="/guia#inicio">Ver primeros pasos →</a></section><section class="tm-community-strip"><div><span class="eyebrow">COMUNIDAD OFICIAL</span><h2>Crezcamos juntos.</h2><p>Descubre novedades, comparte sugerencias y pide ayuda en el Discord de Timmy.</p></div><a class="button primary" href="/support">Conocer la comunidad →</a></section>' + '<section class="tm-faq"><span class="eyebrow">ANTES DE EMPEZAR</span><h2>Preguntas frecuentes</h2>' +
-        '<details><summary>¿Cómo agrego Timmy a mi servidor?</summary><p>Usa Agregar a Discord, selecciona un servidor donde tengas permiso para instalar aplicaciones y revisa los permisos solicitados.</p></details>' +
-        '<details><summary>¿Tengo que configurar todos los módulos?</summary><p>No. Puedes activar las funciones que necesites desde el panel o con /setup en Discord.</p></details>' +
-        '<details><summary>¿Quién puede entrar al panel?</summary><p>El dueño o un administrador del servidor donde está Timmy. Tu acceso se vuelve a comprobar antes de abrir los ajustes.</p></details>' +
-        '<details><summary>¿Dónde veo los comandos?</summary><p>Abre el <a href="/commands">directorio de comandos</a> o el panel de tu servidor para consultar los comandos disponibles.</p></details></section>';
+    const features = groupItems([['agenda', 'Eventos programados', 'Organiza un torneo o encuentro y comparte el evento de Discord.'], ...modules], featureGroups);
+    const install = canInvite ? '<a class="button primary" href="/instalar">Agregar a Discord <span aria-hidden="true">→</span></a>' : '';
+    const panel = configured ? '<a class="button home-panel-link" href="/servers">Abrir mi panel</a>' : '';
+    const count = value => Number.isSafeInteger(value) ? value.toLocaleString('es') : '—';
+    return `<div class="home-page">
+        <section class="home-hero" aria-labelledby="home-title">
+            <div class="home-hero-copy">
+                <p class="home-kicker">BOT PARA DISCORD</p>
+                <h1 id="home-title">Tu servidor,<br><em>a tu manera.</em></h1>
+                <p class="home-description">Recibe a tus miembros, organiza eventos y atiende a tu comunidad con Timmy Max.</p>
+                <div class="home-actions">${install}${panel}<a class="home-text-link" href="#modulos">Explorar funciones <span aria-hidden="true">↓</span></a></div>
+            </div>
+            <div class="home-art" aria-hidden="true"><img src="/timmy-hero.webp" alt="" width="896" height="896" fetchpriority="high"></div>
+        </section>
+
+        <section class="home-stats" aria-label="Estado y alcance de Timmy">
+            <div><strong>${count(stats.servers)}</strong><span>Servidores conectados</span></div>
+            <div><strong>${count(stats.members)}</strong><span>Miembros en servidores <small>(suma total)</small></span></div>
+            <a href="/status" class="home-status-link"><span class="home-status-dot${stats.online ? ' is-online' : ''}" aria-hidden="true"></span><div><strong>${stats.online ? 'Timmy conectado' : 'Estado no disponible'}</strong><span>Ver estado del servicio <span aria-hidden="true">→</span></span></div></a>
+        </section>
+
+        <section class="home-start tm-workflow" aria-labelledby="home-start-title">
+            <div><h2 id="home-start-title">¿Qué quieres hacer?</h2><p>Encuentra el punto de partida para tu tarea.</p></div>
+            <div class="home-paths">
+                <a href="${canInvite ? '/instalar' : '/guia#inicio'}">${icon('comunidad')}<strong>${canInvite ? 'Instalar Timmy' : 'Primeros pasos'}</strong><span>${canInvite ? 'Elige las funciones y revisa sus permisos.' : 'Consulta cómo configurar Timmy.'}</span></a>
+                <a href="/commands">${icon('custom')}<strong>Buscar un comando</strong><span>Consulta cómo usarlo y copia su sintaxis.</span></a>
+                <a href="${configured ? '/servers' : '/guia#inicio'}">${icon('proteccion')}<strong>${configured ? 'Administrar mi servidor' : 'Configurar mi servidor'}</strong><span>${configured ? 'Entra con Discord y abre los ajustes.' : 'Sigue los primeros pasos en Discord.'}</span></a>
+            </div>
+        </section>
+
+        <section id="probar-timmy" class="home-showcase" aria-labelledby="home-demo-title">
+            <div><h2 id="home-demo-title">Conoce a Timmy en acción.</h2><p>Explora ejemplos de tickets, eventos, música y más.</p></div>
+            ${sampleTabs()}${demoResult(demo)}
+        </section>
+
+        <section class="module-section home-modules" id="modulos" aria-labelledby="home-modules-title">
+            <div class="module-heading"><div><h2 id="home-modules-title">Funciones de Timmy</h2><p>Elige un tema para abrir su guía.</p></div><a href="/guia">Guía completa <span aria-hidden="true">→</span></a></div>
+            <div class="tm-explorer" hidden data-feature-explorer>
+                <label class="tm-explorer-search"><span>Buscar funciones</span><input type="search" placeholder="Música, seguridad, roles…" autocomplete="off" data-feature-search></label>
+                <div class="tm-explorer-filters" role="group" aria-label="Categorías de funciones"><button type="button" data-feature-filter="all" aria-pressed="true">Todas</button>${features.map(([label], n) => `<button type="button" data-feature-filter="${n}" aria-pressed="false">${escape(label)}</button>`).join('')}</div>
+                <p class="tm-explorer-count" role="status" data-feature-count></p>
+            </div>
+            ${features.map(([label, items], n) => `<section class="tm-feature-group" data-feature-group="${n}">
+                <h3>${escape(label)}</h3>
+                <div class="module-index">${items.map(([anchor, title, description]) => `<a href="/guia#${anchor}">${icon(anchor)}<b aria-hidden="true">→</b><strong>${escape(title)}</strong><p>${escape(description)}</p></a>`).join('')}</div>
+            </section>`).join('')}
+        </section>
+
+        <section class="tm-faq home-faq">
+            <h2>Preguntas frecuentes</h2>
+            <details><summary>¿Cómo agrego Timmy a mi servidor?</summary><p>Abre ${canInvite ? '<a href="/instalar">Instalar Timmy</a>' : 'la guía de instalación'}, elige las funciones que quieres usar y autoriza la aplicación en Discord desde una cuenta con permiso para agregar aplicaciones al servidor.</p></details>
+            <details><summary>¿Quién puede entrar al panel?</summary><p>El dueño y los administradores de un servidor donde está Timmy. El sitio comprueba su acceso al abrir los ajustes.</p></details>
+            <details><summary>¿Dónde puedo pedir ayuda?</summary><p>Consulta la <a href="/guia">guía</a> o entra al <a href="/support">servidor oficial de Timmy</a>.</p></details>
+        </section>
+    </div>`;
 }
+
 function guideContent() {
-    const anchors = [['inicio', 'Primeros pasos'], ...modules.map(([id, title]) => [id, title])];
+    const anchors = [['inicio', 'Primeros pasos'], ...modules.flatMap(([id, title]) =>
+        id === 'sorteos' ? [[id, title], ['agenda', 'Eventos de Discord']] : [[id, title]])];
     const section = (id, title, body) => '<section class="guide-section" id="' + id + '"><h2>' + title + '</h2>' + body + '</section>';
-    return '<div class="guide-shell"><nav class="guide-index" aria-label="Índice de la guía"><strong>En esta guía</strong><label class="tm-guide-search" hidden><span>Buscar tema</span><input type="search" data-guide-search placeholder="Buscar en el índice…" autocomplete="off"></label><p data-guide-empty role="status" hidden>No hay temas con ese nombre.</p>' +
+    return '<div class="guide-shell"><details class="tm-guide-topics"><summary>Temas de la guía</summary><nav class="guide-index" aria-label="Índice de la guía"><label class="tm-guide-search" hidden><span>Buscar tema</span><input type="search" data-guide-search placeholder="Buscar en el índice…" autocomplete="off"></label><p data-guide-empty role="status" hidden>No hay temas con ese nombre.</p>' +
         anchors.map(([id, label]) => '<a href="#' + id + '">' + label + '</a>').join('') +
-        '</nav><article class="guide-article"><div class="guide-title"><span class="edition">Timmy Max / Documentación</span><h1>Guía rápida</h1><p>Elige la tarea que quieres hacer. Puedes volver a la guía y activar otro módulo cuando lo necesites.</p></div>' +
-        section('inicio', 'Primeros pasos', '<ol><li><strong>Abre Discord.</strong> En un servidor donde ya esté Timmy, escribe <code>/setup</code>. También puedes escribir <code>&gt;setup</code> y pulsar <em>Abrir configuración</em>.</li><li><strong>Elige un módulo.</strong> El dueño o un administrador puede abrir este panel privado. Los miembros pueden consultar su progreso con <code>/level</code> y pedir ayuda con <code>/ask</code>.</li><li><strong>Revisa antes de guardar.</strong> En Niveles, Boosts y Verificación, usa <em>Siguiente</em> para llegar al resumen. <em>Atrás</em> permite corregirlo. <em>Guardar</em> aplica los cambios a ese servidor.</li></ol>') +
+        '</nav></details><article class="guide-article"><div class="guide-title"><span class="edition">Timmy Max / Documentación</span><h1>Guía rápida</h1><p>Elige la tarea que quieres hacer. Puedes volver a la guía y activar otro módulo cuando lo necesites.</p></div>' +
+        section('inicio', 'Primeros pasos', '<ol><li><strong>Agrega Timmy a tu servidor.</strong> Usa el <a href="/instalar">planificador de instalación</a> para elegir los permisos de los módulos que piensas usar.</li><li><strong>Elige un módulo en Discord.</strong> Como dueño o administrador, abre <code>/setup</code>. También puedes escribir <code>&gt;setup</code> y pulsar <em>Abrir configuración</em>.</li><li><strong>Revisa antes de guardar.</strong> En Niveles, Boosts y Verificación, usa <em>Siguiente</em> para llegar al resumen. <em>Atrás</em> permite corregirlo. <em>Guardar</em> aplica los cambios a ese servidor.</li></ol><p>Los miembros pueden consultar su progreso con <code>/level</code>, pedir ayuda con <code>/ask</code> y buscar ejemplos en el <a href="/commands">directorio de comandos</a>.</p>') +
         section('sorteos', 'Organiza un sorteo o anuncia un evento', '<p>Como dueño o administrador, menciona a Timmy y selecciona los canales en Discord.</p>' +
             sample('@Timmy Max créame un giveaway en #giveaway de 5 horas, premio: 5k Robux, ganadores: 2 y anúncialo en #evento') +
             '<p>Revisa el premio, la duración, los ganadores y ambos destinos. Al pulsar <strong>Publicar</strong> empieza el reloj. El aviso en el otro canal enlaza al sorteo. Cada persona pulsa <strong>Entrar</strong> una vez y ve su recibo en privado. Al cerrar, el mensaje del sorteo muestra a quienes ganaron.</p>' +

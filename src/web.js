@@ -56,7 +56,7 @@ function appearance() {
 }
 function layout(title, content, session, configured = true, extraHead = '') {
     const account = session?.user ? `<span class="account">${escape(session.user.username)}</span><form action="/logout" method="post"><input type="hidden" name="csrf" value="${escape(session.csrf)}"><button class="quiet" type="submit">Salir</button></form>` : (configured ? '<a href="/servers">Mi panel</a>' : '');
-    return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="description" content="Timmy Max: moderación, música, inteligencia artificial y herramientas para tu comunidad de Discord."><meta name="theme-color" content="#10121c"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/timmy-icon.svg"><title>${escape(title)} · Timmy Max</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/community.css"><link rel="stylesheet" href="/dashboard.css"><link rel="stylesheet" href="/refresh.css"><link rel="stylesheet" href="/ai-chat.css"><script src="/app.js" defer></script><script src="/ai-chat.js" defer></script>${extraHead}</head><body><a class="tm-skip" href="#main-content">Ir al contenido</a><header class="top"><a href="/" class="brand"><span class="mark tm-brand-avatar"><img src="/bot-avatar" data-bot-avatar alt="" width="36" height="36"></span> Timmy Max<span class="version">CONTROL CENTER</span></a><nav aria-label="Navegación"><a href="/guia">Guía rápida</a><a href="/status">Estado</a><a href="/commands">Comandos</a><a href="/support">Soporte</a><a href="/updates">Novedades</a><button type="button" class="tm-quick-open quiet" data-quick-open hidden>Buscar <kbd>Ctrl K</kbd></button><button type="button" class="quiet" id="open-appearance">Apariencia</button>${account}</nav></header><main id="main-content" tabindex="-1">${content}</main><dialog class="tm-quick-dialog" aria-labelledby="tm-quick-title" id="tm-quick-dialog"><div class="tm-quick-head"><h2 id="tm-quick-title">Ir a una sección</h2><button type="button" class="quiet" data-quick-close aria-label="Cerrar búsqueda">✕</button></div><label class="tm-quick-search"><span>Buscar páginas y módulos de esta vista</span><input type="search" data-quick-search placeholder="Escribe para navegar…" autocomplete="off"></label><p class="tm-quick-count" role="status" data-quick-count></p><div class="tm-quick-results" data-quick-results></div><p class="tm-quick-hint">↑ ↓ para elegir · Enter para abrir · Esc para cerrar</p></dialog>${appearance()}<footer class="tm-footer"><div class="tm-footer-brand"><strong>Timmy Max</strong><p>Una plataforma para tu comunidad de Discord.</p><small>© Timmy Max · Beta</small></div><nav aria-label="Producto"><strong>Producto</strong><a href="/instalar">Instalar Timmy</a><a href="/commands">Comandos</a><a href="/guia">Documentación</a><a href="/updates">Novedades</a></nav><nav aria-label="Comunidad"><strong>Comunidad</strong><a href="/support">Soporte oficial</a><a href="/status">Estado del bot</a><a href="/terms">Condiciones del servicio</a><a href="/privacy">Política de privacidad</a></nav></footer><p class="toast" id="toast" role="status" hidden></p></body></html>`;
+    return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="description" content="Timmy Max: moderación, música, inteligencia artificial y herramientas para tu comunidad de Discord."><meta name="theme-color" content="#10121c"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/timmy-icon.svg"><title>${escape(title)} · Timmy Max</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/community.css"><link rel="stylesheet" href="/dashboard.css"><link rel="stylesheet" href="/refresh.css"><link rel="stylesheet" href="/experience.css"><link rel="stylesheet" href="/ai-chat.css"><script src="/app.js" defer></script><script src="/ai-chat.js" defer></script>${extraHead}</head><body><a class="tm-skip" href="#main-content">Ir al contenido</a><header class="top"><a href="/" class="brand"><span class="mark tm-brand-avatar"><img src="/bot-avatar" data-bot-avatar alt="" width="36" height="36"></span> Timmy Max</a><nav aria-label="Navegación principal"><a href="/#modulos">Funciones</a><a href="/commands">Comandos</a><a href="/guia">Guía</a><a href="/support">Soporte</a><button type="button" class="tm-quick-open quiet" data-quick-open hidden>Buscar <kbd>Ctrl K</kbd></button><button type="button" class="quiet" id="open-appearance">Apariencia</button>${account}<a class="home-install-nav" href="/instalar">Instalar Timmy</a></nav></header><main id="main-content" tabindex="-1">${content}</main><dialog class="tm-quick-dialog" aria-labelledby="tm-quick-title" id="tm-quick-dialog"><div class="tm-quick-head"><h2 id="tm-quick-title">Ir a una sección</h2><button type="button" class="quiet" data-quick-close aria-label="Cerrar búsqueda">✕</button></div><label class="tm-quick-search"><span>Buscar páginas y módulos de esta vista</span><input type="search" data-quick-search placeholder="Escribe para navegar…" autocomplete="off"></label><p class="tm-quick-count" role="status" data-quick-count></p><div class="tm-quick-results" data-quick-results></div><p class="tm-quick-hint">↑ ↓ para elegir · Enter para abrir · Esc para cerrar</p></dialog>${appearance()}<footer class="tm-footer"><div class="tm-footer-brand"><strong>Timmy Max</strong><p>Una plataforma para tu comunidad de Discord.</p><small>© Timmy Max · Beta</small></div><nav aria-label="Producto"><strong>Producto</strong><a href="/instalar">Instalar Timmy</a><a href="/commands">Comandos</a><a href="/guia">Documentación</a><a href="/updates">Novedades</a></nav><nav aria-label="Comunidad"><strong>Comunidad</strong><a href="/support">Soporte oficial</a><a href="/status">Estado del bot</a><a href="/terms">Condiciones del servicio</a><a href="/privacy">Política de privacidad</a></nav></footer><p class="toast" id="toast" role="status" hidden></p></body></html>`;
 }
 function countText(n) { return Number.isSafeInteger(n) && n >= 0 ? n.toLocaleString('es') : '—'; }
 function publicStats(client) {
@@ -87,7 +87,7 @@ function ownerConfirmPage(session, configured, pending, name) {
 }
 function inviteURL() {
     // Official Timmy Max server installation link, explicitly selected by the operator.
-    return 'https://discord.com/oauth2/authorize?client_id=1422829801995243520&permissions=8&integration_type=0&scope=bot';
+    return 'https://discord.com/oauth2/authorize?client_id=1422829801995243520&integration_type=0';
 }
 function landing(configured, client, canInvite, session, demo) {
     const stats = publicStats(client);
@@ -153,7 +153,7 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
     const privateRoutes = indexCommands(definitions,slashDefinitions).slash;
     const webAI=createWebAI({ai,definitions,slashDefinitions,publicIndex,tabs,directory:store?.directory,env});
     const guided=createGuidedActions({store,tickets,log});
-    const assets = new Map(['style.css', 'theme.css', 'community.css', 'dashboard.css', 'refresh.css', 'install.css', 'app.js', 'command-search.js', 'install.js', 'ai-chat.css', 'ai-chat.js', 'manifest.webmanifest', 'timmy-icon.svg', 'sw.js'].map(file => ['/' + file, fs.readFileSync(path.join(__dirname, '../web', file))]));
+    const assets = new Map(['style.css', 'theme.css', 'community.css', 'dashboard.css', 'refresh.css', 'experience.css', 'guide-polish.css', 'timmy-hero.webp', 'install.css', 'app.js', 'command-search.js', 'install.js', 'ai-chat.css', 'ai-chat.js', 'manifest.webmanifest', 'timmy-icon.svg', 'sw.js'].map(file => ['/' + file, fs.readFileSync(path.join(__dirname, '../web', file))]));
     const cookie = (value, age = 3600) => `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? '; Secure' : ''}`;
     const sessionId = req => (req.headers.cookie || '').split(';').map(s => s.trim()).find(s => s.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
     const reply = (res, status, html) => { res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' }); res.end(html); };
@@ -216,7 +216,7 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                 res.writeHead(200,{'Content-Type':'image/'+image[3]}); fs.createReadStream(file).on('error',()=>res.destroy()).pipe(res); return;
             }
             if (route === '/healthz') { res.writeHead(client.isReady() ? 200 : 503, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ ready: client.isReady() })); return; }
-            if (req.method === 'GET' && assets.has(route)) { res.writeHead(200, { 'Content-Type': route.endsWith('.css') ? 'text/css; charset=utf-8' : route.endsWith('.webmanifest') ? 'application/manifest+json' : route.endsWith('.svg') ? 'image/svg+xml' : 'application/javascript; charset=utf-8' }); res.end(assets.get(route)); return; }
+            if (req.method === 'GET' && assets.has(route)) { res.writeHead(200, { 'Content-Type': route.endsWith('.css') ? 'text/css; charset=utf-8' : route.endsWith('.webmanifest') ? 'application/manifest+json' : route.endsWith('.svg') ? 'image/svg+xml' : route.endsWith('.webp') ? 'image/webp' : 'application/javascript; charset=utf-8' }); res.end(assets.get(route)); return; }
             // No se confía en un X-Forwarded-For enviado por el visitante.
             const bucket = session ? sid : req.socket.remoteAddress;
             let rate = limits.get(bucket);
@@ -389,10 +389,18 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                 }
                 if(route==='/roblox/quitar'){if(!roblox)throw new WebError(503,'Roblox no disponible.');roblox.unlink(session.user.id);delete session.roblox;delete session.robloxInFlight;return redirect(res,'/roblox');}
                 if(route==='/roblox'){if(!roblox?.ready())throw new WebError(503,'Roblox OAuth no configurado.');const request=roblox.begin(origin,session.user.id);delete session.robloxInFlight;session.roblox=request.pending;return redirect(res,request.url);}
-                if (route==='/musica/spotify/quitar') { await catalog.unlink(session.user.id); return redirect(res,'/musica/spotify'); }
+                if (route==='/musica/spotify/quitar') {
+                    delete session.spotify;
+                    delete session.spotifyInFlight;
+                    await catalog.unlink(session.user.id);
+                    return redirect(res,'/musica/spotify');
+                }
                 if (route==='/musica/spotify') {
-                    session.spotify={state:random(),at:Date.now()};
-                    return redirect(res,catalog.connectURL(origin,session.spotify.state));
+                    const pending = { state: random(), at: Date.now() };
+                    const destination = catalog.connectURL(origin, pending.state);
+                    delete session.spotifyInFlight;
+                    session.spotify = pending;
+                    return redirect(res,destination);
                 }
                 sessions.delete(sid); res.setHeader('Set-Cookie',cookie('',0)); return redirect(res,'/');
             }
@@ -400,9 +408,11 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                 if(!session?.user||session.expires<=Date.now())return redirect(res,'/auth/login?roblox=1');
                 if(!roblox)throw new WebError(503,'Roblox no disponible.');
                 if(route.endsWith('/callback')){
-                    const pending=session.roblox;delete session.roblox;
+                    const pending=session.roblox, state=url.searchParams.get('state');
+                    if(!pending||!equal(pending.state,state))throw new WebError(403,'Vuelve a iniciar la vinculación de Roblox.');
+                    delete session.roblox;
                     const flight=random();session.robloxInFlight=flight;
-                    try{await roblox.connect(origin,session.user.id,pending,url.searchParams.get('state'),url.searchParams.get('code'),async()=>{
+                    try{await roblox.connect(origin,session.user.id,pending,state,url.searchParams.get('code'),async()=>{
                         if(sessions.get(sid)!==session||session.expires<=Date.now()||session.roblox||session.robloxInFlight!==flight)throw new WebError(403,'La sesión cambió. Vuelve a iniciar.');
                     });}finally{if(session.robloxInFlight===flight)delete session.robloxInFlight;}
                     return redirect(res,'/roblox');
@@ -414,11 +424,22 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                 if (!session?.user || session.expires<=Date.now()) return redirect(res,'/auth/login?musica=1');
                 if (!catalog?.ready()) throw new WebError(503,'El equipo debe configurar las credenciales de Spotify en Railway.');
                 if (route.endsWith('/callback')) {
-                    const pending=session.spotify; delete session.spotify;
+                    const pending=session.spotify;
                     if (!pending || Date.now()-pending.at>600000 || !equal(pending.state,url.searchParams.get('state'))) throw new WebError(403,'Vuelve a iniciar la vinculación de Spotify.');
+                    delete session.spotify;
                     const code=url.searchParams.get('code');
                     if (!code || code.length>2048) throw new WebError(400,'La vinculación fue cancelada.');
-                    await catalog.connect(session.user.id,code,origin);
+                    const flight=random();
+                    session.spotifyInFlight=flight;
+                    try {
+                        await catalog.connect(session.user.id,code,origin,()=>{
+                            if(sessions.get(sid)!==session||session.expires<=Date.now()||session.spotifyInFlight!==flight) {
+                                throw new WebError(403,'La sesión cambió. Vuelve a iniciar la vinculación de Spotify.');
+                            }
+                        });
+                    } finally {
+                        if(session.spotifyInFlight===flight)delete session.spotifyInFlight;
+                    }
                     return redirect(res,'/musica/spotify');
                 }
                 const linked=catalog.linked(session.user.id);
@@ -485,13 +506,10 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                 return reply(res, 200, layout('Instala Timmy', installPage(selection), session, configured,
                     '<link rel="stylesheet" href="/install.css"><script src="/install.js" defer></script>'));
             }
-            if (route === '/invite') {
-                const target = inviteURL(env);
-                if (!target) throw new WebError(503, 'La invitación de Timmy no está configurada.');
-                return redirect(res,target);
-            }
+            if (route === '/invite') return redirect(res, '/instalar');
             if (route === '/') return reply(res, 200, landing(configured, client, Boolean(inviteURL(env)), session?.expires > Date.now() ? session : null,url.searchParams.get('demo')));
-            if (route === '/guia') return reply(res, 200, layout('Guía rápida', guideContent(), session, configured));
+            if (route === '/guia') return reply(res, 200, layout('Guía rápida', guideContent(), session, configured,
+                '<link rel="stylesheet" href="/guide-polish.css">'));
             if (route === '/privacy' || route === '/terms') return reply(res, 200, layout(route === '/privacy' ? 'Política de privacidad' : 'Condiciones del servicio', legalPage(route), session, configured));
             if (route === '/owner' || route === '/owner/') {
                 if(!id(env.OWNER_DASHBOARD_USER_ID)||!configured)throw new WebError(404,'Esta página no existe.');
@@ -527,6 +545,9 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                 if (!token.access_token || !token.scope?.split(' ').includes('guilds')) throw new WebError(403, 'Autoriza identidad y servidores para continuar.');
                 const user = await discord('v10/users/@me', token.access_token);
                 if (!id(user.id)) throw new WebError(403, 'Discord no devolvió una identidad válida.');
+                if (sessions.get(sid) !== session || Date.now() - pending.at > 5 * 60000) {
+                    throw new WebError(403, 'La verificación de acceso cambió. Inicia sesión otra vez.');
+                }
                 sessions.delete(sid); sid = random();
                 session = { user: { id: user.id, username: user.username }, token: token.access_token, csrf: random(), expires: Date.now() + Math.min(Number(token.expires_in) || 3600, 3600) * 1000 };
                 sessions.set(sid, session); res.setHeader('Set-Cookie', cookie(sid));
