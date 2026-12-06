@@ -10,11 +10,11 @@ test('dashboard groups preserve every existing module exactly once and future mo
 });
 test('professional landing retains real stats, live avatar, documented links and grouped modules',()=>{
  const html=homeContent(true,true,{servers:8,members:344,online:true});
- assert.match(html,/data-bot-avatar/);assert.match(html,/>344</);assert.match(html,/href="\/invite"/);assert.match(html,/href="\/servers"/);
+ assert.match(html,/data-bot-avatar/);assert.match(html,/>344</);assert.match(html,/href="\/instalar"/);assert.match(html,/href="\/servers"/);
  assert.match(html,/tm-workflow/);assert.match(html,/tm-feature-group/);assert.match(html,/href="\/guia#voicesocial"/);
  assert.equal((html.match(/class="module-index"/g)||[]).length,featureGroups.length);
  assert.doesNotMatch(icon('<script>'),/<script>/);
- const offline=homeContent(false,false,{online:false});assert.match(offline,/Estado no disponible/);assert.doesNotMatch(offline,/href="\/invite"/);
+ const offline=homeContent(false,false,{online:false});assert.match(offline,/Estado no disponible/);assert.doesNotMatch(offline,/href="\/instalar"/);
 });
 
 test('explorer exposes every module group with controls initially hidden for no-JS fallback',()=>{

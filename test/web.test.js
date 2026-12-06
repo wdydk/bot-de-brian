@@ -301,10 +301,10 @@ test('Boosts permite retomar el mismo formulario tras caducar la sesión y guard
     assert.equal(saved.revision, 1);
 });
 
-test('public homepage has live aggregate counts and the official Timmy Discord invite', async t => {
+test('the homepage uses live counts and opens the install planner while the legacy invite remains available', async t => {
     const h = await harness(t);
     const page = await (await h.request('/')).text();
-    assert.match(page, /Agregar a Discord/);
+    assert.match(page, /href="\/instalar">Agregar a Discord/);
     assert.match(page, /<strong>2<\/strong>/);
     assert.match(page, /<strong>189<\/strong>/);
     assert.doesNotMatch(page, /Servidor A|Servidor B|INFORMACION_A|fake-secret/);
@@ -318,7 +318,7 @@ test('public homepage has live aggregate counts and the official Timmy Discord i
     const {cookie}=await h.login();
     const servers=await (await h.request('/servers',cookie)).text();
     assert.match(servers,/43 miembros/);
-    assert.match(servers,/href="\/invite"/);
+    assert.match(servers,/href="\/instalar"/);
     assert.equal((await h.request('/invite',cookie)).headers.get('location'),invite.headers.get('location'));
     assert.match(servers,/Abrir panel/);
     assert.doesNotMatch(servers,/Servidor B/);
@@ -327,6 +327,75 @@ test('public homepage has live aggregate counts and the official Timmy Discord i
     assert.match(overview, /Verificaciones pendientes<\/span><strong>2<\/strong>/);
     assert.match(overview,/Abrir en Discord/);
     assert.match(overview,/Módulos configurados/);
+});
+
+test('el configurador público muestra la selección del enlace y funciona sin iniciar sesión', async t => {
+    const h = await harness(t);
+    const checked = html => [...html.matchAll(/<input type="checkbox" name="modulo" value="([^"]+)"[^>]*>/g)]
+        .filter(([input]) => /\schecked(?:\s|>)/.test(input)).map(([, id]) => id);
+
+    const defaults = await h.request('/instalar');
+    assert.equal(defaults.status, 200);
+    assert.equal(defaults.headers.get('set-cookie'), null);
+    const defaultPage = await defaults.text();
+    assert.deepEqual(checked(defaultPage), []);
+    assert.match(defaultPage, /data-install-permission="ViewChannel" data-base>/);
+    assert.match(defaultPage, /data-install-permission="CreateEvents" hidden>/);
+    assert.match(defaultPage, /href="\/install\.css"/);
+    assert.match(defaultPage, /src="\/install\.js" defer/);
+    assert.match(defaultPage, /<form [^>]*action="\/instalar" method="get"/);
+    assert.match(defaultPage, /form="install-form" formaction="\/instalar\/discord"/);
+
+    const selection = await h.request('/instalar?modulo=eventos&modulo=tickets&modulo=eventos');
+    assert.equal(selection.status, 200);
+    assert.equal(selection.headers.get('set-cookie'), null);
+    const html = await selection.text();
+    assert.deepEqual(checked(html), ['tickets', 'eventos']);
+    assert.match(html, /data-install-permission="CreateEvents">/);
+    assert.match(html, /data-install-permission="ManageChannels">/);
+    assert.match(html, /data-install-permission="BanMembers" hidden>/);
+    assert.match(html, /data-install-step="eventos">/);
+    assert.match(html, /data-install-step="musica" hidden>/);
+    assert.doesNotMatch(html, /Servidor A|Servidor B|INFORMACION_A|fake-secret/);
+    assert.equal(h.controls.tokenCalls, 0);
+
+    for (const [path, contentType] of [['/install.css', 'text/css'], ['/install.js', 'application/javascript']]) {
+        const asset = await h.request(path);
+        assert.equal(asset.status, 200);
+        assert.equal(asset.headers.get('content-type'), contentType + '; charset=utf-8');
+        assert.ok((await asset.text()).trim().length > 0);
+    }
+});
+
+test('el configurador solicita solo los permisos del plan y mantiene fijo el destino de Discord', async t => {
+    const h = await harness(t);
+    const basic = P.ViewChannel | P.SendMessages | P.EmbedLinks | P.ReadMessageHistory;
+    const eventAndMusic = basic | P.CreateEvents | P.Connect | P.Speak;
+    const base = 'https://discord.com/oauth2/authorize?client_id=1422829801995243520&permissions=';
+    const suffix = '&integration_type=0&scope=bot+applications.commands';
+
+    for (const [query, expected] of [
+        ['', basic],
+        ['?modulo=musica&modulo=eventos&modulo=eventos', eventAndMusic],
+        ['?modulo=eventos&permissions=8&client_id=123&integration_type=1&scope=identify&redirect_uri=https%3A%2F%2Fexample.com&guild_id=123&next=https%3A%2F%2Fexample.com',
+            basic | P.CreateEvents | P.Connect]
+    ]) {
+        const response = await h.request('/instalar/discord' + query);
+        assert.equal(response.status, 303);
+        assert.equal(response.headers.get('set-cookie'), null);
+        assert.equal(response.headers.get('location'), base + expected + suffix);
+        const target = new URL(response.headers.get('location'));
+        assert.equal(BigInt(target.searchParams.get('permissions')) & P.Administrator, 0n);
+    }
+
+    for (const route of ['/instalar', '/instalar/discord']) {
+        for (const invalid of ['', 'administrador', '%3Cscript%3E']) {
+            const response = await h.request(route + '?modulo=musica&modulo=' + invalid);
+            assert.equal(response.status, 400);
+            assert.equal(response.headers.get('location'), null);
+        }
+    }
+    assert.equal(h.controls.tokenCalls, 0);
 });
 
 test('custom editor AI is a draft only; save validates reserved names and guild isolation',async t=>{
