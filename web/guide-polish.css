@@ -1,0 +1,58 @@
+.tm-guide-topics {
+    min-width: 0;
+    align-self: start;
+    position: sticky;
+    top: 24px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--surface);
+}
+
+.tm-guide-topics summary {
+    min-height: 44px;
+    padding: 10px 12px;
+    font-weight: 650;
+}
+
+.tm-guide-topics > .guide-index {
+    position: static;
+    max-height: calc(100vh - 92px);
+    padding: 0 12px 12px;
+    border: 0;
+}
+
+.guide-section a[href="/instalar"],
+.guide-section a[href="/commands"] {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: .18em;
+}
+
+#agenda {
+    margin-top: 24px;
+}
+
+@media (max-width: 740px) {
+    .tm-guide-topics {
+        position: static;
+    }
+
+    .tm-guide-topics > .guide-index {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 5px 8px;
+        max-height: none;
+    }
+
+    .tm-guide-topics .guide-index > :is(label, p) {
+        grid-column: 1 / -1;
+    }
+
+    .tm-guide-topics .guide-index > a {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
+        padding: 6px 8px;
+        border: 1px solid var(--line);
+    }
+}

@@ -8,13 +8,15 @@ test('motion styles are local, finite and respect reduced motion',()=>{
  assert.doesNotThrow(()=>new vm.Script(js));
 });
 
-test('showcase has five keyboard-compatible examples and decorative motion is removable',()=>{
+test('showcase has five keyboard-compatible examples and a local home illustration',()=>{
  const html=require('../src/guide').homeContent(true,true,{online:true});
  const css=fs.readFileSync(path.join(__dirname,'../web/refresh.css'),'utf8');
- assert.match(html,/class="tm-motion-scene" aria-hidden="true"/);
+ assert.match(html,/class="home-art" aria-hidden="true"/);
+ assert.match(html,/src="\/timmy-hero\.webp" alt=""/);
  assert.match(html,/href="#modulos"/);
  assert.equal((html.match(/role="tab"/g)||[]).length,5);
  for(let n=0;n<5;n++){assert.match(html,new RegExp('aria-controls="example-'+n+'"'));assert.match(html,new RegExp('id="example-'+n+'"'));}
  assert.match(html,/Tu música, en Discord/);assert.match(html,/Tu propia sala de voz/);
+ assert.match(html,/href="\/guia#agenda"/);
  assert.match(css,/@keyframes tm-demo-enter/);assert.match(css,/data-motion="off"\] \.tm-motion-scene\{display:none\}/);
 });
