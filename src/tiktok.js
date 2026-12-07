@@ -8,6 +8,8 @@ const { promisify } = require('node:util');
 const { ExpiringCache, UserError } = require('./core');
 const { parseTikTokLink, selectCleanFormats, summarizeFormats, downloadVideo, probeVideo, TikTokFileTooLarge } = require('./tiktok-media');
 
+const { ApifyTikTok } = require('./tiktok-apify');
+
 const exec = promisify(execFile);
 const MiB = 1024 * 1024;
 const defaultLimit = 20 * MiB;
@@ -72,11 +74,12 @@ function sourceReply(ctx, message, url) {
 
 class TikTokDownloads {
     constructor({ metadata = extractMetadata, fetcher = (...args) => fetch(...args),
-        download = downloadVideo, probe = probeVideo } = {}) {
+        download = downloadVideo, probe = probeVideo, apify = new ApifyTikTok() } = {}) {
         this.metadata = metadata;
         this.fetcher = fetcher;
         this.download = download;
         this.probe = probe;
+        this.apify = apify;
         this.active = new Set();
         this.cooldown = new ExpiringCache(15000, 1000);
     }
@@ -152,6 +155,30 @@ class TikTokDownloads {
                     if (error.code !== 40005 && error.code !== 50045 && error.status !== 413) throw error;
                     tooLarge = true;
                     await rm(file, { force: true });
+                }
+            }
+            // Only after the public-video checks have passed and a direct download
+            // failed with 403. Never invoke the paid fallback for private posts,
+            // missing metadata, or merely oversized files.
+            if (!tooLarge && this.apify.enabled && failures.some(reason => reason.startsWith('descarga:') && reason.includes('HTTP 403'))) {
+                const file = path.join(directory, 'apify.mp4');
+                try {
+                    await this.apify.download(post, file, limit);
+                    const { width, height } = await this.probe(file);
+                    const uhd = Math.min(width, height) >= 2160 && Math.max(width, height) >= 3840 ? ' (4K)' : '';
+                    console.info('[TikTok] MP4 validado mediante Apify');
+                    return await ctx.reply({
+                        content: 'Resolución del archivo: **' + width + ' × ' + height + uhd + '**\nFuente: Apify (marca de agua no verificada).\nVer en TikTok: <' + post.url + '>',
+                        files: [{ attachment: file, name: 'tiktok-' + post.videoId + '.mp4' }],
+                        allowedMentions: quiet
+                    });
+                } catch (error) {
+                    if (error instanceof TikTokFileTooLarge || error.code === 40005 || error.code === 50045 || error.status === 413) {
+                        return await sourceReply(ctx, 'El MP4 de Apify supera el límite de Discord.', post.url);
+                    }
+                    if (!(error instanceof UserError)) throw error;
+                    console.warn('[TikTok] Apify:', error.message);
+                    return await sourceReply(ctx, 'No pude adjuntar el MP4 mediante Apify.\n' + error.message, post.url);
                 }
             }
             const message = tooLarge
