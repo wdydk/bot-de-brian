@@ -45,8 +45,13 @@ function parseTikTokLink(input) {
 
 function cdnURL(input) {
     const url = httpsURL(input, 8192);
-    if (!url || !cdnDomains.some(domain => url.hostname === domain || url.hostname.endsWith('.' + domain))) return null;
-    return url;
+    if (!url) return null;
+    const legacyCdn = cdnDomains.some(domain => url.hostname === domain || url.hostname.endsWith('.' + domain));
+    // TikTok web playback also uses its own numbered webapp CDN hosts.
+    // Restrict those hosts to video object paths, not the website or API.
+    const webCdn = /^v\d{1,3}-webapp(?:-prime)?(?:\.(?:us|eu))?\.tiktok\.com$/i.test(url.hostname)
+        && /(?:^|\/)video\/tos\//.test(url.pathname);
+    return legacyCdn || webCdn ? url : null;
 }
 
 function isCleanFormat(format) {
@@ -68,6 +73,16 @@ function selectCleanFormats(info, limit) {
     const pixels = format => (format.width || 0) * (format.height || 0);
     return formats.filter(format => isCleanFormat(format) && !(format.filesize > limit))
         .sort((a, b) => pixels(b) - pixels(a) || (b.tbr || 0) - (a.tbr || 0));
+}
+
+function summarizeFormats(info, limit) {
+    const formats = Array.isArray(info?.formats) ? info.formats : [];
+    return {
+        total: formats.length,
+        trustedCdn: formats.filter(format => cdnURL(format?.url)).length,
+        eligible: formats.filter(isCleanFormat).length,
+        withinLimit: formats.filter(format => isCleanFormat(format) && !(format.filesize > limit)).length
+    };
 }
 
 async function downloadVideo(format, targetPath, limit, { fetcher = globalThis.fetch } = {}) {
@@ -126,4 +141,4 @@ async function probeVideo(file) {
     throw new UserError('No pude verificar las dimensiones, el video y el audio del MP4.');
 }
 
-module.exports = { parseTikTokLink, selectCleanFormats, probeVideo, downloadVideo, TikTokFileTooLarge };
+module.exports = { parseTikTokLink, selectCleanFormats, summarizeFormats, probeVideo, downloadVideo, TikTokFileTooLarge };

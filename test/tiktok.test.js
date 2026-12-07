@@ -7,7 +7,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { TikTokDownloads, resolveTikTokPost } = require('../src/tiktok');
-const { parseTikTokLink, downloadVideo, TikTokFileTooLarge } = require('../src/tiktok-media');
+const { parseTikTokLink, selectCleanFormats, summarizeFormats, downloadVideo, TikTokFileTooLarge } = require('../src/tiktok-media');
 
 const videoId = '7000000000000000001';
 const post = `https://www.tiktok.com/@prueba/video/${videoId}`;
@@ -130,4 +130,42 @@ test('la descarga rechaza destinos externos y borra un archivo parcial que exced
         fetcher: async () => new Response(body)
     }), TikTokFileTooLarge);
     await assert.rejects(stat(file), { code: 'ENOENT' });
+});
+
+test('TikTok admite CDN webapp oficial sin aceptar la web, API ni dominios imitadores', async t => {
+    const bytes = await makeClip(t, 160, 284);
+    const videoPath = '/video/tos/useast2a/clip/';
+    const official = [
+        'https://v16-webapp-prime.us.tiktok.com' + videoPath,
+        'https://v19-webapp-prime.us.tiktok.com' + videoPath,
+        'https://v16-webapp-prime.tiktok.com' + videoPath,
+        'https://v16-webapp.tiktok.com/hash/expiry' + videoPath
+    ];
+    const denied = [
+        'https://www.tiktok.com' + videoPath,
+        'https://v16-webapp-prime.us.tiktok.com.example.org' + videoPath,
+        'https://v16-webapp-prime.us.tiktok.com/api/video/',
+        'https://v16-webapp-prime.us.tiktok.com:8443' + videoPath,
+        'https://user@v16-webapp-prime.us.tiktok.com' + videoPath
+    ];
+    const good = official.map(url => format('play', 160, 284, { url }));
+    const bad = denied.map(url => format('play', 160, 284, { url }));
+    const marked = format('download', 160, 284, { url: official[0], format_note: 'watermarked' });
+    const details = info([...good, ...bad, marked]);
+    assert.deepEqual(selectCleanFormats(details, Infinity), good);
+    assert.deepEqual(summarizeFormats(details, Infinity), { total: 10, trustedCdn: 5, eligible: 4, withinLimit: 4 });
+    const downloader = new TikTokDownloads({
+        metadata: async () => details,
+        fetcher: async url => {
+            assert.equal(url, official[0]);
+            return new Response(bytes);
+        }
+    });
+    let delivered = false;
+    await downloader.command({ user: { id: 'requester' }, async reply(payload) {
+        assert.equal(payload.files[0].name, `tiktok-${videoId}.mp4`);
+        assert.deepEqual(await readFile(payload.files[0].attachment), bytes);
+        delivered = true;
+    } }, [post]);
+    assert.equal(delivered, true);
 });

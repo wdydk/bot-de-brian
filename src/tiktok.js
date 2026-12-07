@@ -6,7 +6,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { promisify } = require('node:util');
 const { ExpiringCache, UserError } = require('./core');
-const { parseTikTokLink, selectCleanFormats, downloadVideo, probeVideo, TikTokFileTooLarge } = require('./tiktok-media');
+const { parseTikTokLink, selectCleanFormats, summarizeFormats, downloadVideo, probeVideo, TikTokFileTooLarge } = require('./tiktok-media');
 
 const exec = promisify(execFile);
 const MiB = 1024 * 1024;
@@ -114,6 +114,7 @@ class TikTokDownloads {
                 return await sourceReply(ctx, error.message, post.url);
             }
             if (!variants.length) {
+                console.warn('[TikTok] Sin variante compatible:', summarizeFormats(info, limit));
                 const message = selectCleanFormats(info, Infinity).length
                     ? 'Las versiones disponibles son demasiado grandes para adjuntar en Discord.'
                     : 'TikTok no devolvió una variante de reproducción que Timmy pueda adjuntar sin marca de agua.';
