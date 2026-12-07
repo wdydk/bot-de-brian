@@ -9,7 +9,7 @@ const tsbActions={
  help:'>tsb help',torneo:'>tsb torneo ver | unir | salir',top:'>tsb top',vs:'>tsb vs @jugador1 @jugador2',leave:'>tsb leave',join:'>tsb join',invite:'>tsb invite [@rival]',swap:'>tsb swap [marcador solicitante-rival]',add:'>tsb add 1 @usuario',remove:'>tsb remove @usuario',score:'>tsb score @jugador1 @jugador2 10-7 [nota]',phase:'>tsb phase 1 low weak @usuario',syncroles:'>tsb syncroles @usuario',publish:'>tsb publish',reset:'>tsb reset @usuario CONFIRMAR',clearboard:'>tsb clearboard CONFIRMAR',deletematch:'>tsb deletematch ID CONFIRMAR'
 };
 // These member commands send private replies in Discord; their usage is public documentation.
-const directoryReplies = new Set(['help','ticket','sorteos','cumple','rc','privacy','forget','emojis','spotify']);
+const directoryReplies = new Set(['help','ticket','sorteos','cumple','rc','privacy','forget','emojis','spotify','tiktok']);
 const publicTsb = ['help', 'top', 'vs', 'leave', 'join', 'torneo'];
 
 const tournamentPublic=['ver','unir','salir'];

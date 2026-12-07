@@ -1,0 +1,129 @@
+'use strict';
+
+const { execFile } = require('node:child_process');
+const { open, rm } = require('node:fs/promises');
+const { promisify } = require('node:util');
+const { UserError } = require('./core');
+
+const run = promisify(execFile);
+const postHosts = new Set(['tiktok.com', 'www.tiktok.com', 'm.tiktok.com']);
+const shortHosts = new Set(['vm.tiktok.com', 'vt.tiktok.com']);
+const cdnDomains = ['tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com', 'tiktokcdn.net'];
+const videoCodec = /^(?:h264|avc1|h265|hevc|hvc1|hev1|bytevc1)(?:\.[a-z\d.]+)?$/i;
+const audioCodec = /^(?:aac|mp4a(?:\.[\d.]+)?)$/i;
+
+class TikTokFileTooLarge extends UserError {
+    constructor() {
+        super('El video supera el límite de tamaño del adjunto.');
+        this.name = 'TikTokFileTooLarge';
+    }
+}
+
+function httpsURL(input, maxLength) {
+    if (typeof input !== 'string' || input.length > maxLength || !/^https:\/\//i.test(input) || /[\s\\]/u.test(input)) return null;
+    try {
+        const url = new URL(input);
+        if (url.protocol === 'https:' && !url.username && !url.password && !url.port) return url;
+    } catch { /* A malformed address is not a media source. */ }
+    return null;
+}
+
+function parseTikTokLink(input) {
+    const url = httpsURL(typeof input === 'string' ? input.trim() : input, 2048);
+    if (url && postHosts.has(url.hostname)) {
+        const post = /^\/@([a-z\d_.-]{1,100})\/video\/(\d{17,22})\/?$/i.exec(url.pathname);
+        if (post) return { url: `https://www.tiktok.com/@${post[1]}/video/${post[2]}`, videoId: post[2] };
+        const short = /^\/t\/([a-z\d]{4,32})\/?$/i.exec(url.pathname);
+        if (short) return { url: `https://www.tiktok.com/t/${short[1]}/`, videoId: null };
+    }
+    if (url && shortHosts.has(url.hostname)) {
+        const short = /^\/([a-z\d]{4,32})\/?$/i.exec(url.pathname);
+        if (short) return { url: `https://${url.hostname}/${short[1]}/`, videoId: null };
+    }
+    throw new UserError('Usa un enlace HTTPS de un video público de TikTok.');
+}
+
+function cdnURL(input) {
+    const url = httpsURL(input, 8192);
+    if (!url || !cdnDomains.some(domain => url.hostname === domain || url.hostname.endsWith('.' + domain))) return null;
+    return url;
+}
+
+function isCleanFormat(format) {
+    if (!format || format.ext !== 'mp4' || !videoCodec.test(format.vcodec) || !audioCodec.test(format.acodec)) return false;
+    if (!cdnURL(format.url) || format.has_watermark || format.watermark || format.has_drm) return false;
+    if (format.protocol && format.protocol !== 'https') return false;
+    // yt-dlp 2026.12.06 identifies web playback as "play" or codec_resolution_bitrate.
+    // Its app parser can overwrite a download ID with a bitrate ID, so also reject download notes.
+    if (/watermark|download|unplayable|unsupported|\(api\)/i.test(format.format_note || '')) return false;
+    return /^(?:play|(?:h264|h265|hevc|bytevc1)_\d+p_\d+)(?:-\d+)?$/i.test(format.format_id);
+}
+
+function selectCleanFormats(info, limit) {
+    if (!info || (info._type && info._type !== 'video') || info.is_live || info.age_limit >= 18 ||
+        (info.availability && info.availability !== 'public') || (info.live_status && info.live_status !== 'not_live')) {
+        throw new UserError('Este enlace no corresponde a un video público disponible.');
+    }
+    const formats = Array.isArray(info.formats) ? info.formats : [];
+    const pixels = format => (format.width || 0) * (format.height || 0);
+    return formats.filter(format => isCleanFormat(format) && !(format.filesize > limit))
+        .sort((a, b) => pixels(b) - pixels(a) || (b.tbr || 0) - (a.tbr || 0));
+}
+
+async function downloadVideo(format, targetPath, limit, { fetcher = globalThis.fetch } = {}) {
+    const url = cdnURL(format?.url);
+    if (!url) throw new UserError('TikTok no devolvió una dirección multimedia admitida.');
+    if (!Number.isSafeInteger(limit) || limit < 1) throw new UserError('El límite de tamaño del adjunto no está disponible.');
+    let destination, complete = false;
+    try {
+        const response = await fetcher(url.href, {
+            redirect: 'error', signal: AbortSignal.timeout(20_000), headers: { Referer: 'https://www.tiktok.com/' }
+        });
+        if (response.status !== 200 || !response.body) {
+            await response.body?.cancel().catch(() => {});
+            throw new UserError('No pude obtener esa versión del video de TikTok.');
+        }
+        if (Number(response.headers.get('content-length')) > limit) {
+            await response.body.cancel().catch(() => {});
+            throw new TikTokFileTooLarge();
+        }
+        destination = await open(targetPath, 'wx', 0o600);
+        let bytes = 0;
+        for await (const chunk of response.body) {
+            bytes += chunk.byteLength;
+            if (bytes > limit) throw new TikTokFileTooLarge();
+            await destination.writeFile(chunk);
+        }
+        if (bytes === 0) throw new UserError('TikTok devolvió un archivo vacío.');
+        complete = true;
+        return bytes;
+    } catch (error) {
+        if (error instanceof UserError) throw error;
+        throw new UserError('TikTok no confirmó la descarga del video.');
+    } finally {
+        if (destination) {
+            await destination.close();
+            if (!complete) await rm(targetPath, { force: true });
+        }
+    }
+}
+
+async function probeVideo(file) {
+    try {
+        const { stdout } = await run(process.env.FFPROBE_PATH || 'ffprobe', [
+            '-v', 'error', '-max_alloc', '67108864', '-protocol_whitelist', 'file,pipe',
+            '-format_whitelist', 'mov', '-f', 'mov', '-i', file,
+            '-show_entries', 'stream=codec_type,width,height:stream_disposition=attached_pic:stream_side_data=rotation', '-of', 'json'
+        ], { timeout: 6000, maxBuffer: 32 * 1024, shell: false, windowsHide: true });
+        const { streams } = JSON.parse(stdout);
+        const video = streams?.find(stream => stream.codec_type === 'video' && !stream.disposition?.attached_pic);
+        if (video && Number.isInteger(video.width) && video.width > 0 && Number.isInteger(video.height) && video.height > 0 &&
+            streams.some(stream => stream.codec_type === 'audio')) {
+            const rotation = video.side_data_list?.find(item => Number.isFinite(item.rotation))?.rotation ?? 0;
+            return Math.abs(rotation) % 180 === 90 ? { width: video.height, height: video.width } : { width: video.width, height: video.height };
+        }
+    } catch { /* Do not expose binary errors or temporary file names to Discord. */ }
+    throw new UserError('No pude verificar las dimensiones, el video y el audio del MP4.');
+}
+
+module.exports = { parseTikTokLink, selectCleanFormats, probeVideo, downloadVideo, TikTokFileTooLarge };

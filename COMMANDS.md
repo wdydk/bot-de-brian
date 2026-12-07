@@ -15,6 +15,9 @@ Consulta [DISENO_Y_EMBEDS.md](DISENO_Y_EMBEDS.md) para los ejemplos completos de
 | `>userinfo [@usuario]` | Consulta un miembro · Alias: `ui`, `whois` | Miembros |
 | `>serverinfo` | Consulta el servidor · Alias: `si` | Miembros |
 | `>sf [@usuario]` | Muestra Spotify compartido en Discord | Miembros |
+| `/tiktok` con la opción `enlace` o `>tiktok enlace` | Descarga un video público autorizado y muestra su resolución medida | Miembros |
+
+Timmy busca la mejor variante de reproducción sin marca de TikTok y conserva sus dimensiones. Puede usar una variante más pequeña de la fuente para respetar el límite de archivos de Discord. Si no encuentra una adecuada, devuelve el enlace oficial. El comando usa el acceso público de TikTok, sin iniciar sesión ni importar cookies. Usa `/media` para editar archivos.
 
 ## Configuración
 

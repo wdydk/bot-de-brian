@@ -8,6 +8,10 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg python3 python3-pil fonts-dejavu-core ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
+# Keep the TikTok extractor separate from the optional local music resolver.
+ADD --checksum=sha256:72dc239eb5d7706361f166198753981d5353ef2d44672d0a5034a57ce595b26d --chmod=755 https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.06/yt-dlp /opt/timmy/yt-dlp-tiktok
+RUN test "$(/opt/timmy/yt-dlp-tiktok --ignore-config --version)" = 2026.12.06
+
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund

@@ -4,6 +4,7 @@ const {tsbActions,tournamentUsage} = require('./command-catalog');
 
 const hints = {
     mt:'meme texto frase cita mensaje responder apodo avatar quote',
+    tiktok:'tiktok video descarga descargar guardar enlace resolucion marca de agua',
     speechbubble:'speechbubble globo dialogo burbuja transparente meme imagen',
     gif:'convertir convierte hacer haz animar animacion gif imagen foto video shake zoom giro vibracion',
     media:'convertir comprimir mp4 sticker fondo transparente imagen video multimedia',
