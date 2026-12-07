@@ -4,18 +4,34 @@ const { open, rm } = require('node:fs/promises');
 const { UserError } = require('./core');
 const { parseTikTokLink, TikTokFileTooLarge } = require('./tiktok-media');
 
-const endpoint = 'https://api.apify.com/v2/actors/clockworks~tiktok-video-scraper/run-sync-get-dataset-items?timeout=90&maxTotalChargeUsd=0.01&limit=1';
+const api = 'https://api.apify.com/v2';
+const endpoint = api + '/actors/clockworks~tiktok-video-scraper/runs?timeout=90&maxTotalChargeUsd=0.01&waitForFinish=60';
 const dayMs = 24 * 60 * 60 * 1000;
 
-// Never send credentials to arbitrary URLs, even if a provider returns one.
-function storedVideoURL(input, videoId) {
-    if (typeof input !== 'string' || input.length > 2048) return null;
+function resourceId(value) {
+    return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value);
+}
+
+// Clockworks also stores extensionless records named video-<post ID>.
+function isVideoKey(key, videoId, linkedFromPost = false) {
+    if (typeof key !== 'string' || !/^[a-zA-Z0-9_@.-]{1,256}$/.test(key)) return false;
+    const stem = key.replace(/\.mp4$/i, '');
+    if (stem === key && key !== videoId && !(/^video[-_]/i.test(key) && key.endsWith(videoId))) return false;
+    if (stem.split(/\D+/).includes(videoId)) return true;
+    // An opaque MP4 name is usable only when this exact post links to it.
+    return linkedFromPost && stem !== key && !/\d{17,}/.test(stem);
+}
+
+// Treat dataset links as hints. Read bytes only from this run's own store.
+function storedVideoKey(input, storeId, videoId) {
+    if (typeof input !== 'string' || input.length > 4096) return null;
     try {
         const url = new URL(input);
-        if (url.origin !== 'https://api.apify.com' || url.username || url.password || url.search || url.hash) return null;
-        const match = /^\/v2\/key-value-stores\/([a-zA-Z0-9_-]{1,100})\/(?:records\/)?(video-[a-zA-Z0-9_-]+\.mp4)$/.exec(url.pathname);
-        if (!match || !match[2].endsWith('-' + videoId + '.mp4')) return null;
-        return 'https://api.apify.com/v2/key-value-stores/' + match[1] + '/records/' + match[2];
+        if (url.origin !== 'https://api.apify.com' || url.username || url.password || url.hash) return null;
+        const match = /^\/v2\/key-value-stores\/([^/]+)\/(?:records\/)?([^/]+)$/.exec(url.pathname);
+        if (!match || match[1] !== storeId) return null;
+        const key = decodeURIComponent(match[2]);
+        return isVideoKey(key, videoId, true) ? key : null;
     } catch { return null; }
 }
 
@@ -51,6 +67,77 @@ class ApifyTikTok {
 
     get enabled() { return Boolean(this.token) && process.env.TIKTOK_APIFY_DISABLED !== '1'; }
 
+    async requestJSON(url, options = {}) {
+        const response = await this.fetcher(url, {
+            method: 'GET', signal: AbortSignal.timeout(20000), ...options, redirect: 'error',
+            headers: { Authorization: 'Bearer ' + this.token, ...options.headers }
+        });
+        if (response.ok) return boundedJSON(response);
+        await response.body?.cancel().catch(() => {});
+        if (response.status === 401 || response.status === 403) throw new UserError('Apify rechazó la credencial o el acceso al resultado.');
+        if (response.status === 402) throw new UserError('Apify no tiene saldo o alcanzó su límite de consumo.');
+        throw new UserError('Apify respondió HTTP ' + response.status + '.');
+    }
+
+    async runActor(post) {
+        const signal = AbortSignal.timeout(105000);
+        let { data: run } = await this.requestJSON(endpoint, {
+            method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                postURLs: [post.url], scrapeRelatedVideos: false, resultsPerPage: 1,
+                shouldDownloadVideos: true, shouldDownloadCovers: false,
+                shouldDownloadSlideshowImages: false, downloadSubtitlesOptions: 'NEVER_DOWNLOAD_SUBTITLES'
+            })
+        });
+        if (!resourceId(run?.id)) throw new UserError('Apify no identificó la ejecución del video.');
+        if (run.status === 'READY' || run.status === 'RUNNING') {
+            // Wait for the same run. A second POST would charge for the video twice.
+            const result = await this.requestJSON(api + '/actor-runs/' + run.id + '?waitForFinish=60', { signal });
+            if (result.data?.id !== run.id) throw new UserError('Apify no confirmó la ejecución del video.');
+            run = result.data;
+        }
+        if (run.status !== 'SUCCEEDED') throw new UserError('Apify no terminó la descarga del video.');
+        if (!resourceId(run.defaultDatasetId) || !resourceId(run.defaultKeyValueStoreId)) {
+            throw new UserError('Apify no identificó el almacenamiento de esta descarga.');
+        }
+        return run;
+    }
+
+    async fetchRecord(store, key) {
+        return this.fetcher(store + '/records/' + encodeURIComponent(key) + '?attachment=1', {
+            method: 'GET', redirect: 'error', signal: AbortSignal.timeout(20000),
+            headers: { Authorization: 'Bearer ' + this.token, Accept: 'video/mp4,application/octet-stream', 'Accept-Encoding': 'identity' }
+        });
+    }
+
+    async findVideo(run, post) {
+        const items = await this.requestJSON(api + '/datasets/' + run.defaultDatasetId + '/items?limit=1');
+        const item = Array.isArray(items) && items.length === 1 ? items[0] : null;
+        if (!item || item.errorCode || item.error || item.isPrivate || item.privateItem || item.isSensitive) {
+            throw new UserError('Apify no encontró un video público descargable.');
+        }
+        let returned;
+        try { returned = parseTikTokLink(item.webVideoUrl); } catch { /* Provider output may be incomplete. */ }
+        if (returned?.videoId !== post.videoId || (item.id != null && String(item.id) !== post.videoId)) {
+            throw new UserError('Apify no confirmó que el video corresponda al enlace.');
+        }
+        const storeId = run.defaultKeyValueStoreId;
+        const store = api + '/key-value-stores/' + storeId;
+        const links = [item.videoMeta?.downloadAddr].concat(item.mediaUrls || []);
+        const keys = links.map(link => storedVideoKey(link, storeId, post.videoId)).filter(Boolean);
+        const hints = [...new Set(keys)].slice(0, 2);
+        for (const key of hints) {
+            const file = await this.fetchRecord(store, key);
+            if (file.status !== 404 && file.status !== 410) return file;
+            await file.body?.cancel().catch(() => {});
+        }
+        const { data } = await this.requestJSON(store + '/keys?limit=1000');
+        if (!Array.isArray(data?.items)) throw new UserError('No pude leer la lista de archivos que guardó Apify.');
+        const record = data.items.find(entry => isVideoKey(entry?.key, post.videoId) && !hints.includes(entry.key));
+        if (!record) throw new UserError('Apify encontró la publicación, pero no tiene un archivo de video disponible para ese enlace.');
+        return this.fetchRecord(store, record.key);
+    }
+
     async download(post, target, limit) {
         if (!this.enabled) throw new UserError('Apify no está habilitado.');
         const canonical = parseTikTokLink(post.url);
@@ -64,36 +151,8 @@ class ApifyTikTok {
         this.active = true;
         let destination, complete = false;
         try {
-            const auth = { Authorization: 'Bearer ' + this.token };
-            const response = await this.fetcher(endpoint, {
-                method: 'POST', redirect: 'error', signal: AbortSignal.timeout(100000),
-                headers: { ...auth, 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    postURLs: [canonical.url], scrapeRelatedVideos: false, resultsPerPage: 1,
-                    shouldDownloadVideos: true, shouldDownloadCovers: false,
-                    shouldDownloadSlideshowImages: false, downloadSubtitlesOptions: 'NEVER_DOWNLOAD_SUBTITLES'
-                })
-            });
-            if (!response.ok) {
-                await response.body?.cancel().catch(() => {});
-                if (response.status === 401 || response.status === 403) throw new UserError('Apify rechazó la credencial o los permisos del Actor.');
-                if (response.status === 402) throw new UserError('Apify no tiene saldo o alcanzó su límite de consumo.');
-                throw new UserError('Apify respondió HTTP ' + response.status + '.');
-            }
-            const items = await boundedJSON(response);
-            const item = Array.isArray(items) && items.length === 1 ? items[0] : null;
-            if (!item || item.errorCode || item.error || item.isPrivate || item.privateItem || item.isSensitive) {
-                throw new UserError('Apify no encontró un video público descargable.');
-            }
-            let returned;
-            try { returned = parseTikTokLink(item.webVideoUrl); } catch { /* Provider output may be incomplete. */ }
-            if (!returned || returned.videoId !== canonical.videoId) throw new UserError('Apify no confirmó que el video corresponda al enlace.');
-            const media = storedVideoURL(item.videoMeta?.downloadAddr, canonical.videoId);
-            if (!media) throw new UserError('Apify no devolvió un MP4 almacenado válido.');
-            const file = await this.fetcher(media, {
-                method: 'GET', redirect: 'error', signal: AbortSignal.timeout(20000),
-                headers: { ...auth, Accept: 'video/mp4,application/octet-stream', 'Accept-Encoding': 'identity' }
-            });
+            const run = await this.runActor(canonical);
+            const file = await this.findVideo(run, canonical);
             if (file.status !== 200 || !file.body || /^(?:text\/|application\/(?:json|xml))/i.test(file.headers.get('content-type') || '')) {
                 await file.body?.cancel().catch(() => {});
                 throw new UserError('Apify no entregó un archivo MP4 válido (HTTP ' + file.status + ').');
@@ -125,4 +184,4 @@ class ApifyTikTok {
     }
 }
 
-module.exports = { ApifyTikTok, storedVideoURL };
+module.exports = { ApifyTikTok };
