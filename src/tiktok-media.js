@@ -85,6 +85,45 @@ function summarizeFormats(info, limit) {
     };
 }
 
+// yt-dlp serializes its anonymous extraction-session cookies as scoped Set-Cookie
+// fields. Never accept arbitrary Cookie headers, browser cookies, or user credentials.
+function scopedMediaCookie(format, url, originalHost, now = Date.now()) {
+    if (url.hostname !== originalHost || typeof format?.cookies !== 'string' || format.cookies.length > 8192 ||
+        /[^\x20-\x7e]/.test(format.cookies)) return '';
+    const attributes = new Set(['domain', 'path', 'secure', 'expires', 'version', 'httponly', 'samesite', 'max-age']);
+    const cookies = [];
+    let current;
+    for (const raw of format.cookies.split(';')) {
+        const part = raw.trim();
+        if (!part) continue;
+        const split = part.indexOf('=');
+        const name = split < 0 ? part : part.slice(0, split).trim();
+        const value = split < 0 ? '' : part.slice(split + 1).trim();
+        const key = name.toLowerCase();
+        if (attributes.has(key)) {
+            if (current) current.attrs[key] = value;
+            continue;
+        }
+        current = null;
+        // Restrict to ordinary RFC 6265 cookie octets and safe cookie names.
+        if (split < 1 || !/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name) ||
+            !/^(?:[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]*|"[\x21\x23-\x2b\x2d-\x3a\x3c-\x5b\x5d-\x7e]*")$/.test(value)) continue;
+        current = { name, value, attrs: Object.create(null) };
+        cookies.push(current);
+    }
+    return cookies.filter(({ attrs }) => {
+        const domain = (attrs.domain || '').toLowerCase().replace(/^\./, '');
+        const allowedDomain = ['tiktok.com', ...cdnDomains].some(d => domain === d || domain.endsWith('.' + d));
+        if (!allowedDomain || !(url.hostname === domain || url.hostname.endsWith('.' + domain))) return false;
+        const path = attrs.path;
+        if (!path || !path.startsWith('/') || !(url.pathname === path || (url.pathname.startsWith(path) && (path.endsWith('/') || url.pathname[path.length] === '/')))) return false;
+        if (attrs.expires !== undefined && (!/^\d+$/.test(attrs.expires) || Number(attrs.expires) * 1000 <= now)) return false;
+        if (attrs['max-age'] !== undefined && Number(attrs['max-age']) <= 0) return false;
+        return url.protocol === 'https:';
+    }).sort((a,b) => b.attrs.path.length - a.attrs.path.length)
+        .map(({name,value}) => name + '=' + value).join('; ');
+}
+
 function mediaHeaders(format, postUrl, metadataHeaders) {
     const headers = { Referer: postUrl ? parseTikTokLink(postUrl).url : 'https://www.tiktok.com/', Accept: 'video/mp4,video/*,*/*;q=0.8', 'Accept-Encoding': 'identity' };
     for (const source of [metadataHeaders, format?.http_headers]) {
@@ -104,10 +143,13 @@ async function downloadVideo(format, targetPath, limit, { fetcher = globalThis.f
     let destination, complete = false;
     try {
         const signal = AbortSignal.timeout(20_000);
+        const originalHost = url.hostname;
         const headers = mediaHeaders(format, postUrl, metadataHeaders);
         let response;
         for (let hops = 0; ; hops++) {
-            response = await fetcher(url.href, { redirect: 'manual', signal, headers });
+            const cookie = scopedMediaCookie(format, url, originalHost);
+            const requestHeaders = cookie ? { ...headers, Cookie: cookie } : headers;
+            response = await fetcher(url.href, { redirect: 'manual', signal, headers: requestHeaders });
             if (![301, 302, 303, 307, 308].includes(response.status)) break;
             await response.body?.cancel().catch(() => {});
             const location = response.headers.get('location');
@@ -119,6 +161,7 @@ async function downloadVideo(format, targetPath, limit, { fetcher = globalThis.f
         }
         if (response.status !== 200 || !response.body) {
             await response.body?.cancel().catch(() => {});
+            if (response.status === 403) console.warn('[TikTok] CDN 403:', { host: url.hostname, sessionCookieSent: Boolean(scopedMediaCookie(format, url, originalHost)) });
             throw new UserError('El CDN de TikTok respondió HTTP ' + response.status + '.');
         }
         if (/^(?:text\/|application\/(?:json|xml))/i.test(response.headers.get('content-type') || '')) {
@@ -168,4 +211,4 @@ async function probeVideo(file) {
     throw new UserError('No pude verificar las dimensiones, el video y el audio del MP4.');
 }
 
-module.exports = { parseTikTokLink, selectCleanFormats, summarizeFormats, probeVideo, downloadVideo, TikTokFileTooLarge };
+module.exports = { parseTikTokLink, selectCleanFormats, summarizeFormats, probeVideo, downloadVideo, scopedMediaCookie, TikTokFileTooLarge };

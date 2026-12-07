@@ -7,7 +7,7 @@ const { tmpdir } = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { TikTokDownloads, resolveTikTokPost } = require('../src/tiktok');
-const { parseTikTokLink, selectCleanFormats, summarizeFormats, downloadVideo, TikTokFileTooLarge } = require('../src/tiktok-media');
+const { parseTikTokLink, selectCleanFormats, summarizeFormats, downloadVideo, scopedMediaCookie, TikTokFileTooLarge } = require('../src/tiktok-media');
 
 const videoId = '7000000000000000001';
 const post = `https://www.tiktok.com/@prueba/video/${videoId}`;
@@ -219,4 +219,43 @@ test('TikTok distingue errores de descarga HTTP y validación del archivo', asyn
     });
     const failed = await invalid.command({ user: { id: 'requester' }, reply: payload => payload }, [post]);
     assert.match(failed.content, /validación MP4: No pude verificar/);
+});
+
+test('TikTok conserva cookies anónimas del extractor solo en el host y la ruta autorizados', async t => {
+    const bytes = await makeClip(t, 160, 284);
+    const url = 'https://v16-webapp-prime.us.tiktok.com/video/tos/test/clip/';
+    const next = 'https://v19-webapp-prime.us.tiktok.com/video/tos/test/clip/';
+    const variant = format('play', 160, 284, {
+        url,
+        cookies: 'ttwid=anonymous%7Ctest; Domain=.tiktok.com; Path=/; Secure; Expires=4102444800; ' +
+            'tk="abc=="; Domain=.tiktok.com; Path=/video; Secure; ' +
+            'other=bad; Domain=.example.org; Path=/; expired=bad; Domain=.tiktok.com; Path=/; Expires=1; ' +
+            'wrongpath=bad; Domain=.tiktok.com; Path=/private; unscoped=bad',
+        http_headers: { Cookie: 'must-not-forward', Authorization: 'must-not-forward' }
+    });
+    const expected = 'tk="abc=="; ttwid=anonymous%7Ctest';
+    const host = new URL(url).hostname;
+    assert.equal(scopedMediaCookie(variant, new URL(url), host), expected);
+    assert.equal(scopedMediaCookie(variant, new URL(next), host), '');
+    assert.equal(scopedMediaCookie({ cookies: 'bad=x; Domain=.com; Path=/' }, new URL(url), host), '');
+    assert.equal(scopedMediaCookie({ cookies: 'bad=x\\r\\n; Domain=.tiktok.com; Path=/' }, new URL(url), host), '');
+    const visits = [];
+    const bot = new TikTokDownloads({
+        metadata: async () => info([variant]),
+        fetcher: async (target, options) => {
+            visits.push(target);
+            assert.equal(options.headers.Authorization, undefined);
+            if (target === url) {
+                assert.equal(options.headers.Cookie, expected);
+                return Response.redirect(next, 302);
+            }
+            assert.equal(target, next);
+            assert.equal(options.headers.Cookie, undefined);
+            return new Response(bytes, { headers: { 'Content-Type': 'video/mp4' } });
+        }
+    });
+    await bot.command({ user: { id: 'requester' }, async reply(payload) {
+        assert.deepEqual(await readFile(payload.files[0].attachment), bytes);
+    } }, [post]);
+    assert.deepEqual(visits, [url, next]);
 });
