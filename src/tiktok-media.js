@@ -85,18 +85,45 @@ function summarizeFormats(info, limit) {
     };
 }
 
-async function downloadVideo(format, targetPath, limit, { fetcher = globalThis.fetch } = {}) {
-    const url = cdnURL(format?.url);
+function mediaHeaders(format, postUrl, metadataHeaders) {
+    const headers = { Referer: postUrl ? parseTikTokLink(postUrl).url : 'https://www.tiktok.com/', Accept: 'video/mp4,video/*,*/*;q=0.8', 'Accept-Encoding': 'identity' };
+    for (const source of [metadataHeaders, format?.http_headers]) {
+        if (!source || typeof source !== 'object') continue;
+        for (const [name, value] of Object.entries(source)) {
+            const key = name.toLowerCase();
+            if (key === 'user-agent' && typeof value === 'string' && value.length <= 1024 && /^[\x20-\x7e]+$/.test(value)) headers['User-Agent'] = value;
+        }
+    }
+    return headers;
+}
+
+async function downloadVideo(format, targetPath, limit, { fetcher = globalThis.fetch, postUrl, metadataHeaders } = {}) {
+    let url = cdnURL(format?.url);
     if (!url) throw new UserError('TikTok no devolvió una dirección multimedia admitida.');
     if (!Number.isSafeInteger(limit) || limit < 1) throw new UserError('El límite de tamaño del adjunto no está disponible.');
     let destination, complete = false;
     try {
-        const response = await fetcher(url.href, {
-            redirect: 'error', signal: AbortSignal.timeout(20_000), headers: { Referer: 'https://www.tiktok.com/' }
-        });
+        const signal = AbortSignal.timeout(20_000);
+        const headers = mediaHeaders(format, postUrl, metadataHeaders);
+        let response;
+        for (let hops = 0; ; hops++) {
+            response = await fetcher(url.href, { redirect: 'manual', signal, headers });
+            if (![301, 302, 303, 307, 308].includes(response.status)) break;
+            await response.body?.cancel().catch(() => {});
+            const location = response.headers.get('location');
+            if (!location || hops >= 3) throw new UserError('El CDN devolvió demasiadas redirecciones o una inválida.');
+            let next;
+            try { next = cdnURL(new URL(location, url).href); } catch { /* Invalid redirect. */ }
+            if (!next) throw new UserError('El CDN intentó redirigir fuera de los destinos permitidos.');
+            url = next;
+        }
         if (response.status !== 200 || !response.body) {
             await response.body?.cancel().catch(() => {});
-            throw new UserError('No pude obtener esa versión del video de TikTok.');
+            throw new UserError('El CDN de TikTok respondió HTTP ' + response.status + '.');
+        }
+        if (/^(?:text\/|application\/(?:json|xml))/i.test(response.headers.get('content-type') || '')) {
+            await response.body.cancel().catch(() => {});
+            throw new UserError('TikTok devolvió texto en lugar de un MP4.');
         }
         if (Number(response.headers.get('content-length')) > limit) {
             await response.body.cancel().catch(() => {});

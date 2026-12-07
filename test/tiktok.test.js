@@ -66,7 +66,7 @@ test('TikTok adjunta el MP4 original y etiqueta 4K según las dimensiones medida
         metadata: async url => { assert.equal(url, post); return info([small, marked, videoOnly, fromOtherSite, best]); },
         fetcher: async (url, options) => {
             assert.equal(url, best.url);
-            assert.equal(options.redirect, 'error');
+            assert.equal(options.redirect, 'manual');
             return new Response(bytes);
         }
     });
@@ -168,4 +168,55 @@ test('TikTok admite CDN webapp oficial sin aceptar la web, API ni dominios imita
         delivered = true;
     } }, [post]);
     assert.equal(delivered, true);
+});
+
+test('TikTok conserva el User-Agent del extractor y sigue solo redirecciones multimedia autorizadas', async t => {
+    const bytes = await makeClip(t, 160, 284);
+    const variant = format('play', 160, 284, { http_headers: { 'User-Agent': 'Extractor-test', Cookie: 'never-forward', Authorization: 'never-forward' } });
+    const next = 'https://v16-webapp-prime.us.tiktok.com/video/tos/test/clip/';
+    const visits = [];
+    const bot = new TikTokDownloads({
+        metadata: async () => info([variant], { http_headers: { 'User-Agent': 'fallback-test' } }),
+        fetcher: async (url, options) => {
+            visits.push(url);
+            assert.equal(options.redirect, 'manual');
+            assert.equal(options.headers.Referer, post);
+            assert.equal(options.headers['User-Agent'], 'Extractor-test');
+            assert.equal(options.headers.Cookie, undefined);
+            assert.equal(options.headers.Authorization, undefined);
+            return visits.length === 1 ? Response.redirect(next, 302) : new Response(bytes, { headers: { 'Content-Type': 'video/mp4' } });
+        }
+    });
+    await bot.command({ user: { id: 'requester' }, async reply(payload) {
+        assert.deepEqual(await readFile(payload.files[0].attachment), bytes);
+    } }, [post]);
+    assert.deepEqual(visits, [variant.url, next]);
+    const denied = new TikTokDownloads({
+        metadata: async () => info([variant]),
+        fetcher: async url => {
+            assert.equal(url, variant.url);
+            return Response.redirect('https://example.org/private', 302);
+        }
+    });
+    const result = await denied.command({ user: { id: 'requester' }, reply: payload => payload }, [post]);
+    assert.match(result.content, /descarga: El CDN intentó redirigir fuera/);
+    assert.equal(result.files, undefined);
+});
+
+test('TikTok distingue errores de descarga HTTP y validación del archivo', async () => {
+    const variants = [format('play', 160, 284), format('h264_720p_100000', 160, 284)];
+    const bot = new TikTokDownloads({
+        metadata: async () => info(variants),
+        fetcher: async url => url === variants[0].url
+            ? new Response(null, { status: 403 }) : new Response('not a video'),
+    });
+    const result = await bot.command({ user: { id: 'requester' }, reply: payload => payload }, [post]);
+    assert.match(result.content, /descarga: El CDN de TikTok respondió HTTP 403/);
+    assert.match(result.content, /descarga: TikTok devolvió texto/);
+    const invalid = new TikTokDownloads({
+        metadata: async () => info([variants[0]]),
+        fetcher: async () => new Response(new Uint8Array([0,1,2]), { headers: { 'Content-Type': 'video/mp4' } })
+    });
+    const failed = await invalid.command({ user: { id: 'requester' }, reply: payload => payload }, [post]);
+    assert.match(failed.content, /validación MP4: No pude verificar/);
 });

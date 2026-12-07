@@ -123,15 +123,19 @@ class TikTokDownloads {
 
             directory = await mkdtemp(path.join(tmpdir(), 'timmy-tiktok-'));
             let tooLarge = false;
+            const failures = [];
             for (const [index, variant] of variants.slice(0, maxVariants).entries()) {
                 const file = path.join(directory, 'variant-' + index + '.mp4');
-                let dimensions;
+                let dimensions, stage = 'descarga';
                 try {
-                    await this.download(variant, file, limit, { fetcher: this.fetcher });
+                    await this.download(variant, file, limit, { fetcher: this.fetcher, postUrl: post.url, metadataHeaders: info.http_headers });
+                    stage = 'validación MP4';
                     dimensions = await this.probe(file);
                 } catch (error) {
                     if (!(error instanceof UserError)) throw error;
                     if (error instanceof TikTokFileTooLarge) tooLarge = true;
+                    failures.push(stage + ': ' + error.message);
+                    console.warn('[TikTok] Falló variante:', { attempt: index + 1, stage, host: new URL(variant.url).hostname, reason: error.message });
                     await rm(file, { force: true });
                     continue;
                 }
@@ -152,7 +156,7 @@ class TikTokDownloads {
             }
             const message = tooLarge
                 ? 'No encontré una variante que cupiera en el límite de este chat.'
-                : 'No pude validar una versión de video para adjuntar.';
+                : 'No pude adjuntar el MP4.' + (failures.length ? '\n' + [...new Set(failures)].slice(0, 3).join('\n') : '');
             return await sourceReply(ctx, message, post.url);
         } finally {
             this.active.delete(userId);
