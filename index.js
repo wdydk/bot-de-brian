@@ -39,6 +39,7 @@ const { topicOf, communityAnswer, accessLabel } = require('./src/community-help'
 const { installSetup } = require('./src/setup');
 const {nativeParams,nativeArgs}=require('./src/native-slash');
 const mediaTools=require('./src/media-center');
+const { TikTokDownloads } = require('./src/tiktok');
 const {createTsbMenu,slashOptions:tsbSlashOptions}=require('./src/tsb-menu');
 const { BulkRoles } = require('./src/bulk-roles');
 const { moderationTopic, banAdvice, autoModInfo } = require('./src/moderation');
@@ -150,6 +151,7 @@ function buildBot({ store, client, ai } = {}) {
     const profileSetup=new ProfileSetup(competitive,roblox,client);
     const utilityCenter=new (require('./src/utility-center').UtilityCenter)(ai);
     const mediaCenter=new mediaTools.MediaCenter();
+    const tiktokDownloads = new TikTokDownloads();
     const voiceMaster=new (require('./src/voice-master').VoiceMaster)(store);
     const socialCenter=new (require('./src/social-center').SocialCenter)(store);
     client.on('voiceStateUpdate',(old,next)=>voiceMaster.update(old,next).catch(e=>console.warn('[VOICE MASTER]',e.code||e.name)));
@@ -660,6 +662,9 @@ function buildBot({ store, client, ai } = {}) {
     add('mt','Convierte un mensaje original en un meme con avatar y apodo del autor','>mt (responde al mensaje original)',{category:'Utilidades',params:[textParam('mensaje','ID del mensaje original en este canal')]},(ctx,args)=>mediaCenter.meme(ctx,args));
     add('gif','Convierte una imagen o video a GIF con efectos','>gif [efecto] [segundos] (adjunta o responde a un archivo)',{guild:false,category:'Utilidades',params:mediaTools.options},(ctx,args)=>mediaCenter.command(ctx,'gif',args));
     add('media','Edita imágenes y videos, crea GIF y stickers, y ajusta fondos','>media gif|mp4|sticker|compress|background|speechbubble [efecto o color] [segundos]',{guild:false,category:'Utilidades',params:mediaTools.mediaOptions},(ctx,args)=>mediaCenter.command(ctx,'media',args));
+    add('tiktok', 'Obtén un video público de TikTok y comprueba su resolución', '>tiktok <enlace>',
+        { guild: false, private: true, category: 'Utilidades', params: [{ ...textParam('enlace', 'Enlace de un video público de TikTok'), max_length: 1024 }] },
+        (ctx, args) => tiktokDownloads.command(ctx, args));
     add('color','Consulta un color aleatorio, de usuario, rol o hexadecimal','>color [@usuario | @rol | #hex]',{category:'Utilidades'},async(ctx,args)=>{
         const input=args[0];let value=randomInt(0x1000000),label='Color aleatorio';
         if(args.length>1)throw new UserError('Elige solo un color, usuario o rol.');

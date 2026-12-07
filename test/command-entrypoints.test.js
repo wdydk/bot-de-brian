@@ -11,10 +11,12 @@ const { buildBot } = require('../index');
 const { Store } = require('../src/core');
 const { Assistant } = require('../src/ai');
 const { toneBuffer } = require('../src/music');
+const { TikTokDownloads } = require('../src/tiktok');
 
 const G='110000000000000001', OWNER='210000000000000001', OTHER='210000000000000002', BOT='210000000000000003';
 const CHANNEL='310000000000000001', CATEGORY='310000000000000002', VOICE='310000000000000003', ROLE='410000000000000001';
 const SPOTIFY='https://open.spotify.com/intl-es/track/5DdWTn9Snp801vg4bm0EXP?si=prueba';
+const TIKTOK='https://www.tiktok.com/@timmy/video/7234567890123456789';
 const SUPPORT='410000000000000002', ADMIN='410000000000000003', ANNOUNCEMENTS='310000000000000004';
 const avatar='https://cdn.discordapp.com/embed/avatars/0.png';
 const noop=async()=>{};
@@ -206,7 +208,7 @@ const eventEnd = new Date(Date.parse(eventStart) + 3600000).toISOString().slice(
 const grouped=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole','evento']);
 const musicGrouped=new Set(['play','join','stop','skip','pause','resume','shuffle','volume','bass','slowed','loop','queue','nowplaying','djrole']);
 const inputs={
-    stealemoji:['prueba'],stealsticker:['prueba'],serverpro:['check'],gif:['normal','1'],media:['sticker'],speechbubble:[],mt:[],
+    stealemoji:['prueba'],stealsticker:['prueba'],serverpro:['check'],gif:['normal','1'],media:['sticker'],speechbubble:[],mt:[],tiktok:[TIKTOK],
     help:['play'],official:['plan'],levelmessage:['view'],boostmessage:['view'],ask:['¿Qué es una playlist?'],
     cumple:['31/12'],giveaway:[CHANNEL,'5 horas','premio','1'],staffconfig:['list'],
     evento:['Copa de prueba',eventStart,eventEnd,'Roblox TSB'],
@@ -231,6 +233,11 @@ for(const surface of ['prefix','slash']){
             SPOTIFY_CLIENT_ID:'test',SPOTIFY_CLIENT_SECRET:'test',ROBLOX_CLIENT_ID:'test',ROBLOX_CLIENT_SECRET:'test'};
         t.mock.property(process,'env',{...process.env,...config});
         const {app,store,invoke,publishDraw,deletedAndEditedMessages}=fixture(t), failures=[];
+        const tiktokCalls=[];
+        t.mock.method(TikTokDownloads.prototype,'command',(ctx,args)=>{
+            tiktokCalls.push(args);
+            return ctx.reply('Video de prueba.');
+        });
         const values={...inputs};
         const names=[...app.commands.keys()].filter(n=>!musicOrder.includes(n)).concat(musicOrder);
         assert.equal(new Set(names).size,app.commands.size);
@@ -269,6 +276,7 @@ for(const surface of ['prefix','slash']){
             }catch(error){failures.push(name+' — '+error.message);}
         }
         assert.deepEqual(failures,[]);
+        assert.deepEqual(tiktokCalls,[[TIKTOK]]);
     });
 }
 test('cada alias por prefijo despacha el mismo comando canónico', async t=>{

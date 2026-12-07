@@ -18,6 +18,12 @@ Discord inicia y termina automáticamente los eventos con `lugar`. Para uno de v
 
 Para preparar un anuncio como mensaje, prueba `>ask hazme un evento en #evento diciendo que el torneo TSB empieza el sábado a las 6`.
 
+## Descargar un video de TikTok
+
+Usa `/tiktok` con la opción `enlace` o escribe `>tiktok enlace` para un video público que tengas permiso de descargar. Timmy busca la variante de reproducción sin marca de TikTok de mayor calidad disponible, conserva sus dimensiones y muestra la resolución medida. Si el archivo supera el límite de Discord, busca una variante más pequeña de la fuente. Si no hay una variante adecuada, comparte el enlace oficial de TikTok.
+
+El comando usa el acceso público de TikTok, sin iniciar sesión ni importar cookies. Las marcas que ya forman parte del contenido del video se conservan. La edición de archivos se hace con `/media`.
+
 ## Primeros pasos con la comunidad
 
 1. Como dueño o administrador, escribe `/setup`. Elige **Niveles** para configurar el aviso y preparar los cinco roles al guardar. Los miembros pueden consultar su progreso con `/level`.
@@ -84,7 +90,7 @@ Los ejemplos de diseño están en [DISENO_Y_EMBEDS.md](DISENO_Y_EMBEDS.md). Para
 5. Haz un solo commit con todos los cambios. **Reemplazar únicamente index.js no funciona:** ahora usa los módulos de `src/` y dependencias diferentes.
 6. En Railway conserva `DISCORD_TOKEN` y `GEMINI_API_KEY`. Añade `GUILD_ID` (ID de tu servidor), `GEMINI_MODEL=gemini-3.5-flash-lite`, `PREFIX=>` y `REGISTER_SLASH=true`.
 7. Conecta un volumen al servicio con ruta **`/data`**. Railway inyecta `RAILWAY_VOLUME_MOUNT_PATH`. No montes el volumen sobre `/app`, donde está el código.
-8. Usa **una sola réplica**. Desactiva Serverless/suspensión si estuviera activo. El Dockerfile instala FFmpeg y FFprobe para el audio y Python 3 para los emojis. Para la página de comandos, sigue PAGINA_Y_ACTUALIZACION.md y activa WEB_ENABLED.
+8. Usa **una sola réplica**. Desactiva Serverless/suspensión si estuviera activo. El Dockerfile instala FFmpeg y FFprobe para el audio, Python 3 para los emojis y una versión fijada del binario oficial de `yt-dlp` para TikTok. El comando funciona con las credenciales de Discord que Timmy ya usa. Para la página de comandos, sigue PAGINA_Y_ACTUALIZACION.md y activa WEB_ENABLED.
 9. Comprueba en los logs la conexión de Timmy, la ruta `/data/timmy-v3.json` y el número de comandos registrados con `/`.
 10. Apaga la copia del bot que tengas abierta en tu PC. Prueba `>ping`, `>help`, `/help` y un DM al bot.
 
@@ -219,6 +225,8 @@ npm run doctor
 ```
 
 Copia `.env.example` a `.env`, rellena las variables y ejecuta `npm start`. Si FFmpeg o FFprobe están fuera de PATH, define `FFMPEG_PATH` y `FFPROBE_PATH` en `.env`. Ejecuta una sola instancia de Timmy por token.
+
+Para usar `/tiktok` en PC, instala el binario oficial de `yt-dlp` y apunta `TIKTOK_YTDLP_PATH` a su ruta.
 
 ## Pruebas y límites de la entrega
 
