@@ -14,6 +14,7 @@ const { createVoiceOwnership } = require('./ownership');
 
 const PRODUCTION_APP_ID = '1422829801995243520';
 const SESSION_MS = 90_000;
+const CREATOR_WAIT_MS = 120_000;
 
 function fault(code) {
     return Object.assign(new Error(code), { code });
@@ -31,11 +32,38 @@ function readConfig(env) {
     return { appId, guildId, channelId, token };
 }
 
+function inspectRoom(channel, botId) {
+    const normalVoice = channel?.type === ChannelType.GuildVoice;
+    return {
+        normalVoice,
+        privateRoom: normalVoice && channel.permissionsFor(channel.guild.roles.everyone)?.has(P.ViewChannel) === false,
+        creatorPresent: normalVoice && channel.members.has(CREATOR_ID),
+        otherParticipants: normalVoice ? channel.members.filter(member => member.id !== CREATOR_ID && member.id !== botId).size : 0
+    };
+}
+
 function roomIsAllowed(channel, botId) {
-    return channel?.type === ChannelType.GuildVoice &&
-        channel.permissionsFor(channel.guild.roles.everyone)?.has(P.ViewChannel) === false &&
-        channel.members.has(CREATOR_ID) &&
-        channel.members.every(member => member.id === CREATOR_ID || member.id === botId);
+    const { privateRoom, creatorPresent, otherParticipants } = inspectRoom(channel, botId);
+    return privateRoom && creatorPresent && otherParticipants === 0;
+}
+
+async function waitForRoom(channel, botId, signal, log) {
+    const deadline = performance.now() + CREATOR_WAIT_MS;
+    let lastReported = '';
+    while (true) {
+        signal.throwIfAborted();
+        const room = inspectRoom(channel, botId);
+        const summary = JSON.stringify(room);
+        if (summary !== lastReported) {
+            log({ phase: 'CHANNEL', ...room });
+            lastReported = summary;
+        }
+        if (!room.normalVoice) throw fault('NORMAL_VOICE_CHANNEL_REQUIRED');
+        if (!room.privateRoom) throw fault('PRIVATE_VOICE_CHANNEL_REQUIRED');
+        if (room.creatorPresent && room.otherParticipants === 0) return;
+        if (performance.now() >= deadline) throw fault('CREATOR_ROOM_TIMEOUT');
+        await delay(500, undefined, { signal });
+    }
 }
 
 function daveIsReady(connection) {
@@ -107,7 +135,7 @@ async function run(env = process.env, log = value => console.log(JSON.stringify(
         phase = 'CHANNEL';
         const guild = await client.guilds.fetch(config.guildId);
         const channel = await guild.channels.fetch(config.channelId);
-        if (!roomIsAllowed(channel, client.user.id)) throw fault('CHOOSE_PRIVATE_ROOM_WITH_CREATOR_ONLY');
+        await waitForRoom(channel, client.user.id, abort.signal, log);
         if (!channel.permissionsFor(client.user)?.has([P.ViewChannel, P.Connect, P.Speak, P.SendMessages])) {
             throw fault('CHANNEL_PERMISSIONS');
         }
@@ -229,4 +257,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { readConfig, roomIsAllowed, daveIsReady, hasMicrophoneSignal, makeTone, checkNativeDave };
+module.exports = { readConfig, inspectRoom, roomIsAllowed, waitForRoom, daveIsReady, hasMicrophoneSignal, makeTone, checkNativeDave };

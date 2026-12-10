@@ -6,7 +6,7 @@ const { ChannelType, Collection } = require('discord.js');
 const { VoiceConnectionStatus } = require('@discordjs/voice');
 const OpusScript = require('opusscript');
 const { CREATOR_ID } = require('../src/sensei');
-const { readConfig, roomIsAllowed, daveIsReady, hasMicrophoneSignal, makeTone } = require('../spike/voice-ai/discord');
+const { readConfig, inspectRoom, roomIsAllowed, waitForRoom, daveIsReady, hasMicrophoneSignal, makeTone } = require('../spike/voice-ai/discord');
 
 const bot = '200000000000000001';
 const other = '200000000000000002';
@@ -39,6 +39,23 @@ test('private normal voice channel admits only the creator and the test bot', ()
     assert.equal(roomIsAllowed(room([other, bot]), bot), false);
     assert.equal(roomIsAllowed(room([CREATOR_ID], { everyoneCanSee: true }), bot), false);
     assert.equal(roomIsAllowed(room([CREATOR_ID], { type: ChannelType.GuildStageVoice }), bot), false);
+});
+
+test('waits for the creator and logs room condition counts without Discord IDs', async () => {
+    const candidate = room([other]);
+    const signal = AbortSignal.timeout(2000);
+    const logs = [];
+    const waiting = waitForRoom(candidate, bot, signal, event => logs.push(event));
+    candidate.members.delete(other);
+    candidate.members.set(CREATOR_ID, { id: CREATOR_ID });
+    await waiting;
+    assert.deepEqual(logs, [
+        { phase: 'CHANNEL', normalVoice: true, privateRoom: true, creatorPresent: false, otherParticipants: 1 },
+        { phase: 'CHANNEL', normalVoice: true, privateRoom: true, creatorPresent: true, otherParticipants: 0 }
+    ]);
+    assert.deepEqual(inspectRoom(undefined, bot), { normalVoice: false, privateRoom: false, creatorPresent: false, otherParticipants: 0 });
+    await assert.rejects(waitForRoom(room([], { everyoneCanSee: true }), bot, signal, () => {}),
+        { code: 'PRIVATE_VOICE_CHANNEL_REQUIRED' });
 });
 
 test('a Ready Discord connection needs a nonzero negotiated DAVE protocol and ready encryption session', () => {
