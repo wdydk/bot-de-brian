@@ -183,7 +183,7 @@ async function run(env = process.env, log = value => console.log(JSON.stringify(
     } catch (error) {
         outcome = { phase, result: 'FAIL', code: abort.signal.aborted ? abort.signal.reason.code :
             /^[A-Z_]+$/.test(error?.code ?? '') ? error.code :
-            /^VOICE_PROBE_[A-Z0-9_]+$/.test(error?.message ?? '') ? error.message : 'PROBE_FAILED', packets: received, firstReceivedMs, firstPlayingMs };
+            /^VOICE_(PROBE|DIALOGUE)_[A-Z0-9_]+$/.test(error?.message ?? '') ? error.message : 'PROBE_FAILED', packets: received, firstReceivedMs, firstPlayingMs };
     } finally {
         clearTimeout(timer);
         clearTimeout(loginTimeout);
@@ -206,12 +206,16 @@ async function run(env = process.env, log = value => console.log(JSON.stringify(
 
 if (require.main === module) {
     const command = Promise.resolve().then(() => {
-        const arg = process.argv[2];
+        const mode = process.env.VOICE_SPIKE_MODE;
+        const modeArgs = new Map([['runtime-check', '--runtime-check'], ['init-ledger', '--init-ledger'],
+            ['budget-status', '--budget-status'], ['tone', ''], ['compare', '--compare'], ['conversation', '--conversation']]);
+        if (mode !== undefined && !modeArgs.has(mode)) throw fault('INVALID_PROBE_MODE');
+        const arg = mode !== undefined ? modeArgs.get(mode) : process.argv[2];
         if (arg === '--runtime-check') { console.log(JSON.stringify(checkNativeDave())); return true; }
-        if (arg === '--init-ledger') {
+        if (arg === '--init-ledger' || arg === '--budget-status') {
             const { ledgerPath } = require('./live-discord');
             const { openProbeBudget } = require('./realtime-budget');
-            const ledger = openProbeBudget(ledgerPath(process.env), { initialize: true });
+            const ledger = openProbeBudget(ledgerPath(process.env), { initialize: arg === '--init-ledger' });
             try { console.log(JSON.stringify({ phase: 'BUDGET', ...ledger.totals() })); }
             finally { ledger.close(); }
             return true;

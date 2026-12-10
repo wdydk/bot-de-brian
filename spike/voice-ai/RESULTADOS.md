@@ -55,3 +55,27 @@ unset OPENAI_API_KEY
 ```
 
 Usar `--measure` para métricas sin reproducción. `--status` consulta el registro sin conexión a OpenAI. Confirmar la voz recibida y valorar dicción y naturalidad de ambas con el mismo texto. Los logs incluyen tiempos, tokens y coste estimado. La medición de almacenamiento con sesiones reales todavía está pendiente.
+
+## Continuación de la etapa 1
+
+El servicio temporal cuenta con un volumen de 100 MB en `/data`, autorizado para conservar el registro acumulado entre despliegues. Los modos de conversación y comparación validan el proyecto, entorno y servicio exactos de `content-solace`, además de exigir ese montaje. El ledger se inicializa una sola vez y bloquea cada llamada sin reserva. El tope acumulado de $1 sigue incluido en los $20 mensuales de voz.
+
+### Preparación del bot temporal
+
+1. Crea una aplicación en el [Portal de desarrolladores de Discord](https://discord.com/developers/applications). Copia el **Application ID** desde **General Information**. Genera el token en **Bot** y guárdalo directamente como secreto de Railway.
+2. Instala el bot en un servidor de pruebas mediante **Guild Install**, con los scopes `bot` y `applications.commands`. En un canal de voz normal, deniega **Ver canal** a `@everyone`. Permite que entre la cuenta creadora. Concede al bot **Ver canal**, **Conectar**, **Hablar** y **Enviar mensajes**.
+3. Activa **Modo desarrollador** en Discord → Ajustes → Avanzado y copia los ID del servidor y del canal. Configura las variables en el [servicio temporal](https://railway.com/project/ef724dec-f708-42cd-bfb2-e130b9057705/service/67846a42-bd73-450e-8805-5ba9d53fab9e). Usa `VOICE_SPIKE_DISCORD_TOKEN` (secreto), `VOICE_SPIKE_APP_ID`, `VOICE_SPIKE_GUILD_ID` y `VOICE_SPIKE_CHANNEL_ID`. Para Realtime añade la clave existente como secreto `OPENAI_API_KEY`. Comunica solo que las variables quedaron listas.
+4. Ejecuta `node spike/voice-ai/discord.js --init-ledger` una vez para iniciar el ledger vacío del laboratorio. Con el creador en el canal y `VOICE_SPIKE_ENABLE=true`, ejecuta `node spike/voice-ai/discord.js` para la prueba DAVE sin coste de API. Confirma señal de micrófono y que se oye el tono en cada dispositivo.
+5. Ejecuta `node spike/voice-ai/discord.js --compare` para escuchar Cedar y Echo en Discord con la misma frase. Registra la preferencia de oído. El bot mide el tiempo hasta el primer audio, duración de la muestra, tokens y coste estimado.
+6. Ejecuta `node spike/voice-ai/discord.js --conversation` y pulsa **Activar Timmy**. Espera el aviso de escucha. Haz una pregunta breve y vuelve a hablar mientras Timmy responde. Verifica que el audio se detiene y que el siguiente turno responde a tu intervención. Opcionalmente prueba `VOICE_SPIKE_WAKE_ENABLED=true` y di «Oye, Timmy». Espera el aviso antes de dictar la pregunta. La frase sigue siendo experimental y el botón está disponible como alternativa.
+
+En Railway, el operador puede seleccionar la misma prueba con `VOICE_SPIKE_MODE` usando `init-ledger`, `budget-status`, `tone`, `compare` o `conversation`. Fuera de una prueba coordinada, `runtime-check` mantiene el servicio en un chequeo de dependencias de una sola ejecución.
+
+El modo de conversación abre Realtime solo después de la activación. La prueba acota la sesión a tres turnos y 45 segundos, sin transcripción auxiliar. Perder una respuesta final conserva su reserva como uso pendiente. El contenedor descarta el audio al terminar. En caso de interrupción se detiene el reproductor, se vacía la cola y se informa a Realtime del tiempo de audio que salió del reproductor. Los tiempos del reproductor no sustituyen la confirmación de oído desde Discord.
+
+### Resultados de la continuación
+
+- **Exitosas.** Pasaron las 546 pruebas de Node, incluidas 34 de voz. Las pruebas del botón rechazan a terceros y a mensajes caducados. Las simulaciones de Realtime verifican el corte, el truncado, el descarte de audio tardío y la liquidación tras cancelar. Pasaron cuatro pruebas de Python del detector.
+- **Activación experimental.** En el corpus independiente de 481 muestras sintéticas, los falsos positivos bajaron de 158 a 26 entre 385 negativos al comparar ambas variantes al final del habla. Los aciertos bajaron de 85 a 63 entre 96 activaciones. La demora p95 tras la frase fue de 1,44 s, con 85 ms de CPU por entrada y un pico de 133 MiB. El botón queda como método predeterminado. [Datos y reproducción](wake-notes.md)
+- **Runtime en Railway.** La imagen del commit `be3d651` compiló en `iad` con Vosk, el modelo español validado por SHA-256 y las dependencias Node. El proceso Python emitió `ready` durante la construcción. El despliegue aislado completó el chequeo DAVE sin conectarse a Discord.
+- **Pendientes.** Recepción y reproducción reales en Discord desde ambos dispositivos, autenticación y comparación Cedar/Echo en OpenAI, e interrupción audible en una conversación. Las pruebas automatizadas usaron simulaciones. Gasto efectivo de API en esta revisión: **$0.00**.

@@ -2,6 +2,7 @@
 """Exercise the local wake probe against synthetic Spanish PCM in memory."""
 
 import argparse
+from contextlib import ExitStack
 import json
 import os
 import statistics
@@ -34,6 +35,33 @@ NEGATIVES = (
     'Timmy, ven aquí.',
     '¿Qué quieres hacer esta tarde?',
 )
+HOLDOUT_VOICES = ('es_AR-daniela-high', 'es_MX-claude-high', 'es_ES-sharvard-medium')
+HOLDOUT_SPEEDS = (0.92, 1.19)
+HOLDOUT_POSITIVES = (
+    ('¡Oye Timmy!', ''),
+    ('Oye, Timi.', '¿Cuál es tu misión?'),
+    ('Oye Timmy.', '¿Entiendes?'),
+    ('Oye Timi', 'Vamos a probar el audio.'),
+)
+HOLDOUT_NEGATIVES = (
+    'Oye, Dini.',
+    'Oye, Jaime.',
+    'Oye, dime qué hora es.',
+    'Oye, ti.',
+    'Oye, sí.',
+    'Oye, Thiago.',
+    'Oye, Kimmi.',
+    'Oye, Milo.',
+    '¿Oye mi voz?',
+    'Pásame el audio, Timmy.',
+    'Hola, Timmy, qué tal.',
+    'Oye, Timber.',
+    'Hoy Timmy se queda aquí.',
+    '¿Fue Timmy?',
+    'Oye, oye.',
+    '¿Qué dijo antes? Dijo oye Timmy.',
+)
+HOLDOUT_CONDITIONS = ('clean', 'snr20', 'snr10', 'phone')
 
 
 def synthetic(voice, phrase, speed):
@@ -55,6 +83,12 @@ def synthetic(voice, phrase, speed):
 
 def frames(speech, condition, rng):
     padded = np.pad(speech * 0.65, (RATE // 5, RATE * 3 // 2))
+    if condition == 'phone':
+        spectrum = np.fft.rfft(padded)
+        spectrum[(np.fft.rfftfreq(len(padded), 1 / RATE) < 300) |
+                 (np.fft.rfftfreq(len(padded), 1 / RATE) > 3_400)] = 0
+        padded = np.fft.irfft(spectrum, n=len(padded))
+        condition = 'snr20'
     if condition != 'clean':
         speech_rms = np.sqrt(np.mean(np.square(speech * 0.65)))
         noise_rms = speech_rms * 10 ** (-int(condition[3:]) / 20)
@@ -66,7 +100,7 @@ def percentile(items, quantile):
     return round(float(np.percentile(items, quantile)), 1) if items else None
 
 
-def summarize(rows, model_info):
+def summarize(rows, model_info, conditions=NOISE_LEVELS):
     report = {**model_info, 'fixtures': len(rows)}
     report['probe'] = {
         'cpu_p50_ms': percentile([row['cpu_ms'] for row in rows], 50),
@@ -77,7 +111,7 @@ def summarize(rows, model_info):
     }
     for mode in ('partial_ms', 'final_ms'):
         by_condition = {}
-        for group in ('all', *NOISE_LEVELS, 'silence'):
+        for group in ('all', *conditions, 'silence'):
             matches = [row for row in rows if group == 'all' or row['condition'] == group]
             positives = [row for row in matches if row['expected']]
             negatives = [row for row in matches if not row['expected']]
@@ -99,30 +133,43 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--model', required=True, type=Path)
     parser.add_argument('--voices', required=True, type=Path)
-    parser.add_argument('--detector', choices=('restricted', 'contrast', 'free', 'whisper'), default='restricted')
+    parser.add_argument('--detector', action='append',
+                        choices=('restricted', 'contrast', 'free', 'whisper', 'verified'))
+    parser.add_argument('--corpus', choices=('original', 'holdout'), default='original')
     args = parser.parse_args()
-    rows = []
-    rng = np.random.default_rng(411)
-    worker_name = 'wake_whisper.py' if args.detector == 'whisper' else 'wake.py'
-    command = [sys.executable, '-B', str(Path(__file__).with_name(worker_name)), str(args.model)]
-    if args.detector != 'whisper':
-        command += ['--grammar', args.detector]
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
-        model_info = json.loads(worker.stdout.readline())
+    detectors = tuple(dict.fromkeys(args.detector or ['restricted']))
+    holdout = args.corpus == 'holdout'
+    rng = np.random.default_rng(1015 if holdout else 411)
+    voices = HOLDOUT_VOICES if holdout else VOICE_NAMES
+    speeds = HOLDOUT_SPEEDS if holdout else SPEEDS
+    positives = HOLDOUT_POSITIVES if holdout else POSITIVES
+    negatives = HOLDOUT_NEGATIVES if holdout else NEGATIVES
+    conditions = HOLDOUT_CONDITIONS if holdout else NOISE_LEVELS
+    with ExitStack() as stack:
+        workers = {}
+        for detector in detectors:
+            worker_name = 'wake_whisper.py' if detector == 'whisper' else 'wake.py'
+            command = [sys.executable, '-B', str(Path(__file__).with_name(worker_name)), str(args.model)]
+            if detector != 'whisper':
+                command += ['--grammar', detector]
+            worker = stack.enter_context(subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+            workers[detector] = (worker, json.loads(worker.stdout.readline()), [])
 
         def run(pcm, condition, wake_end_ms=None):
-            worker.stdin.write(struct.pack('<I', len(pcm)))
-            worker.stdin.write(pcm)
-            worker.stdin.flush()
-            rows.append({
-                **json.loads(worker.stdout.readline()), 'condition': condition,
-                'expected': wake_end_ms is not None, 'wake_end_ms': wake_end_ms,
-            })
+            for worker, _, _ in workers.values():
+                worker.stdin.write(struct.pack('<I', len(pcm)))
+                worker.stdin.write(pcm)
+                worker.stdin.flush()
+            for worker, _, rows in workers.values():
+                rows.append({
+                    **json.loads(worker.stdout.readline()), 'condition': condition,
+                    'expected': wake_end_ms is not None, 'wake_end_ms': wake_end_ms,
+                })
 
-        for name in VOICE_NAMES:
+        for name in voices:
             voice = PiperVoice.load(args.voices / f'{name}.onnx')
-            for speed in SPEEDS:
-                for phrase, continuation in POSITIVES:
+            for speed in speeds:
+                for phrase, continuation in positives:
                     keyword = synthetic(voice, phrase, speed)
                     delay_origin_ms = 200 + len(keyword) / RATE * 1000
                     speech = keyword
@@ -130,17 +177,22 @@ def main():
                         speech = np.concatenate([
                             keyword, np.zeros(RATE // 10), synthetic(voice, continuation, speed),
                         ])
-                    for condition in NOISE_LEVELS:
+                    for condition in conditions:
                         run(frames(speech, condition, rng), condition, delay_origin_ms)
-                for phrase in NEGATIVES:
+                for phrase in negatives:
                     speech = synthetic(voice, phrase, speed)
-                    for condition in NOISE_LEVELS:
+                    for condition in conditions:
                         run(frames(speech, condition, rng), condition)
         run(bytes(RATE * 2 * 3), 'silence')
-        worker.stdin.close()
-        if worker.wait(timeout=15):
-            raise RuntimeError('Wake probe process failed')
-    print(json.dumps(summarize(rows, model_info), indent=2))
+        for worker, _, _ in workers.values():
+            worker.stdin.close()
+            if worker.wait(timeout=15):
+                raise RuntimeError('Wake probe process failed')
+    reports = {
+        detector: summarize(rows, model_info, conditions)
+        for detector, (_, model_info, rows) in workers.items()
+    }
+    print(json.dumps(next(iter(reports.values())) if len(reports) == 1 else reports, indent=2))
 
 
 if __name__ == '__main__':
