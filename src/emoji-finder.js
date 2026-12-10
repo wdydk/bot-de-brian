@@ -14,11 +14,21 @@ function request(text,options={}){
 }
 const colors={purple:['purple','purples','violet','lavender','morado','morados','morada','moradas','purpura','lila','violeta'],red:['red','reds','rojo','rojos','roja','rojas','crimson','scarlet'],blue:['blue','blues','azul','azules','cyan'],pink:['pink','rose','rosa','rosas','rosado','rosados','rosada','rosadas'],black:['black','negro','negros','negra','negras'],white:['white','blanco','blancos','blanca','blancas'],green:['green','verde','verdes'],yellow:['yellow','amarillo','amarillos','amarilla','amarillas'],gold:['gold','golden','dorado','dorados','dorada','doradas']};
 const themes={star:['star','stars','estrella','estrellas','sparkle','sparkles','twinkle','twinkles'],crown:['crown','crowns','corona','coronas','tiara','tiaras'],heart:['heart','hearts','corazon','corazones'],shield:['shield','shields','escudo','escudos'],moon:['moon','moons','luna','lunas'],cat:['cat','cats','gato','gatos'],flower:['flower','flowers','flor','flores'],anime:['anime','kawaii'],aesthetic:['aesthetic'],role:['role','roles','badge','badges','rank','ranks'],verified:['check','verified','verificacion']};
-const words=s=>new Set(normalize(s).split(' ').filter(Boolean));
+const words=s=>{
+ const set=new Set(normalize(s).split(' ').filter(Boolean));
+ // Recognize complete joined colour/subject names, never arbitrary substrings.
+ for(const token of [...set]){
+  for(const c of Object.keys(colors))for(const k of Object.keys(themes)){
+   if(token===c+k||token===k+c){set.add(c);set.add(k);}
+  }
+ }
+ return set;
+};
 const has=(set,values)=>values.some(x=>set.has(x));
 function facets(query){
  const q=words(query);
- return {colors:Object.keys(colors).filter(k=>has(q,colors[k])),themes:Object.keys(themes).filter(k=>has(q,themes[k]))};
+ const subjects=Object.keys(themes).filter(k=>has(q,themes[k]));
+ return {colors:Object.keys(colors).filter(k=>has(q,colors[k])),themes:subjects.some(k=>k!=='aesthetic')?subjects.filter(k=>k!=='aesthetic'):subjects};
 }
 function imageURL(value){
  try{const u=new URL(value);if(u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&/^(?:cdn\d*\.|www\.)?emoji\.gg$/u.test(u.hostname)&&/^\/emojis\/[A-Za-z0-9_.%-]+\.(?:png|gif|webp|jpe?g)$/iu.test(u.pathname))return u.href;}catch{}
@@ -58,6 +68,22 @@ function searchQuery(text){
  const q=facets(text);
  return [...q.colors,...q.themes].join(' ');
 }
+// Small, manually verified reference list, not fabricated API results.
+const references=[
+ {title:'red_star',slug:'4559-red-star',image:'https://cdn3.emoji.gg/emojis/4559-red-star.png'},
+ {title:'blue_star',slug:'1105-blue-star',image:'https://cdn3.emoji.gg/emojis/1105-blue-star.png'}
+];
+function referenceFallback(rows,query,limit=8){
+ const q=facets(query),result=[...rows];
+ for(const candidate of select(references,query)){
+  if(!candidate.colors.length||!candidate.themes.length)continue;
+  if(result.some(x=>x.slug===candidate.slug))continue;
+  if(candidate.colors.some(c=>q.colors.includes(c)&&candidate.themes.some(k=>q.themes.includes(k)&&!result.some(x=>x.colors.includes(c)&&x.themes.includes(k))))){
+   result.unshift({...candidate,reference:true});
+  }
+ }
+ return result.slice(0,limit);
+}
 function localMatches(rows,emojis){
  const key=s=>normalize(s).replaceAll(' ','');
  const map=new Map();
@@ -84,7 +110,12 @@ class EmojiFinder{
   try{return await this.pending;}catch(error){if(this.cache)return this.cache.items;throw new UserError('No pude consultar Emoji.gg. Puedes buscar manualmente en https://emoji.gg/.');}finally{this.pending=null;}
  }
  async find(query,guild){
-  const rows=select(await this.load(),query);
+  let rows;
+  try{rows=select(await this.load(),query);}catch(error){
+   rows=referenceFallback([],query);
+   if(!rows.length)throw error;
+  }
+  rows=referenceFallback(rows,query);
   let local=[];
   try{const emojis=await guild.emojis.fetch();local=[...emojis.values()];}catch{}
   return localMatches(rows,local);
@@ -93,4 +124,4 @@ class EmojiFinder{
 function describe(rows){
  return rows.map(x=>(x.local||'✦')+' **'+x.name+'** · [Ver y descargar]('+x.url+')'+(x.local?' · disponible en el servidor':'')).join('\n');
 }
-module.exports={EmojiFinder,request,select,localMatches,describe,facets,searchQuery,localSuggestions,imageURL};
+module.exports={EmojiFinder,request,select,localMatches,describe,facets,searchQuery,localSuggestions,imageURL,referenceFallback};

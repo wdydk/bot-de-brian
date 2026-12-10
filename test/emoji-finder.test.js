@@ -31,3 +31,17 @@ test('color and subject must both match, never star inside stare',()=>{
  assert.equal(select(data,'verdes estrellas').length,0);
  assert.equal(require('../src/emoji-finder').imageURL('https://evil.invalid/emojis/a.png'),null);
 });
+
+test('aesthetic style does not replace subject, joined names match and references cover missing colors',async()=>{
+ const {searchQuery,referenceFallback}=require('../src/emoji-finder');
+ assert.equal(searchQuery('embed aesthetic con estrellas rojas y azules'),'red blue star');
+ const found=select([{title:'redstar',slug:'100-redstar'},{title:'redstare',slug:'101-redstare'},{title:'blue_aesthetic',slug:'102-blue-aesthetic'}],'red blue star');
+ assert.deepEqual(found.map(x=>x.name),['redstar']);
+ const refs=referenceFallback(found,'red blue star');
+ assert.ok(refs.some(x=>x.name==='blue_star'&&x.reference&&x.url==='https://emoji.gg/emoji/1105-blue-star'));
+ const guild={emojis:{fetch:async()=>new Map()}};
+ const finder=new EmojiFinder(async()=>new Response('[]'));
+ const rows=await finder.find('red blue star',guild);
+ assert.equal(rows.length,2);assert.ok(rows.every(x=>x.reference));
+ assert.equal(referenceFallback([],'green crown').length,0);
+});
