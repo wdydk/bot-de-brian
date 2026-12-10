@@ -18,9 +18,13 @@ const config = {
 
 function room(ids, { everyoneCanSee = false, type = ChannelType.GuildVoice } = {}) {
     return {
-        type, guild: { roles: { everyone: {} } },
-        permissionsFor: () => ({ has: () => everyoneCanSee }),
-        members: new Collection(ids.map(id => [id, { id }]))
+        id: config.VOICE_SPIKE_CHANNEL_ID,
+        type,
+        guild: {
+            roles: { everyone: {} },
+            voiceStates: { cache: new Collection(ids.map(id => [id, { id, channelId: config.VOICE_SPIKE_CHANNEL_ID }])) }
+        },
+        permissionsFor: () => ({ has: () => everyoneCanSee })
     };
 }
 
@@ -46,8 +50,8 @@ test('waits for the creator and logs room condition counts without Discord IDs',
     const signal = AbortSignal.timeout(2000);
     const logs = [];
     const waiting = waitForRoom(candidate, bot, signal, event => logs.push(event));
-    candidate.members.delete(other);
-    candidate.members.set(CREATOR_ID, { id: CREATOR_ID });
+    candidate.guild.voiceStates.cache.set(other, { id: other, channelId: 'different-channel' });
+    candidate.guild.voiceStates.cache.set(CREATOR_ID, { id: CREATOR_ID, channelId: candidate.id });
     await waiting;
     assert.deepEqual(logs, [
         { phase: 'CHANNEL', normalVoice: true, privateRoom: true, creatorPresent: false, otherParticipants: 1 },

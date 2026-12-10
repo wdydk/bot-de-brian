@@ -34,11 +34,14 @@ function readConfig(env) {
 
 function inspectRoom(channel, botId) {
     const normalVoice = channel?.type === ChannelType.GuildVoice;
+    const occupants = normalVoice
+        ? channel.guild.voiceStates.cache.filter(state => state.channelId === channel.id)
+        : null;
     return {
         normalVoice,
         privateRoom: normalVoice && channel.permissionsFor(channel.guild.roles.everyone)?.has(P.ViewChannel) === false,
-        creatorPresent: normalVoice && channel.members.has(CREATOR_ID),
-        otherParticipants: normalVoice ? channel.members.filter(member => member.id !== CREATOR_ID && member.id !== botId).size : 0
+        creatorPresent: occupants?.has(CREATOR_ID) ?? false,
+        otherParticipants: occupants?.filter(state => state.id !== CREATOR_ID && state.id !== botId).size ?? 0
     };
 }
 
