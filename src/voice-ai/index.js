@@ -5,19 +5,16 @@ const { createVoiceOwnership } = require('./ownership');
 const { openVoiceBudget } = require('./budget');
 const { createVoiceSessions } = require('./session');
 const { createVoiceCommands, definition, registerPilotCommand } = require('./commands');
+const { createVoicePolicy, requireCreator } = require('./policy');
 
-const SNOWFLAKE = /^\d{17,20}$/;
 const LAB_PROJECT_ID = 'ef724dec-f708-42cd-bfb2-e130b9057705';
 
 function readPilot(env, storeDirectory) {
-    const guildId = env.VOICE_AI_GUILD_ID;
-    const channelId = env.VOICE_AI_CHANNEL_ID;
-    if (env.VOICE_AI_ENABLED !== 'true' || !SNOWFLAKE.test(guildId || '') || !SNOWFLAKE.test(channelId || '')) return null;
+    if (env.VOICE_AI_ENABLED !== 'true') return null;
     const onRailway = Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID);
     const ledgerDirectory = onRailway ? env.RAILWAY_VOLUME_MOUNT_PATH : env.VOICE_AI_LEDGER_DIR || storeDirectory;
     const wakeModel = env.VOICE_AI_WAKE_MODEL;
     return {
-        guildId, channelId,
         ledgerDirectory: ledgerDirectory && (!onRailway || path.isAbsolute(ledgerDirectory)) ? path.resolve(ledgerDirectory) : null,
         testing: env.RAILWAY_PROJECT_ID === LAB_PROJECT_ID || env.VOICE_AI_TESTING !== 'false',
         wakeConfig: wakeModel && path.isAbsolute(wakeModel) ? { model: wakeModel, python: env.VOICE_AI_WAKE_PYTHON } : null
@@ -40,30 +37,73 @@ function voiceLog(event) {
     if (Object.keys(safe).length) console.info('[VOICE AI]', JSON.stringify(safe));
 }
 
-function createVoiceAi({ client, store, env = process.env }) {
+function createVoiceAi({ client, store, env = process.env, guildAllowed = () => true }) {
     const pilot = readPilot(env, store.directory);
+    const policy = createVoicePolicy({ store, client, enabled: Boolean(pilot), guildAllowed });
     let budget;
     if (pilot?.ledgerDirectory) {
-        try { budget = openVoiceBudget(pilot.ledgerDirectory, { testing: pilot.testing }); }
+        try { budget = openVoiceBudget(pilot.ledgerDirectory, { testing: pilot.testing,
+            getGuildLimitUsd: id => policy.getPolicy(id).limitUsd }); }
         catch (error) { console.warn('[VOICE AI]', logCode(error, 'VOICE_LEDGER_UNAVAILABLE')); }
     } else if (pilot) console.warn('[VOICE AI]', 'VOICE_PERSISTENT_DIRECTORY_REQUIRED');
     const key = env.OPENAI_API_KEY?.trim();
     const ownership = pilot && budget && key ? createVoiceOwnership() : null;
     const sessions = ownership ? createVoiceSessions({ client, ownership, ledger: budget, key,
-        guildId: pilot.guildId, channelId: pilot.channelId, trial: pilot.testing, wakeConfig: pilot.wakeConfig, log: voiceLog }) : null;
-    const commands = createVoiceCommands({ pilot, store, sessions, budget, ownership });
+        trial: pilot.testing, wakeConfig: pilot.wakeConfig, policy, log: voiceLog }) : null;
+    const commands = createVoiceCommands({ policy, store, sessions, budget, ownership, wakeAvailable: Boolean(pilot?.wakeConfig) });
+
+    const offersCommand = id => Boolean(pilot) && guildAllowed(id) && policy.getPolicy(id).mode !== 'disabled';
+    async function registerGuild(id, syncedGuild) {
+        if (!offersCommand(id) || env.REGISTER_SLASH === 'false') return;
+        await registerPilotCommand(client, id, syncedGuild);
+    }
+
+    const control = {
+        enabled: Boolean(sessions), wakeAvailable: Boolean(pilot?.wakeConfig),
+        getPolicy: policy.getPolicy,
+        isEmergency: policy.isEmergency,
+        async setPolicy(actorId, guildId, draft, verifyCurrent) {
+            const saved = await policy.setPolicy(actorId, guildId, draft, verifyCurrent);
+            await sessions?.onPolicyChanged(guildId);
+            try { await registerGuild(guildId); }
+            catch (error) { console.warn('[VOICE AI]', logCode(error, 'VOICE_COMMAND_REGISTRATION_FAILED')); }
+            return saved;
+        },
+        async setEmergency(actorId, active) {
+            requireCreator(actorId);
+            try { return policy.setEmergency(actorId, active); }
+            finally { await sessions?.onPolicyChanged(); }
+        },
+        activeSessions() { return (sessions?.list() || []).map(session => ({ ...session, participantCount: session.participants.length })); },
+        usage: guildId => budget?.guildUsage(guildId) || null,
+        summary: () => budget?.totals() || null,
+        async disconnect(actorId, guildId) {
+            requireCreator(actorId);
+            return await sessions?.forceLeave(guildId) || false;
+        }
+    };
 
     return {
-        guildId: pilot?.guildId,
-        musicOptions: ownership ? { voiceOwnership: ownership, voiceGuildId: pilot.guildId } : undefined,
+        control,
+        musicOptions: ownership ? { voiceOwnership: ownership } : undefined,
         sessions,
         handle: commands.handle,
-        register: standardGuildId => registerPilotCommand(client, pilot?.guildId, standardGuildId),
-        guildCommands(guildId, commands) { return pilot?.guildId === guildId ? [...commands, definition] : commands; },
+        registerGuild,
+        async register(syncedGuild) {
+            if (!pilot) return;
+            for (const id of client.guilds.cache.keys()) {
+                try { await registerGuild(id, syncedGuild); }
+                catch (error) { console.warn('[VOICE AI]', logCode(error, 'VOICE_COMMAND_REGISTRATION_FAILED')); }
+            }
+        },
+        guildCommands(guildId, commands) { return offersCommand(guildId) ? [...commands, definition] : commands; },
         onVoiceStateUpdate(old, next) {
             ownership?.observeBotVoiceState(old, next);
             return sessions?.onVoiceStateUpdate(old, next);
         },
+        onMemberUpdate(old, next) { return sessions?.onMemberUpdate(old, next); },
+        onRoleDelete(role) { return sessions?.onRoleDelete(role); },
+        onPolicyChanged(guildId) { return sessions?.onPolicyChanged(guildId); },
         onNoticeRemoved(message) { return sessions?.onNoticeRemoved(message); },
         onChannelChanged(old, next) { return sessions?.onChannelChanged(old, next); },
         async onGuildDelete(guild) {

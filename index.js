@@ -104,7 +104,7 @@ function buildBot({ store, client, ai } = {}) {
     const bulkRoles = new BulkRoles(store);
     const moderationChats = new ExpiringCache(5 * 60000, 1000);
     const replyCooldown = new ExpiringCache(5000, 5000);
-    const voiceAi = createVoiceAi({ client, store });
+    const voiceAi = createVoiceAi({ client, store, guildAllowed: id => !ownerControl.blocked(id) });
     const music = new Music(client, store, voiceAi.musicOptions);
     function voiceEvent(action) {
         const report = error => console.warn('[VOICE AI]', voiceErrorCode(error, 'VOICE_EVENT_FAILED'));
@@ -113,6 +113,10 @@ function buildBot({ store, client, ai } = {}) {
     }
     if (voiceAi.sessions) {
         client.on('voiceStateUpdate', (old, next) => voiceEvent(() => voiceAi.onVoiceStateUpdate(old, next)));
+        client.on('guildMemberUpdate', (old, member) => voiceEvent(() => voiceAi.onMemberUpdate(old, member)));
+        client.on('guildMemberRemove', member => voiceEvent(() => voiceAi.onMemberUpdate(member, null)));
+        client.on('roleDelete', role => voiceEvent(() => voiceAi.onRoleDelete(role)));
+        client.on('guildUnavailable', guild => voiceEvent(() => voiceAi.onPolicyChanged(guild.id)));
         client.on('messageDelete', message => voiceEvent(() => voiceAi.onNoticeRemoved(message)));
         client.on('messageDeleteBulk', messages => {
             for (const message of messages.values()) voiceEvent(() => voiceAi.onNoticeRemoved(message));
@@ -1794,7 +1798,7 @@ function buildBot({ store, client, ai } = {}) {
             if(await ownerControl.joined(guild))return;
             if(ownerControl.blocked(guild.id))return; // retry on next startup; do not provision a blocked guild
             store.guild(guild.id); store.save();
-            if (guild.id === voiceAi.guildId && process.env.REGISTER_SLASH !== 'false') voiceEvent(() => voiceAi.register());
+            if (process.env.REGISTER_SLASH !== 'false') voiceEvent(() => voiceAi.registerGuild(guild.id));
             console.log(`[SERVIDOR] Configuración independiente lista: ${guild.id}`);
         }catch(e){console.warn('[OWNER JOIN]',e.code||e.name);}
     });
@@ -1908,10 +1912,7 @@ function buildBot({ store, client, ai } = {}) {
                 }
                 console.log(`✅ ${globalRegistered.size ?? slash.length}/${slash.length} comandos / registrados (incluye /tsb torneo y selectores nativos).`);
             } catch (error) { console.error('[SLASH] Revisa GUILD_ID e invitación con applications.commands:', error.message); }
-            if (voiceAi.guildId && !ownerControl.blocked(voiceAi.guildId)) {
-                try { await voiceAi.register(refreshedGuildId); }
-                catch (error) { console.warn('[VOICE AI]', voiceErrorCode(error, 'VOICE_COMMAND_REGISTRATION_FAILED')); }
-            }
+            await voiceAi.register(refreshedGuildId);
         }
         officialRuntime.start();
         // Retry a failed automatic departure without requiring a restart.
@@ -1941,7 +1942,7 @@ function buildBot({ store, client, ai } = {}) {
     async function startWeb() {
         if (process.env.WEB_ENABLED !== 'true' || webServer) return;
         const { createWeb } = require('./src/web');
-        webServer = createWeb({ client, store, definitions, slashDefinitions:slashDefinitions(), rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog: music.catalog, tickets, log, ownerControl, analytics });
+        webServer = createWeb({ client, store, definitions, slashDefinitions:slashDefinitions(), rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog: music.catalog, tickets, log, ownerControl, voiceControl: voiceAi.control, analytics });
         const port = Number(process.env.PORT || 8080);
         await webServer.listen(port);
         console.log(`[WEB] Página de comandos escuchando en ${port}.`);

@@ -11,7 +11,7 @@ const { createVoiceOwnership } = require('../src/voice-ai/ownership');
 const BOT = 'test-bot';
 let nextGuild = 0;
 
-function fixture(t) {
+function fixture(t, { allGuilds = false } = {}) {
     const guildId = `voice-music-${++nextGuild}`;
     const text = { id: 'text', permissionsFor: () => ({ has: () => true }), send: async () => {} };
     const voice = { id: 'voice', type: 2, permissionsFor: () => ({ has: () => true }) };
@@ -45,7 +45,8 @@ function fixture(t) {
         }
     };
     const guard = createVoiceOwnership();
-    const music = new Music({ user: { id: BOT } }, { guild: () => config }, { voiceOwnership: guard, voiceGuildId: guildId });
+    const voiceOptions = { voiceOwnership: guard, ...(allGuilds ? {} : { voiceGuildId: guildId }) };
+    const music = new Music({ user: { id: BOT } }, { guild: () => config }, voiceOptions);
     music.lavaCatalog = false;
     t.after(() => { music.guildDeleted(guildId); guard.forgetGuild(guildId); music.closeAll(); });
     return {
@@ -69,6 +70,45 @@ test('an AI lease prevents music, Lavalink and the radio from creating a second 
     assert.deepEqual(f.payloads, []);
     assert.equal(f.callbacks, undefined);
     assert.equal(f.guard.status(f.guildId).mode, 'voice-ai');
+});
+
+test('server policy changes cannot bypass the shared adapter in any guild or disturb another guild', async t => {
+    const first = fixture(t, { allGuilds: true });
+    const second = fixture(t);
+    t.after(() => {
+        first.music.guildDeleted(second.guildId);
+        first.guard.forgetGuild(second.guildId);
+    });
+    const voiceInSecond = () => first.guard.acquire({
+        guildId: second.guildId, channelId: second.voice.id, mode: 'voice-ai', botId: BOT
+    });
+    // A guild may enable voice while music is active. Music already owns the adapter.
+    const playing = await first.music.join(second.ctx);
+    assert.equal(first.guard.status(second.guildId).mode, 'music');
+    assert.equal(voiceInSecond(), null);
+    assert.ok(first.acquire());
+    await assert.rejects(first.music.join(first.ctx), /conexión de voz está ocupada/);
+    assert.deepEqual(first.payloads, []);
+    assert.deepEqual(second.payloads, [second.voice.id]);
+
+    const releasing = first.music._destroy(playing);
+    assert.equal(voiceInSecond(), null);
+    first.guard.observeBotVoiceState({ channelId: second.voice.id }, { guild: second.guild, id: BOT, channelId: null });
+    assert.equal(await releasing, true);
+    const secondLease = voiceInSecond();
+    assert.ok(secondLease);
+    assert.equal(first.guard.status(first.guildId).mode, 'voice-ai');
+    // Disabling voice while Discord is still closing cannot let the radio replace the adapter.
+    first.guard.beginClose(secondLease);
+    first.guard.confirmBackendClosed(secondLease);
+    first.config.officialRuntime = { voice: { channel: second.voice.id, text: second.text.id, owner: second.ctx.user.id } };
+    await first.music.ensureOfficialVoice(second.guild, first.config.officialRuntime.voice);
+    assert.deepEqual(second.payloads, [second.voice.id, null]);
+    first.guard.observeBotVoiceState({ channelId: second.voice.id }, { guild: second.guild, id: BOT, channelId: null });
+    await first.music.ensureOfficialVoice(second.guild, first.config.officialRuntime.voice);
+    assert.equal(first.guard.status(second.guildId).mode, 'radio');
+    assert.equal(first.guard.status(first.guildId).mode, 'voice-ai');
+    first.music.guildDeleted(second.guildId);
 });
 
 test('direct music retains ownership until its Discord exit and ignores stale callbacks', async t => {

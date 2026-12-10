@@ -86,10 +86,11 @@ test('pilot initializes Echo with its sensei, Spanish fallback and session conte
     const configuration = state.peer.matching('session.update')[0].session;
     assert.equal(DEFAULT_VOICE, 'echo');
     assert.equal(configuration.audio.output.voice, DEFAULT_VOICE);
-    assert.match(configuration.instructions, /Genos/u);
-    assert.match(configuration.instructions, /Brian es tu creador y tu sensei/u);
+    assert.match(configuration.instructions, /L de Death Note/u);
+    assert.match(configuration.instructions, /Brian, tu creador y sensei/u);
+    assert.match(configuration.instructions, /hechos comprobados, hipótesis y suposiciones/u);
     assert.match(configuration.instructions, /Empieza en español/u);
-    assert.match(configuration.instructions, /adapta tu manera de hablar a su idioma/u);
+    assert.match(configuration.instructions, /adapta tu manera de hablar al idioma de tu interlocutor/u);
     assert.equal(configuration.truncation.token_limits.post_instructions, 5_000);
     assert.equal(configuration.audio.input.transcription, undefined);
     assert.equal(configuration.tracing, null);
@@ -110,7 +111,16 @@ test('starts in the selected language while adapting to the sensei', async t => 
     await open({ locale: 'pt', voice: 'cedar' });
     const configuration = state.peer.matching('session.update')[0].session;
     assert.equal(configuration.audio.output.voice, 'cedar');
-    assert.match(configuration.instructions, /portugués.*hasta que el sensei hable o pida otro idioma/u);
+    assert.match(configuration.instructions, /portugués.*hasta que tu interlocutor hable o pida otro idioma/u);
+});
+
+test('guest dialogue keeps its own participant identity and reserves sensei for the verified creator', async t => {
+    const { state, open } = harness(t);
+    await open({ participant: { isCreator: false, name: 'Luz\n「voz」' } });
+    const prompt = state.peer.matching('session.update')[0].session.instructions;
+    assert.match(prompt, /Brian es tu creador y sensei/);
+    assert.match(prompt, /nombre visible es «Luzvoz».*No es Brian/);
+    assert.doesNotMatch(prompt, /Tu interlocutor es Brian/);
 });
 
 test('trial limits the session and the number of turns through the same engine', async t => {

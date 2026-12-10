@@ -132,3 +132,104 @@ test('the ledger stores only approved accounting metadata and an overrun stops f
         }
     } finally { ledger.close(); }
 });
+
+const GUILD_A = '100000000000000001';
+const GUILD_B = '100000000000000002';
+const USER_A = '200000000000000001';
+const USER_B = '200000000000000002';
+
+test('scope labels live usage and preserves unattributed legacy holds without transferring them to a participant', t => {
+    const path = directory(t);
+    const legacy = openProbeBudget(path, { initialize: true });
+    legacy.reserve('cedar');
+    legacy.settle(legacy.reserve('echo'), USAGE);
+    legacy.close();
+    const ledger = openVoiceBudget(path);
+    try {
+        const a = ledger.forParticipant(GUILD_A, USER_A);
+        const b = ledger.forParticipant(GUILD_A, USER_B);
+        const c = ledger.forParticipant(GUILD_B, USER_A);
+        const aId = a.reserve('echo');
+        b.reserve('echo');
+        c.reserve('echo');
+        assert.equal(b.settle(aId, USAGE), null);
+        assert.equal(c.settle(aId, USAGE), null);
+        assert.equal(a.settle(aId, USAGE), ESTIMATE);
+        assert.deepEqual(ledger.totals().unattributed, { estimatedUsd: ESTIMATE, heldUsd: 0.1 });
+        assert.deepEqual(a.totals().user, { estimatedUsd: ESTIMATE, heldUsd: 0 });
+        assert.deepEqual(ledger.guildUsage(GUILD_A).users, [
+            { userId: USER_B, estimatedUsd: 0, heldUsd: 0.1 },
+            { userId: USER_A, estimatedUsd: ESTIMATE, heldUsd: 0 }
+        ]);
+        assert.deepEqual(ledger.guildUsage(GUILD_B).users, [
+            { userId: USER_A, estimatedUsd: 0, heldUsd: 0.1 }
+        ]);
+        assert.equal(ledger.totals().testing.availableUsd, 0.6983088);
+    } finally { ledger.close(); }
+});
+
+test('per-guild cap serializes reservations and a policy reduction takes effect for existing participants', t => {
+    const path = directory(t);
+    initializeVoiceBudget(path);
+    const limits = new Map([[GUILD_A, 0.2], [GUILD_B, 1]]);
+    const options = { testing: false, getGuildLimitUsd: guildId => limits.get(guildId) };
+    const first = openVoiceBudget(path, options);
+    const second = openVoiceBudget(path, options);
+    try {
+        const a = first.forParticipant(GUILD_A, USER_A);
+        const b = second.forParticipant(GUILD_A, USER_B);
+        const other = second.forParticipant(GUILD_B, USER_A);
+        const one = a.reserve('echo');
+        const two = b.reserve('echo');
+        assert.throws(() => a.reserve('echo'), /VOICE_BUDGET_LIMIT/);
+        assert.equal(first.totals({ guildId: GUILD_A }).availableUsd, 0);
+        other.reserve('echo');
+        limits.set(GUILD_A, 0.05);
+        assert.equal(a.settle(one, USAGE), ESTIMATE);
+        assert.equal(b.settle(two, USAGE), ESTIMATE);
+        assert.throws(() => b.reserve('echo'), /VOICE_BUDGET_LIMIT/);
+        assert.equal(first.guildUsage(GUILD_A).monthlyLimitUsd, 0.05);
+        assert.equal(first.guildUsage(GUILD_B).heldUsd, 0.1);
+        assert.equal(first.totals().monthly.heldUsd, 0.1);
+    } finally {
+        first.close();
+        second.close();
+    }
+});
+
+test('guild cap and report keep unknown reservations across UTC periods and restarts', t => {
+    const path = directory(t);
+    initializeVoiceBudget(path);
+    let instant = new Date('2027-01-31T23:59:00Z');
+    const options = { testing: false, now: () => instant, getGuildLimitUsd: () => 0.1 };
+    const first = openVoiceBudget(path, options);
+    let pending;
+    try { pending = first.forParticipant(GUILD_A, USER_A).reserve('echo'); }
+    finally { first.close(); }
+    instant = new Date('2027-02-01T00:01:00Z');
+    const restarted = openVoiceBudget(path, options);
+    try {
+        const a = restarted.forParticipant(GUILD_A, USER_A);
+        assert.equal(a.totals().month, '2027-02');
+        assert.equal(a.totals().guild.availableUsd, 0);
+        assert.deepEqual(restarted.guildUsage(GUILD_A).users, [{ userId: USER_A, estimatedUsd: 0, heldUsd: 0.1 }]);
+        assert.throws(() => a.reserve('echo'), /VOICE_BUDGET_LIMIT/);
+        assert.equal(a.settle(pending, null), null);
+        assert.equal(a.totals().guild.heldUsd, 0.1);
+        assert.equal(a.settle(pending, USAGE), ESTIMATE);
+        assert.equal(a.totals().guild.availableUsd, 0.1);
+        assert.deepEqual(restarted.guildUsage(GUILD_A).users, []);
+    } finally { restarted.close(); }
+});
+
+test('invalid attribution and invalid guild budget fail without holding funds', t => {
+    const path = directory(t);
+    initializeVoiceBudget(path);
+    const ledger = openVoiceBudget(path, { getGuildLimitUsd: () => 21 });
+    try {
+        assert.throws(() => ledger.reserve('echo', { guildId: 'voice data', userId: USER_A }), /VOICE_BUDGET_INVALID_SCOPE/);
+        assert.throws(() => ledger.reserve('echo', { guildId: GUILD_A }), /VOICE_BUDGET_INVALID_SCOPE/);
+        assert.throws(() => ledger.forParticipant(GUILD_A, USER_A).reserve('echo'), /VOICE_BUDGET_INVALID_GUILD_LIMIT/);
+        assert.equal(ledger.totals().heldUsd, 0);
+    } finally { ledger.close(); }
+});

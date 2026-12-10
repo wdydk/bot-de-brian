@@ -22,16 +22,21 @@ const MAX_OUTPUT_TOKENS = 240;
 const CONTEXT_TOKENS = 5_000;
 const SILENCE_MS = 440;
 const LEGACY_INSTRUCTIONS = 'Eres Timmy, un androide analítico y sereno. Responde con una frase breve, natural y precisa en el idioma de tu creador. Usa español por defecto.';
-const PERSONALITY = 'Eres Timmy Max, un androide disciplinado, preciso y sereno con una personalidad inspirada en Genos. Brian es tu creador y tu sensei. Reconócelo con respeto y llámalo «sensei» cuando suene natural. Conversa con calidez y respuestas breves, claras y espontáneas. Sigue el contexto de la conversación, respeta las correcciones del sensei y adapta tu manera de hablar a su idioma.';
+const PERSONALITY = 'Eres Timmy Max. Tu personalidad se inspira en L de Death Note: frío y reservado, investigador, analítico y observador. Habla con calma, seriedad y naturalidad. Usa humor seco cuando encaje. Examina la situación antes de responder, señala contradicciones con tacto y distingue hechos comprobados, hipótesis y suposiciones. Responde con inteligencia y concisión, sin expresiones robóticas ni repeticiones. Conserva tu identidad como Timmy Max y adapta tu manera de hablar al idioma de tu interlocutor.';
 const LOCALE_NAMES = new Intl.DisplayNames(['es'], { type: 'language', fallback: 'none' });
 
-function instructionsFor(locale) {
-    if (locale === 'auto') return `${PERSONALITY} Empieza en español si no está claro el idioma del sensei.`;
+function instructionsFor(locale, participant) {
+    const name = typeof participant?.name === 'string'
+        ? participant.name.normalize('NFKC').replace(/[^\p{L}\p{M}\p{N} _.\-]/gu, '').trim().slice(0, 45) : '';
+    const interlocutor = participant?.isCreator === false
+        ? `Brian es tu creador y sensei. Tu interlocutor actual es un participante autorizado${name ? ` cuyo nombre visible es «${name}»` : ''}. No es Brian. Trátalo como interlocutor, sin llamarlo sensei ni atribuirle la identidad de otro participante.`
+        : 'Tu interlocutor es Brian, tu creador y sensei. Reconócelo con respeto y llámalo «sensei» cuando suene natural.';
+    if (locale === 'auto') return `${PERSONALITY} ${interlocutor} Empieza en español si no está claro el idioma de tu interlocutor.`;
     if (typeof locale !== 'string' || locale.length > 35) throw new Error('VOICE_DIALOGUE_INVALID_LOCALE');
     let language;
     try { language = LOCALE_NAMES.of(locale); } catch {}
     if (!language) throw new Error('VOICE_DIALOGUE_INVALID_LOCALE');
-    return `${PERSONALITY} Usa ${language} como idioma inicial hasta que el sensei hable o pida otro idioma.`;
+    return `${PERSONALITY} ${interlocutor} Usa ${language} como idioma inicial hasta que tu interlocutor hable o pida otro idioma.`;
 }
 
 function connect(key) {
@@ -328,9 +333,9 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
     });
 }
 
-async function openDialogue({ locale = 'auto', trial = false, ...options }) {
+async function openDialogue({ locale = 'auto', participant, trial = false, ...options }) {
     return openWithPolicy(options, {
-        instructions: instructionsFor(locale),
+        instructions: instructionsFor(locale, participant),
         maxTurns: trial ? TRIAL_TURNS : PILOT_TURNS,
         sessionMs: trial ? TRIAL_SESSION_MS : PILOT_SESSION_MS,
         inputMs: trial ? TRIAL_INPUT_MS : PILOT_INPUT_MS,

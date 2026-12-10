@@ -172,13 +172,18 @@ class Music {
         if (!session) throw new UserError('No hay una sesión de música. Usa >play o >join.');
         return session;
     }
+    _sharedVoice(guildId) {
+        // In the multi-guild runtime, an authorization change must see even pre-existing music leases.
+        return this.voiceGuildId === undefined || guildId === this.voiceGuildId ? this.voiceOwnership : undefined;
+    }
     _voiceLease(guild, voiceId, mode) {
-        if (!this.voiceOwnership || guild.id !== this.voiceGuildId) return;
+        const ownership = this._sharedVoice(guild.id);
+        if (!ownership) return;
         if (this.voiceShutdown) throw new UserError('El servicio de voz se está cerrando.');
         if (this.client.guilds?.cache && this.client.guilds.cache.get(guild.id) !== guild) {
             throw new UserError('El servidor de voz ya no está disponible.');
         }
-        const lease = this.voiceOwnership.acquire({ guildId: guild.id, channelId: voiceId, mode,
+        const lease = ownership.acquire({ guildId: guild.id, channelId: voiceId, mode,
             botId: this.client.user.id });
         if (!lease) throw new UserError('La conexión de voz está ocupada o terminando una sesión. Intenta de nuevo.');
         return lease;
@@ -368,7 +373,7 @@ class Music {
         return this.serial.run(guild.id,async()=>{
             const live=this.store.guild(guild.id).officialRuntime?.voice;if(!live||live.channel!==cfg.channel||live.owner!==cfg.owner)return;
             const existing=this.sessions.get(guild.id);if(existing&&existing.voiceId!==cfg.channel)return;
-            const owned=()=>guild.id===this.voiceGuildId&&this.voiceOwnership?.status(guild.id);
+            const owned=()=>this._sharedVoice(guild.id)?.status(guild.id);
             if(owned()&&!existing)return;
             const voice=await guild.channels.fetch(cfg.channel),text=await guild.channels.fetch(cfg.text),me=await guild.members.fetchMe({force:true});
             if(voice?.type!==2||!voice.permissionsFor(me)?.has([P.ViewChannel,P.Connect,P.Speak])||me.voice.serverMute||!text?.permissionsFor(me)?.has([P.ViewChannel,P.SendMessages,P.EmbedLinks]))throw new UserError('Radio sin permisos.');

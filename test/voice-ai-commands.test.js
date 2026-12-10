@@ -14,16 +14,17 @@ const { readPilot } = require('../src/voice-ai');
 const { initializeVoiceBudget } = require('../src/voice-ai/budget');
 const { openProbeBudget } = require('../spike/voice-ai/realtime-budget');
 const { createVoiceOwnership } = require('../src/voice-ai/ownership');
+const { createVoicePolicy } = require('../src/voice-ai/policy');
 
 const guildId = '100000000000000001';
 const otherGuildId = '100000000000000002';
 const channelId = '300000000000000001';
-const baseEnv = { VOICE_AI_ENABLED: 'true', VOICE_AI_GUILD_ID: guildId, VOICE_AI_CHANNEL_ID: channelId };
+const baseEnv = { VOICE_AI_ENABLED: 'true' };
 
 function interaction(action, { user = CREATOR_ID, guild = guildId, options = {} } = {}) {
     const replies = [];
     const request = {
-        commandName: 'voice', guildId: guild, guild: guild ? { id: guild } : null, user: { id: user },
+        commandName: 'voice', guildId: guild, guild: guild ? { id: guild, voiceStates: { cache: new Map([[user, { channelId }]]) } } : null, user: { id: user },
         options: {
             getSubcommand: () => action, getString: name => options[name] ?? null,
             getInteger: name => options[name] ?? null, getBoolean: name => options[name] ?? null
@@ -44,7 +45,7 @@ function tmp(t) {
 
 test('pilot config uses the persistent Railway mount and keeps the lab on the trial cap', () => {
     assert.equal(readPilot({}, '/data'), null);
-    assert.equal(readPilot({ ...baseEnv, VOICE_AI_CHANNEL_ID: 'malformed' }, '/data'), null);
+    assert.equal(readPilot({ VOICE_AI_ENABLED: 'false' }, '/data'), null);
     assert.equal(readPilot(baseEnv, '/data').testing, true);
     assert.equal(readPilot({ ...baseEnv, RAILWAY_ENVIRONMENT_ID: 'other' }, '/tmp').ledgerDirectory, null);
     const lab = readPilot({ ...baseEnv, RAILWAY_PROJECT_ID: 'ef724dec-f708-42cd-bfb2-e130b9057705',
@@ -90,8 +91,11 @@ test('Discord slash routing is private, leaves the global menu intact and reads 
     const global = app.slashDefinitions();
     assert.ok(!global.some(entry => entry.name === 'voice'));
     assert.strictEqual(app.voiceAi.guildCommands(otherGuildId, global), global);
+    assert.strictEqual(app.voiceAi.guildCommands(guildId, global), global);
+    app.store.patchGuild(guildId, { voiceAiPolicy: { mode: 'creator', roles: [], channels: [channelId], limitUsd: 20 } });
     assert.equal(app.voiceAi.guildCommands(guildId, global).length, global.length + 1);
-    assert.equal(app.music.voiceGuildId, guildId);
+    assert.ok(app.music.voiceOwnership);
+    assert.equal(app.music.voiceGuildId, undefined);
     const created = app.client.listeners('interactionCreate');
     const send = async (action, options) => {
         const { request, replies } = interaction(action, options);
@@ -100,9 +104,10 @@ test('Discord slash routing is private, leaves the global menu intact and reads 
     };
     const denied = await send('usage', { user: 'another-admin' });
     assert.equal(denied[0].flags, MessageFlags.Ephemeral);
-    assert.doesNotMatch(denied[0].content, /USD|\$20|Consumo/);
-    const other = await send('usage', { guild: otherGuildId });
-    assert.doesNotMatch(other[0].content, /USD|\$20|Consumo/);
+    assert.match(denied[1].content, /no tiene acceso/);
+    assert.doesNotMatch(denied[1].content, /USD|\$20|Consumo/);
+    const other = await send('usage', { guild: otherGuildId, user: 'another-owner' });
+    assert.doesNotMatch(other[1].content, /USD|\$20|Consumo/);
     const allowed = await send('usage');
     assert.equal(allowed[0].flags, MessageFlags.Ephemeral);
     assert.match(allowed[1].content, /\$20.*\n.*Reservado \$0.10/);
@@ -117,7 +122,9 @@ test('settings are persistent and the only authorized join and leave route throu
         leave: async (...args) => { actions.push(['leave', ...args]); return true; },
         status: () => ({ phase: 'armed', channelId, voice: 'echo' })
     };
-    const { handle } = createVoiceCommands({ pilot: { guildId, channelId, wakeConfig: { model: 'installed' } }, store, sessions });
+    const policy = { channelAllowed: () => true, canParticipate: (_guild, id) => id === CREATOR_ID,
+        getPolicy: () => ({ wake: false }), isEmergency: () => false };
+    const { handle } = createVoiceCommands({ policy, wakeAvailable: true, store, sessions });
     const send = async (name, options) => {
         const { request, replies } = interaction(name, options);
         await handle(request);
@@ -126,17 +133,66 @@ test('settings are persistent and the only authorized join and leave route throu
     const initial = await send('settings');
     assert.match(initial[1].content, /\*\*Echo\*\*/);
     assert.match(initial[1].content, /«Oye, Timmy» \*\*desactivado\*\*/);
-    await send('join', { user: 'staff' });
+    await assert.rejects(send('join', { user: 'staff' }), /no tiene acceso/);
     assert.deepEqual(actions, []);
-    await send('settings', { options: { voz: 'cedar', idioma: 'es', inactividad: 75, activacion_experimental: true } });
-    assert.deepEqual(new Store(store.directory).guild(guildId).voiceAi, { voice: 'cedar', locale: 'es', idleSeconds: 75, wake: true });
+    await send('settings', { options: { idioma: 'es', inactividad: 75 } });
+    assert.deepEqual(new Store(store.directory).guild(guildId).voiceAi, { voice: 'echo', locale: 'es', idleSeconds: 75 });
     const joined = await send('join');
     assert.match(joined[1].content, /Activar Timmy/);
-    assert.deepEqual(actions[0], ['join', { guild: { id: guildId }, userId: CREATOR_ID, channelId,
-        settings: { voice: 'cedar', locale: 'es', idleSeconds: 75, wake: true } }]);
+    assert.equal(actions[0][0], 'join');
+    assert.equal(actions[0][1].guild.id, guildId);
+    assert.equal(actions[0][1].userId, CREATOR_ID);
+    assert.equal(actions[0][1].channelId, channelId);
+    assert.deepEqual(actions[0][1].settings, { voice: 'echo', locale: 'es', idleSeconds: 75, wake: false });
     assert.match((await send('status'))[1].content, /En espera de activación/);
     await send('leave');
     assert.deepEqual(actions[1], ['leave', guildId, CREATOR_ID]);
+});
+
+test('policy is off by default, isolates guilds and uses roles without owner or administrator bypass', async t => {
+    const store = new Store(tmp(t));
+    const roleId = '400000000000000001';
+    const creators = [CREATOR_ID, '200000000000000001', '200000000000000002'];
+    const [creator, administrator, permitted] = creators;
+    const room = { id: channelId, type: 2 };
+    const roleMap = new Map([[roleId, { id: roleId }], [guildId, { id: guildId }]]);
+    const channelMap = new Map([[channelId, room]]);
+    const members = new Map(creators.map(id => [id, {
+        id, user: { id }, roles: { cache: new Map(id === permitted ? [[roleId, true]] : []) },
+        permissions: { has: () => id === administrator }
+    }]));
+    const guild = { id: guildId, ownerId: administrator, channels: { cache: channelMap, fetch: async () => channelMap },
+        members: { cache: members }, roles: { cache: roleMap, fetch: async () => roleMap },
+        voiceStates: { cache: new Map(creators.map(id => [id, { channelId }])) } };
+    const secondary = { ...guild, id: otherGuildId };
+    const client = { guilds: { cache: new Map([[guildId, guild], [otherGuildId, secondary]]) } };
+    const create = storage => createVoicePolicy({ store: storage, client, enabled: true });
+    const control = create(store);
+    const config = { mode: 'roles', roles: [roleId], channels: [channelId], limitUsd: 7.25 };
+    assert.equal(control.getPolicy(guildId).mode, 'disabled');
+    assert.throws(() => control.setPolicy(administrator, guildId, config), /creador global/);
+    assert.throws(() => control.setEmergency(administrator, true), /creador global/);
+    await assert.rejects(control.setPolicy(creator, guildId, { ...config, roles: [guildId] }), /Revisa el modo/);
+    await control.setPolicy(creator, guildId, config);
+    assert.equal(control.canParticipate(guild, permitted, channelId), true);
+    assert.equal(control.canParticipate(guild, administrator, channelId), false);
+    assert.equal(control.canParticipate(guild, creator, channelId), false);
+    assert.equal(control.canParticipate(secondary, permitted, channelId), false);
+    members.get(permitted).roles.cache.delete(roleId);
+    assert.equal(control.canParticipate(guild, permitted, channelId), false);
+    await assert.rejects(control.setPolicy(creator, guildId, { mode: 'public' }, () => { throw new Error('expired web session'); }), /expired web session/);
+    assert.equal(control.getPolicy(guildId).mode, 'roles');
+    await control.setPolicy(creator, guildId, { mode: 'public' });
+    assert.equal(control.canParticipate(guild, administrator, channelId), true);
+    assert.equal(control.canParticipate(guild, administrator, 'another-channel'), false);
+    const reopened = create(new Store(store.directory));
+    assert.equal(reopened.getPolicy(guildId).mode, 'public');
+    assert.equal(reopened.getPolicy(guildId).limitUsd, 7.25);
+    reopened.setEmergency(creator, true);
+    const stopped = create(new Store(store.directory));
+    assert.equal(stopped.isEmergency(), true);
+    assert.equal(stopped.canParticipate(guild, administrator, channelId), false);
+    assert.equal(stopped.getPolicy(otherGuildId).mode, 'disabled');
 });
 
 test('shared ownership only releases after the exact bot exit and backend acknowledgement', async () => {

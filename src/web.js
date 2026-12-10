@@ -28,6 +28,8 @@ const {lavalinkInfo,formatLavalinkInfo}=require('./lavalink-info');
 const {bracket}=require('./tournaments');
 const {staffQueues}=require('./staff-queues');
 const {suggestion,createGuidedActions}=require('./web-ai-actions');
+const { CREATOR_ID } = require('./sensei');
+const { VOICE_CONTROL_PATH, renderVoiceControl, mutateVoiceControl } = require('./voice-ai/web');
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const random = () => randomBytes(32).toString('base64url');
 const equal = (a, b) => typeof a === 'string' && typeof b === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -55,7 +57,9 @@ function appearance() {
     return `<dialog id="appearance"><form method="dialog"><div class="section-label"><h2>A tu gusto</h2><button aria-label="Cerrar apariencia" class="quiet">✕</button></div><p>Personaliza esta página en tu navegador.</p><label>Tema<select id="pref-theme"><option value="dark">Oscuro</option><option value="light">Claro</option></select></label><label>Acento<select id="pref-accent"><option value="default">Del sitio</option><option value="pink">Rosa</option><option value="mint">Menta</option><option value="lavender">Lavanda</option></select></label><label>Lista de comandos<select id="pref-view"><option value="list">Lista compacta</option><option value="cards">Tarjetas</option></select></label><p class="micro">Se recuerda en este dispositivo. Para cambiar el diseño para todos, edita web/theme.css en GitHub.</p><button class="button" type="button" id="reset-appearance">Restablecer</button></form></dialog>`;
 }
 function layout(title, content, session, configured = true, extraHead = '') {
-    const account = session?.user ? `<span class="account">${escape(session.user.username)}</span><form action="/logout" method="post"><input type="hidden" name="csrf" value="${escape(session.csrf)}"><button class="quiet" type="submit">Salir</button></form>` : (configured ? '<a href="/servers">Mi panel</a>' : '');
+    const creatorLink = session?.voiceCreator && session.user?.id === CREATOR_ID && session.expires > Date.now()
+        ? `<a href="${VOICE_CONTROL_PATH}">Timmy Voice Control</a>` : '';
+    const account = session?.user ? `${creatorLink}<span class="account">${escape(session.user.username)}</span><form action="/logout" method="post"><input type="hidden" name="csrf" value="${escape(session.csrf)}"><button class="quiet" type="submit">Salir</button></form>` : (configured ? '<a href="/servers">Mi panel</a>' : '');
     return `<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="description" content="Timmy Max: moderación, música, inteligencia artificial y herramientas para tu comunidad de Discord."><meta name="theme-color" content="#10121c"><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/timmy-icon.svg"><title>${escape(title)} · Timmy Max</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/community.css"><link rel="stylesheet" href="/dashboard.css"><link rel="stylesheet" href="/refresh.css"><link rel="stylesheet" href="/experience.css"><link rel="stylesheet" href="/ai-chat.css"><script src="/app.js" defer></script><script src="/ai-chat.js" defer></script>${extraHead}</head><body><a class="tm-skip" href="#main-content">Ir al contenido</a><header class="top"><a href="/" class="brand"><span class="mark tm-brand-avatar"><img src="/bot-avatar" data-bot-avatar alt="" width="36" height="36"></span> Timmy Max</a><nav aria-label="Navegación principal"><a href="/#modulos">Funciones</a><a href="/commands">Comandos</a><a href="/guia">Guía</a><a href="/support">Soporte</a><button type="button" class="tm-quick-open quiet" data-quick-open hidden>Buscar <kbd>Ctrl K</kbd></button><button type="button" class="quiet" id="open-appearance">Apariencia</button>${account}<a class="home-install-nav" href="/instalar">Instalar Timmy</a></nav></header><main id="main-content" tabindex="-1">${content}</main><dialog class="tm-quick-dialog" aria-labelledby="tm-quick-title" id="tm-quick-dialog"><div class="tm-quick-head"><h2 id="tm-quick-title">Ir a una sección</h2><button type="button" class="quiet" data-quick-close aria-label="Cerrar búsqueda">✕</button></div><label class="tm-quick-search"><span>Buscar páginas y módulos de esta vista</span><input type="search" data-quick-search placeholder="Escribe para navegar…" autocomplete="off"></label><p class="tm-quick-count" role="status" data-quick-count></p><div class="tm-quick-results" data-quick-results></div><p class="tm-quick-hint">↑ ↓ para elegir · Enter para abrir · Esc para cerrar</p></dialog>${appearance()}<footer class="tm-footer"><div class="tm-footer-brand"><strong>Timmy Max</strong><p>Una plataforma para tu comunidad de Discord.</p><small>© Timmy Max · Beta</small></div><nav aria-label="Producto"><strong>Producto</strong><a href="/instalar">Instalar Timmy</a><a href="/commands">Comandos</a><a href="/guia">Documentación</a><a href="/updates">Novedades</a></nav><nav aria-label="Comunidad"><strong>Comunidad</strong><a href="/support">Soporte oficial</a><a href="/status">Estado del bot</a><a href="/terms">Condiciones del servicio</a><a href="/privacy">Política de privacidad</a></nav></footer><p class="toast" id="toast" role="status" hidden></p></body></html>`;
 }
 function countText(n) { return Number.isSafeInteger(n) && n >= 0 ? n.toLocaleString('es') : '—'; }
@@ -134,7 +138,7 @@ function serverPage(guild, cfg, defs, session, store, client, routes = new Map()
     const cards = defs.map(d => commandCard(d,cfg.prefix,byCommand.get(d.name))).join('');
     return layout(guild.name, `<div class="workspace"><aside><a class="back" href="/servers">← Mis servidores</a>${guildBadge(guild)}<h2>${escape(guild.name)}</h2><p class="micro">ID ${escape(guild.id)}</p><span class="tag green">ADMINISTRACIÓN</span><nav class="side-nav" aria-label="Secciones"><a href="/servers/${escape(guild.id)}/panel?seccion=xp">Experiencia y ajustes</a><a href="/servers/${escape(guild.id)}/tsb">TSB Competitive</a><a href="#analytics">Estadísticas</a><a href="#catalogo">Comandos <span>${defs.length}</span></a><a href="#inicio">Primeros pasos <span>${ready.filter(Boolean).length}/4</span></a><a href="#info">Información IA <span>${pages.length}</span></a></nav><div class="aside-note">Los cambios se guardan en Discord con /setup. La guía incluye ejemplos que puedes copiar.</div></aside><div class="workspace-main">${overview(guild,cfg,store,client)}${require('./analytics-view').analyticsView(guild,analyticsData,cfg,escape)}${require('./admin-dashboard-view').adminDashboardView(cfg,escape)}<div class="heading"><div><span class="eyebrow">TU SERVIDOR</span><h1>Comandos <span class="accent">/</span></h1><p>Encuentra el comando, copia y úsalo en ${escape(guild.name)}.</p></div><span class="prefix">Prefijo <b>${escape(cfg.prefix)}</b></span></div><nav class="module-summary" aria-label="Módulos de comunidad">${moduleSummary}<a href="/guia">Guía rápida →</a></nav><details class="onboarding" id="inicio"><summary>Configurar tu servidor <span>${ready.filter(Boolean).length} de 4 listos</span></summary><div class="step-grid">${steps.map(([title, cmd, text], i) => `<div class="step"><span class="step-number ${ready[i] ? 'done' : ''}">${ready[i] ? '✓' : `0${i + 1}`}</span><h3>${title}</h3><p>${text}</p><button class="text-button" type="button" data-copy="${escape(cmd.replace(/^>/, cfg.prefix))}">Copiar comando ↗</button></div>`).join('')}</div></details><section id="catalogo"><div class="section-label"><h2>Explorar comandos</h2><span id="result-count">${defs.length} comandos</span></div><label class="search"><span>⌕</span><input id="search" type="search" placeholder="Buscar un comando, una función…" autocomplete="off" aria-label="Buscar comandos"><kbd>/</kbd></label><div class="filters" role="group" aria-label="Filtrar categoría"><button class="active" data-filter="" aria-pressed="true">Todos</button>${[...new Set(defs.map(d => d.category))].map(c => `<button data-filter="${escape(c)}" aria-pressed="false">${escape(c)}</button>`).join('')}</div><div class="command-grid">${cards}</div><p class="empty" id="no-results" hidden>No hay comandos con esa búsqueda. Prueba otra palabra.</p></section><section class="knowledge" id="info"><div class="section-label"><h2>Información de este servidor</h2><span>IA ${cfg.ai ? 'activa' : 'desactivada'}</span></div><p>Estas fichas ayudan a responder a tus miembros. No guardes secretos: la IA puede usar su contenido al atender preguntas de este servidor.</p><div class="chips">${cfg.knowledge ? '<span class="pill">general</span>' : ''}${pages.map(n => `<span class="pill">${escape(n)}</span>`).join('') || (cfg.knowledge ? '' : '<span class="micro">Aún no hay fichas. Empieza con las reglas de tu comunidad.</span>')}</div><div class="code-line"><code>${escape(cfg.prefix)}knowledge add eventos Torneo el sábado a las 18:00</code><button class="copy" data-copy="${escape(cfg.prefix)}knowledge add eventos Torneo el sábado a las 18:00">Copiar</button></div><p class="micro">20 fichas como máximo · 16 000 caracteres en total · Los DMs del bot ofrecen ayuda general.</p></section></div></div>`, session);
 }
-function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog, tickets, log, ownerControl, analytics, env = process.env, fetchImpl = fetch } = {}) {
+function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog, tickets, log, ownerControl, voiceControl, analytics, env = process.env, fetchImpl = fetch } = {}) {
     const origin = publicOrigin(env);
     if (!origin) throw new Error('Define WEB_BASE_URL con el dominio HTTPS de Railway (sin rutas).');
     const configured = Boolean(env.DISCORD_CLIENT_ID && env.DISCORD_CLIENT_SECRET);
@@ -183,12 +187,21 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
         if (!isAdmin(member, guild)) throw new WebError(403, 'Ya no tienes permiso de administrador en este servidor.');
         return guild;
     }
+    function assertCurrentIdentity(session, sid, allowed) {
+        if (session?.user?.id !== allowed || !(session.expires > Date.now()) || sessions.get(sid) !== session) {
+            throw new WebError(403, 'Acceso denegado.');
+        }
+    }
+    async function verifyDiscordIdentity(session, sid, allowed) {
+        assertCurrentIdentity(session, sid, allowed);
+        const current=await discord('v10/users/@me',session.token);
+        if (current?.id !== allowed) throw new WebError(403, 'Acceso denegado.');
+        assertCurrentIdentity(session, sid, allowed);
+    }
     async function verifyOwner(session,sid) {
         const allowed=env.OWNER_DASHBOARD_USER_ID;
         if(!id(allowed)||!configured)throw new WebError(404,'Esta página no existe.');
-        if(!session?.user||session.expires<=Date.now()||session.user.id!==allowed)throw new WebError(403,'Acceso denegado.');
-        const current=await discord('v10/users/@me',session.token);
-        if(current.id!==allowed||sessions.get(sid)!==session||session.expires<=Date.now())throw new WebError(403,'Acceso denegado.');
+        await verifyDiscordIdentity(session, sid, allowed);
     }
     const siteCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self' https://accounts.spotify.com; frame-ancestors 'none'; base-uri 'none'";
     async function handler(req, res) {
@@ -209,6 +222,43 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                 res.end(req.method==='HEAD'?undefined:diagnosticTone);return;
             }
             if (!['GET', 'POST'].includes(req.method)) throw new WebError(405, 'Método no permitido.');
+            if (route === VOICE_CONTROL_PATH || route === VOICE_CONTROL_PATH + '/') {
+                res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+                if (!voiceControl || !configured) throw new WebError(404, 'Esta página no existe.');
+                if (!session?.user || session.expires <= Date.now()) {
+                    if (sid) sessions.delete(sid);
+                    if (req.method === 'POST') throw new WebError(401, 'Tu sesión expiró. Inicia sesión de nuevo.');
+                    return redirect(res, '/auth/login?voice=1');
+                }
+                const verifyCurrent = () => assertCurrentIdentity(session, sid, CREATOR_ID);
+                verifyCurrent();
+                if (req.method === 'POST') {
+                    if (req.headers.origin !== origin) throw new WebError(403, 'Abre el panel desde su enlace oficial.');
+                    if (req.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/x-www-form-urlencoded') {
+                        throw new WebError(415, 'Formato de formulario inválido.');
+                    }
+                    const chunks = [];
+                    let size = 0;
+                    for await (const chunk of req) {
+                        size += chunk.length;
+                        if (size > 32_768) throw new WebError(413, 'Solicitud demasiado grande.');
+                        chunks.push(chunk);
+                    }
+                    const form = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+                    if (form.getAll('csrf').length !== 1 || !equal(form.get('csrf'), session.csrf)) {
+                        throw new WebError(403, 'Solicitud no válida.');
+                    }
+                    await verifyDiscordIdentity(session, sid, CREATOR_ID);
+                    const dest = await mutateVoiceControl({ client, control: voiceControl, actorId: session.user.id, form, verifyCurrent });
+                    return redirect(res, dest);
+                }
+                await verifyDiscordIdentity(session, sid, CREATOR_ID);
+                if (url.searchParams.getAll('guild').length > 1) throw new WebError(400, 'Selecciona un solo servidor.');
+                const content = await renderVoiceControl({ client, control: voiceControl, actorId: session.user.id, csrf: session.csrf,
+                    selected: url.searchParams.get('guild') });
+                verifyCurrent();
+                return reply(res, 200, layout('Timmy Voice Control', content, session, configured));
+            }
             const image=route.match(/^\/imagenes\/(\d{17,20})\/([a-f0-9]{64}\.(png|jpeg|webp|gif))$/);
             if (req.method==='GET' && image) {
                 const file=path.join(store.directory,'imagenes',image[1],image[2]);
@@ -528,7 +578,7 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
             if (route === '/auth/login') {
                 if (!configured) throw new WebError(503, 'El propietario del bot debe completar OAuth2 en Railway.');
                 if (sid) sessions.delete(sid);
-                sid = random(); session = { csrf: random(), pending: { state: random(), verifier: random(), at: Date.now(), owner: url.searchParams.get('owner') === '1', panel: url.searchParams.get('panel') === '1', music: url.searchParams.get('musica') === '1', roblox: url.searchParams.get('roblox') === '1', tsb: url.searchParams.get('tsb') === '1', guild: id(url.searchParams.get('guild')) ? url.searchParams.get('guild') : null } };
+                sid = random(); session = { csrf: random(), pending: { state: random(), verifier: random(), at: Date.now(), owner: url.searchParams.get('owner') === '1', voice: Boolean(voiceControl) && url.searchParams.get('voice') === '1', panel: url.searchParams.get('panel') === '1', music: url.searchParams.get('musica') === '1', roblox: url.searchParams.get('roblox') === '1', tsb: url.searchParams.get('tsb') === '1', guild: id(url.searchParams.get('guild')) ? url.searchParams.get('guild') : null } };
                 sessions.set(sid, session); res.setHeader('Set-Cookie', cookie(sid));
                 const auth = new URL('https://discord.com/oauth2/authorize');
                 auth.search = new URLSearchParams({ client_id: env.DISCORD_CLIENT_ID, response_type: 'code', redirect_uri: origin + '/auth/callback', scope: 'identify guilds', state: session.pending.state, code_challenge_method: 'S256', code_challenge: createHash('sha256').update(session.pending.verifier).digest('base64url') }).toString();
@@ -549,9 +599,9 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                     throw new WebError(403, 'La verificación de acceso cambió. Inicia sesión otra vez.');
                 }
                 sessions.delete(sid); sid = random();
-                session = { user: { id: user.id, username: user.username }, token: token.access_token, csrf: random(), expires: Date.now() + Math.min(Number(token.expires_in) || 3600, 3600) * 1000 };
+                session = { user: { id: user.id, username: user.username }, token: token.access_token, csrf: random(), expires: Date.now() + Math.min(Number(token.expires_in) || 3600, 3600) * 1000, voiceCreator: Boolean(voiceControl) && user.id === CREATOR_ID };
                 sessions.set(sid, session); res.setHeader('Set-Cookie', cookie(sid));
-                redirect(res, pending.owner ? '/owner' : pending.roblox ? '/roblox' : pending.music ? '/musica/spotify' : pending.guild ? `/servers/${pending.guild}${pending.tsb ? '/tsb' : pending.panel ? '/panel' : ''}` : '/servers'); return;
+                redirect(res, pending.voice && session.voiceCreator ? VOICE_CONTROL_PATH : pending.owner ? '/owner' : pending.roblox ? '/roblox' : pending.music ? '/musica/spotify' : pending.guild ? `/servers/${pending.guild}${pending.tsb ? '/tsb' : pending.panel ? '/panel' : ''}` : '/servers'); return;
             }
             const selected = panelGuild || route.match(/^\/servers\/(\d{17,20})$/)?.[1];
             if (route !== '/servers' && !selected) throw new WebError(404, 'Esta página no existe.');
