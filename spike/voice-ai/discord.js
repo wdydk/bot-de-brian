@@ -1,0 +1,194 @@
+'use strict';
+
+const { performance } = require('node:perf_hooks');
+const { Readable } = require('node:stream');
+const { setTimeout: delay } = require('node:timers/promises');
+const { ChannelType, Client, GatewayIntentBits, PermissionFlagsBits: P } = require('discord.js');
+const {
+    AudioPlayerStatus, DAVESession, EndBehaviorType, StreamType, VoiceConnectionStatus,
+    createAudioPlayer, createAudioResource, entersState, joinVoiceChannel
+} = require('@discordjs/voice');
+const OpusScript = require('opusscript');
+const { CREATOR_ID } = require('../../src/sensei');
+const { createVoiceOwnership } = require('./ownership');
+
+const PRODUCTION_APP_ID = '1422829801995243520';
+const SESSION_MS = 90_000;
+
+function fault(code) {
+    return Object.assign(new Error(code), { code });
+}
+
+function readConfig(env) {
+    if (env.VOICE_SPIKE_ENABLE !== 'true') throw fault('SPIKE_DISABLED');
+    if (env.DISCORD_TOKEN) throw fault('PRODUCTION_TOKEN_VARIABLE_PRESENT');
+    const { VOICE_SPIKE_APP_ID: appId, VOICE_SPIKE_GUILD_ID: guildId,
+        VOICE_SPIKE_CHANNEL_ID: channelId, VOICE_SPIKE_DISCORD_TOKEN: token } = env;
+    if (![appId, guildId, channelId].every(id => /^\d{17,20}$/.test(id ?? '')) || !token) {
+        throw fault('SPIKE_CONFIG_MISSING');
+    }
+    if (appId === PRODUCTION_APP_ID) throw fault('PRODUCTION_APP_FORBIDDEN');
+    return { appId, guildId, channelId, token };
+}
+
+function roomIsAllowed(channel, botId) {
+    return channel?.type === ChannelType.GuildVoice &&
+        channel.permissionsFor(channel.guild.roles.everyone)?.has(P.ViewChannel) === false &&
+        channel.members.has(CREATOR_ID) &&
+        channel.members.every(member => member.id === CREATOR_ID || member.id === botId);
+}
+
+function daveIsReady(connection) {
+    const dave = connection?.state.networking?.state.dave;
+    return connection?.state.status === VoiceConnectionStatus.Ready &&
+        dave?.protocolVersion > 0 && dave.session?.ready === true;
+}
+
+function makeTone() {
+    const pcm = Buffer.alloc(48_000 * 4);
+    for (let frame = 0; frame < 48_000; frame++) {
+        const fade = Math.min(1, frame / 960, (47_999 - frame) / 960);
+        const value = Math.round(Math.sin(frame * 2 * Math.PI * 440 / 48_000) * 4500 * fade);
+        pcm.writeInt16LE(value, frame * 4);
+        pcm.writeInt16LE(value, frame * 4 + 2);
+    }
+    return pcm;
+}
+
+function checkNativeDave() {
+    const session = new DAVESession(1, '200000000000000001', '300000000000000001', {});
+    let generated = false;
+    session.once('keyPackage', packet => { generated = Buffer.isBuffer(packet) && packet.length > 0; });
+    session.reinit();
+    if (!generated || session.session?.protocolVersion !== 1) throw fault('DAVE_NATIVE_INIT_FAILED');
+    session.session.reset();
+    return { phase: 'RUNTIME', nativeDave: 'KEY_PACKAGE_OK', node: process.version, arch: process.arch };
+}
+
+async function run(env = process.env, log = value => console.log(JSON.stringify(value))) {
+    const config = readConfig(env);
+    const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
+    const ownership = createVoiceOwnership();
+    const abort = new AbortController();
+    const stop = code => abort.abort(fault(code));
+    const onTerm = () => stop('SIGNAL');
+    let notice, subscription, receiver, player, decoder, connection, lease, timer;
+    let received = 0;
+    let firstReceivedMs;
+    let firstPlayingMs;
+    let phase = 'GATEWAY';
+    let onVoiceState;
+    const started = performance.now();
+    const elapsed = () => Math.round(performance.now() - started);
+    process.once('SIGTERM', onTerm);
+    process.once('SIGINT', onTerm);
+    const loginTimeout = setTimeout(() => stop('GATEWAY_TIMEOUT'), 25_000);
+    const onClientError = () => stop('GATEWAY_ERROR');
+    client.on('error', onClientError);
+    let outcome;
+    try {
+        const ready = new Promise((resolve, reject) => {
+            abort.signal.addEventListener('abort', () => reject(abort.signal.reason), { once: true });
+            client.once('clientReady', resolve);
+        });
+        const login = client.login(config.token).catch(() => { throw fault('DISCORD_LOGIN_FAILED'); });
+        await Promise.all([login, ready]);
+        clearTimeout(loginTimeout);
+        if (client.application.id !== config.appId || client.application.id === PRODUCTION_APP_ID) {
+            throw fault('APP_ID_MISMATCH');
+        }
+        phase = 'CHANNEL';
+        const guild = await client.guilds.fetch(config.guildId);
+        const channel = await guild.channels.fetch(config.channelId);
+        if (!roomIsAllowed(channel, client.user.id)) throw fault('CHOOSE_PRIVATE_ROOM_WITH_CREATOR_ONLY');
+        if (!channel.permissionsFor(client.user)?.has([P.ViewChannel, P.Connect, P.Speak, P.SendMessages])) {
+            throw fault('CHANNEL_PERMISSIONS');
+        }
+        onVoiceState = (old, next) => {
+            if (next.guild.id !== guild.id) return;
+            if (!roomIsAllowed(channel, client.user.id) ||
+                (next.id === client.user.id && (old.channelId === channel.id && next.channelId !== channel.id ||
+                    next.channelId === channel.id && (next.serverDeaf || next.serverMute)))) {
+                receiver?.destroy();
+                stop('ROOM_CHANGED');
+            }
+        };
+        client.on('voiceStateUpdate', onVoiceState);
+        notice = await channel.send({ content: 'Timmy Voice AI · Prueba DAVE. Se probará el micrófono del creador en memoria y se oirá un tono. Esta prueba no envía voz a OpenAI.', allowedMentions: { parse: [] } });
+        abort.signal.throwIfAborted();
+        if (!roomIsAllowed(channel, client.user.id)) throw fault('ROOM_CHANGED');
+        lease = ownership.acquire({ guildId: guild.id, channelId: channel.id, mode: 'voice-ai' });
+        if (!lease) throw fault('VOICE_ALREADY_OWNED');
+        phase = 'DAVE';
+        connection = joinVoiceChannel({ guildId: guild.id, channelId: channel.id,
+            adapterCreator: guild.voiceAdapterCreator, daveEncryption: true, selfDeaf: false, selfMute: false });
+        connection.on('error', () => stop('VOICE_CONNECTION_ERROR'));
+        connection.on(VoiceConnectionStatus.Disconnected, () => stop('VOICE_DISCONNECTED'));
+        const handshake = AbortSignal.any([abort.signal, AbortSignal.timeout(20_000)]);
+        await entersState(connection, VoiceConnectionStatus.Ready, handshake);
+        while (!daveIsReady(connection)) await delay(50, undefined, { signal: handshake });
+        log({ phase, readyMs: elapsed(), protocol: connection.state.networking.state.dave.protocolVersion });
+        await notice.edit('Timmy Voice AI · Escuchando el micrófono del creador en memoria. Habla durante unos segundos y confirma si oyes el tono.');
+        abort.signal.throwIfAborted();
+        phase = 'AUDIO';
+        const audioStarted = performance.now();
+        const audioElapsed = () => Math.round(performance.now() - audioStarted);
+        const codec = new OpusScript(48_000, 2, OpusScript.Application.AUDIO);
+        decoder = codec;
+        receiver = connection.receiver.subscribe(CREATOR_ID, { end: { behavior: EndBehaviorType.Manual } });
+        receiver.on('error', () => stop('RECEIVER_ERROR'));
+        receiver.on('data', opus => {
+            if (abort.signal.aborted || !ownership.isActive(lease) || !daveIsReady(connection)) return;
+            try {
+                const pcm = codec.decode(opus);
+                if (pcm.length) {
+                    received++;
+                    firstReceivedMs ??= audioElapsed();
+                }
+            } catch { stop('OPUS_DECODE_FAILED'); }
+        });
+        player = createAudioPlayer();
+        player.on('error', () => stop('PLAYER_ERROR'));
+        player.once(AudioPlayerStatus.Playing, () => { firstPlayingMs = audioElapsed(); });
+        subscription = connection.subscribe(player);
+        if (!subscription) throw fault('PLAYER_SUBSCRIBE_FAILED');
+        player.play(createAudioResource(Readable.from([makeTone()]), { inputType: StreamType.Raw }));
+        timer = setTimeout(() => stop('WINDOW_ENDED'), SESSION_MS);
+        while (!abort.signal.aborted && (received < 12 || firstPlayingMs === undefined || player.state.status !== AudioPlayerStatus.Idle)) {
+            await delay(50, undefined, { signal: abort.signal });
+        }
+        abort.signal.throwIfAborted();
+        outcome = { phase, result: 'TRANSPORT_PASS_AUDIBILITY_REQUIRES_CONFIRMATION', packets: received, firstReceivedMs, firstPlayingMs };
+    } catch (error) {
+        outcome = { phase, result: 'FAIL', code: abort.signal.aborted ? abort.signal.reason.code :
+            /^[A-Z_]+$/.test(error?.code ?? '') ? error.code : 'PROBE_FAILED', packets: received, firstReceivedMs, firstPlayingMs };
+    } finally {
+        clearTimeout(timer);
+        clearTimeout(loginTimeout);
+        if (lease) ownership.beginClose(lease);
+        receiver?.destroy();
+        decoder?.delete();
+        player?.stop(true);
+        subscription?.unsubscribe();
+        if (connection && connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
+        if (onVoiceState) client.off('voiceStateUpdate', onVoiceState);
+        if (notice) await notice.edit('Timmy Voice AI · Prueba finalizada. El micrófono ya está desactivado.').catch(() => {});
+        await client.destroy();
+        process.off('SIGINT', onTerm);
+        process.off('SIGTERM', onTerm);
+    }
+    log(outcome);
+    return outcome.result !== 'FAIL';
+}
+
+if (require.main === module) {
+    const command = process.argv.includes('--runtime-check')
+        ? Promise.resolve().then(() => { console.log(JSON.stringify(checkNativeDave())); return true; })
+        : run();
+    command.then(passed => { process.exitCode = passed ? 0 : 1; }).catch(error => {
+        console.error(JSON.stringify({ phase: 'CONFIG', code: /^[A-Z_]+$/.test(error?.code ?? '') ? error.code : 'PROBE_FAILED' }));
+        process.exitCode = 1;
+    });
+}
+
+module.exports = { readConfig, roomIsAllowed, daveIsReady, makeTone, checkNativeDave };
