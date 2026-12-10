@@ -6,7 +6,7 @@ const { requireConfiguredAdmin }=require('./ai-role-actions');
 const {working}=require('./work-cards');
 const {clean}=require('./admin-conversation');
 const finderTools=require('./emoji-finder');
-const { validateTemplate, renderTemplate, greetings, saveGreetings, DEFAULT_TEMPLATE } = require('./templates');
+const { parseTemplate, validateTemplate, renderTemplate, greetings, saveGreetings, DEFAULT_TEMPLATE } = require('./templates');
 function take(text) { const m = /^\s*(\S+)(?:\s+([\s\S]*))?$/.exec(text || ''); return [m?.[1] || '', m?.[2] || '']; }
 function raw(ctx,args) { return ctx.rawArgs ?? args.join(' '); }
 function embedRequest(text,options={}){
@@ -14,6 +14,18 @@ function embedRequest(text,options={}){
     if(raw===null)return null;
     const folded=raw.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
     return /^(?:por favor[, ]+)?(?:crea(?:me|nos)?|crear|haz(?:me|nos)?|hacer|disena(?:me|nos)?|genera(?:me|nos)?|redacta(?:me|nos)?|prepara(?:me|nos)?|(?:quiero|necesito) (?:que (?:me )?(?:crees|hagas|disenes)|crear|hacer))\s+[\s\S]{0,100}\bembeds?\b/u.test(folded)?raw:null;
+}
+function normalizeDraftText(model){
+    // The AI sometimes emits JSON-style escapes inside the non-JSON template DSL.
+    // Only decode generated textual fields, never links, IDs or manual templates.
+    const decode=s=>typeof s==='string'?s.replace(/\\r\\n|\\n|\\r/gu,'\n'):s;
+    model.content=decode(model.content);
+    for(const e of model.embeds){
+        for(const k of ['title','description'])if(e[k])e[k]=decode(e[k]);
+        for(const k of ['author','footer'])if(e[k]?.text)e[k].text=decode(e[k].text);
+        for(const f of e.fields||[]){f.name=decode(f.name);f.value=decode(f.value);}
+    }
+    return model;
 }
 function sanitizeDraftEmojis(model,available){
     const map=new Map(available.map(e=>[e.name.toLowerCase(),e]));
@@ -79,11 +91,12 @@ function installDesignCommands({add,store,studio,ai,tickets,getChannel,optConfig
             if(missing&&emojiFinder){try{suggestions=(await emojiFinder.find(query,ctx.guild)).filter(x=>!x.local).slice(0,4);}catch{}}
             let prompt=text;
             if(wantsEmoji)prompt+='\nDiseña un embed real, elegante y legible. Usa los emojis reales siguientes si encajan, sin inventar IDs: '+(matches.map(e=>e.local).join(' ')||'ninguno compatible')+'. Si faltan estrellas de colores, utiliza símbolos Unicode como 🔴✦ y 🔵✦ según los colores solicitados, no afirmes que son emojis personalizados. No pongas enlaces de descarga en el contenido final.';
+            prompt+='\nUsa saltos de línea reales entre cada regla, no escribas las secuencias literales \\n o \\n\\n. Prefiere una regla por bloque con título breve en negrita y texto conciso. No incluyas la palabra vista previa en el pie del embed publicado.';
             const source=await ai.draft(ctx.user.id,prompt);
             let model;
-            try { model=validateTemplate(source,ctx.member); if(!model.embeds.length) throw new Error(); if(wantsEmoji)model=validateTemplate(sanitizeDraftEmojis(model,available),ctx.member); }
+            try { model=normalizeDraftText(parseTemplate(source)); if(!model.embeds.length) throw new Error(); if(wantsEmoji)model=sanitizeDraftEmojis(model,available); model=validateTemplate(model,ctx.member); }
             catch { throw new UserError('La IA devolvió un formato inválido. Pídeme otra vista previa o usa el editor manual.'); }
-            const note=missing?'\nNo encontré todos los emojis personalizados solicitados en el servidor. El diseño usa los disponibles y/o símbolos provisionales.'+(suggestions.length?'\nOpciones de Emoji.gg: '+suggestions.map(x=>'['+x.name+']('+x.url+')').join(' · ')+'\nDescárgalos, súbelos a Discord y vuelve a pedir el diseño con sus nombres.':''):'';
+            const note=missing?'\nNo encontré todos los emojis personalizados solicitados en el servidor. El diseño usa los disponibles y/o símbolos provisionales.'+(suggestions.length?'\nOpciones de Emoji.gg: '+suggestions.map(x=>'['+x.name+']('+x.url+')'+(x.reference?' (referencia)':'')).join(' · ')+'\nDescárgalos, súbelos a Discord y vuelve a pedir el diseño con sus nombres.':'\nEl catálogo no devolvió coincidencias. Puedes buscar '+query+' en https://emoji.gg/.'):'';
             await studio.create(ctx,model,{channelId:channel.id,previewNote:note});
         });
     }
@@ -148,4 +161,4 @@ async function sendGreeting(member,store,kind) {
         } catch(error) { console.error(`[${kind.toUpperCase()}]`,entry.channelId,error.message); }
     }
 }
-module.exports={installDesignCommands,sendGreeting,take,embedRequest,sanitizeDraftEmojis};
+module.exports={installDesignCommands,sendGreeting,take,embedRequest,sanitizeDraftEmojis,normalizeDraftText};
