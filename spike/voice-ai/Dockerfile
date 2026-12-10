@@ -1,7 +1,7 @@
 FROM node:24.22.3-bookworm-slim
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates python3 python3-venv \
+    && apt-get install -y --no-install-recommends ca-certificates gosu python3 python3-venv \
     && rm -rf /var/lib/apt/lists/* \
     && python3 -m venv /opt/wake-worker \
     && /opt/wake-worker/bin/pip install --no-cache-dir vosk==0.3.45
@@ -18,6 +18,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 COPY src/sensei.js src/core.js ./src/
 COPY spike/voice-ai/*.js spike/voice-ai/wake.py ./spike/voice-ai/
-USER node
-RUN /opt/wake-worker/bin/python -B spike/voice-ai/wake.py /opt/vosk-model-small-es-0.42 --stream </dev/null
+COPY --chmod=755 spike/voice-ai/railway-entrypoint.sh /usr/local/bin/voice-spike-entrypoint
+RUN gosu node /opt/wake-worker/bin/python -B spike/voice-ai/wake.py /opt/vosk-model-small-es-0.42 --stream </dev/null
+ENTRYPOINT ["voice-spike-entrypoint"]
 CMD ["node", "spike/voice-ai/discord.js", "--runtime-check"]
