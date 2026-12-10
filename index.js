@@ -66,6 +66,7 @@ const { installDesignCommands, sendGreeting, embedRequest } = require('./src/des
 
 const { openStore } = require('./src/persistence');
 const { createVoiceAi, logCode: voiceErrorCode } = require('./src/voice-ai');
+const { attachVoiceEvents } = require('./src/voice-ai/discord-events');
 const { rank, policyOf, savePolicy, installAudit, canConfigure, roleIds } = require('./src/staff-policy');
 const { validateCustom, saveCustom } = require('./src/custom-commands');
 const { randomInt, randomUUID } = require('node:crypto');
@@ -111,19 +112,7 @@ function buildBot({ store, client, ai } = {}) {
         try { Promise.resolve(action()).catch(report); }
         catch (error) { report(error); }
     }
-    if (voiceAi.sessions) {
-        client.on('voiceStateUpdate', (old, next) => voiceEvent(() => voiceAi.onVoiceStateUpdate(old, next)));
-        client.on('guildMemberUpdate', (old, member) => voiceEvent(() => voiceAi.onMemberUpdate(old, member)));
-        client.on('guildMemberRemove', member => voiceEvent(() => voiceAi.onMemberUpdate(member, null)));
-        client.on('roleDelete', role => voiceEvent(() => voiceAi.onRoleDelete(role)));
-        client.on('guildUnavailable', guild => voiceEvent(() => voiceAi.onPolicyChanged(guild.id)));
-        client.on('messageDelete', message => voiceEvent(() => voiceAi.onNoticeRemoved(message)));
-        client.on('messageDeleteBulk', messages => {
-            for (const message of messages.values()) voiceEvent(() => voiceAi.onNoticeRemoved(message));
-        });
-        client.on('channelUpdate', (old, next) => voiceEvent(() => voiceAi.onChannelChanged(old, next)));
-        client.on('channelDelete', channel => voiceEvent(() => voiceAi.onChannelChanged(channel, null)));
-    }
+    attachVoiceEvents(client, voiceAi);
     const recentSpotify = new ExpiringCache(10 * 60000, 5000);
     const musicApprovals = new MusicApprovals(new ExpiringCache(120000,1000));
     const musicRequests = new ExpiringCache(10*60000,5000);

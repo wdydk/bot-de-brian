@@ -177,6 +177,7 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
     function dropParticipant(session, participant, reason) {
         if (session.participants.get(participant.userId) !== participant) return;
         session.participants.delete(participant.userId);
+        log({ phase: 'PARTICIPANT', code: reason });
         participant.controller.abort();
         if (participant.output) session.playback.interrupt(participant.output.key);
         releaseTurn(session, participant);
@@ -351,6 +352,7 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
             return;
         }
         if (!canCapture(session) || !eligible(session.guild, userId, session.channelId)) {
+            log({ phase: 'CONSENT', code: 'VOICE_ACCESS_DENIED' });
             await replyPrivate(interaction, policy ? 'No tienes acceso a Timmy Voice AI en este canal.' : 'Disponible solo para el creador en la sala de pruebas activa.');
             return;
         }

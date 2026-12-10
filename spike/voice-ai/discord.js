@@ -240,10 +240,11 @@ if (require.main === module) {
         const mode = process.env.VOICE_SPIKE_MODE;
         const modeArgs = new Map([['runtime-check', '--runtime-check'], ['init-ledger', '--init-ledger'],
             ['budget-status', '--budget-status'], ['tone', ''], ['compare', '--compare'], ['wake-check', '--wake-check'],
-            ['conversation', '--conversation'], ['realtime-measure', '--realtime-measure']]);
+            ['conversation', '--conversation'], ['realtime-measure', '--realtime-measure'], ['stage3-live', '--stage3-live']]);
         if (mode !== undefined && !modeArgs.has(mode)) throw fault('INVALID_PROBE_MODE');
         const arg = mode !== undefined ? modeArgs.get(mode) : process.argv[2];
         if (arg === '--runtime-check') { console.log(JSON.stringify(checkNativeDave())); return true; }
+        if (arg === '--stage3-live') return require('./stage3-live').runStage3Lab(process.env);
         if (arg === '--realtime-measure') {
             const { runMeasuredLab } = require('./realtime-lab');
             return runMeasuredLab(process.env).then(result => {
