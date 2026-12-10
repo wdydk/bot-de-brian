@@ -24,7 +24,7 @@ const VOICE_B = '95000000000000003';
 const STAGE_A = '95000000000000004';
 const origin = 'https://timmy.example';
 
-async function harness(t) {
+async function harness(t, { wakeAvailable = true } = {}) {
     const directory = mkdtempSync(join(tmpdir(), 'timmy-voice-web-'));
     const store = new Store(directory);
     const controls = { identity: CREATOR_ID, botReady: true, getRoles: null, reads: 0, writes: 0, disconnects: [] };
@@ -48,7 +48,7 @@ async function harness(t) {
     };
     const state = createVoicePolicy({ store, client, enabled: true });
     const voiceControl = {
-        ...state, enabled: true,
+        ...state, enabled: true, wakeAvailable,
         getPolicy(id) { controls.reads++; return state.getPolicy(id); },
         async setPolicy(...args) { controls.writes++; return state.setPolicy(...args); },
         activeSessions: () => [{ guildId: A, channelId: VOICE_A, phase: 'listening', participantCount: 2 }],
@@ -185,7 +185,7 @@ test('mobile form submissions require affirmative same-origin evidence when Orig
 });
 
 test('only valid multiple roles and normal voice channels from the selected guild can be saved', async t => {
-    const h = await harness(t);
+    const h = await harness(t, { wakeAvailable: false });
     const cookie = await h.login();
     const { csrf } = await h.view(cookie);
     for (const fields of [draft([ROLE_B]), draft([A]), draft([], [VOICE_A]), draft([ROLE_A], [VOICE_B]), draft([ROLE_A], [TEXT_A]),
@@ -202,6 +202,8 @@ test('only valid multiple roles and normal voice channels from the selected guil
     const html = (await h.view(cookie)).html;
     assert.match(html, new RegExp(`type="checkbox" name="role" value="${ROLE_A}" checked`));
     assert.match(html, new RegExp(`type="checkbox" name="channel" value="${VOICE_A}" checked`));
+    assert.match(html, /name="wake" value="yes" checked/);
+    assert.match(html, /La activación experimental está deshabilitada en esta instancia/);
     assert.match(html, /value="7\.5"/);
 });
 

@@ -44,7 +44,7 @@ function updateSettings(options, current) {
 function settingsText(settings, access, wakeAvailable) {
     return [
         `Voz **Echo** · Idioma **${LOCALES[settings.locale]}** · Inactividad **${settings.idleSeconds} s**`,
-        'Método principal **Activar Timmy**.',
+        'Pulsa **Activar Timmy** una vez por sesión.',
         `«Oye, Timmy» **${wakeAvailable ? access.wake ? 'experimental con consentimiento local' : 'desactivado' : 'no disponible en este servicio'}**.`,
         'Los roles y canales se gestionan en Timmy Voice Control.'
     ].join('\n');
@@ -113,7 +113,7 @@ function createVoiceCommands({ policy, store, sessions, budget, ownership, wakeA
             if (!policy.canParticipate(guild, userId, channelId)) throw joinError('VOICE_ACCESS_DENIED', 'Tu cuenta no tiene acceso a Voice AI en este canal.');
             const settings = { ...settingsFrom(store.guild(guild.id).voiceAi), wake: access.wake && wakeAvailable };
             const session = await sessions.join({ guild, channelId, userId, settings });
-            return reply(`${statusText(session)} Usa **Activar Timmy** en el chat del canal para aceptar participar.`);
+            return reply(`${statusText(session)} Si aún no participas, pulsa **Activar Timmy** una vez en el chat del canal. Habla cuando recibas la confirmación privada.`);
         }
         if (!creator && !policy.canParticipate(guild, userId, channelId)) throw new UserError('Tu cuenta no tiene acceso a Voice AI en este canal.');
         if (action === 'status') return reply(statusText(sessions?.status(guild.id), ownership?.status(guild.id), !sessions || policy.isEmergency()));

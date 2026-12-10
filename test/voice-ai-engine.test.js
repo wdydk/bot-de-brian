@@ -94,7 +94,7 @@ test('pilot initializes Echo with its sensei, Spanish fallback and session conte
     assert.equal(configuration.truncation.token_limits.post_instructions, 5_000);
     assert.equal(configuration.audio.input.transcription, undefined);
     assert.equal(configuration.tracing, null);
-    assert.equal(configuration.max_output_tokens, 240);
+    assert.equal(configuration.max_output_tokens, 1_024);
     for (let index = 1; index <= 4; index++) speak(state, index);
     assert.equal(state.peer.matching('session.update').length, 1);
     assert.equal(state.peer.matching('response.create').length, 4);
@@ -123,16 +123,52 @@ test('guest dialogue keeps its own participant identity and reserves sensei for 
     assert.doesNotMatch(prompt, /Tu interlocutor es Brian/);
 });
 
-test('trial limits the session and the number of turns through the same engine', async t => {
+test('trial continues past three turns and 45 seconds while reserving each turn', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const { state, open } = harness(t, { testing: true });
-    await assert.rejects(open({ trial: true, timeoutMs: 45_001 }), { message: 'VOICE_DIALOGUE_INVALID_TIMEOUT' });
-    assert.equal(state.peer, null);
-    await open({ trial: true });
-    for (let index = 1; index <= 3; index++) speak(state, index);
-    assert.equal(state.peer.matching('response.create').length, 3);
-    assert.equal(state.peer.terminated, true);
-    assert.equal(state.events.at(-1).code, 'VOICE_DIALOGUE_TURN_LIMIT');
+    await open();
+    for (let index = 1; index <= 5; index++) {
+        t.mock.timers.tick(15_000);
+        speak(state, index);
+    }
+    assert.equal(state.peer.matching('session.update').length, 1);
+    assert.equal(state.peer.matching('response.create').length, 5);
+    assert.equal(state.peer.terminated, false);
+    assert.equal(state.ledger.totals().heldUsd, 0);
+    assert.ok(state.ledger.totals().estimatedUsd > 0);
+    for (let index = 0; index < 9; index++) state.ledger.reserve('echo');
     assert.equal(state.dialogue.append(PCM), false);
+    assert.equal(state.events.at(-1).code, 'VOICE_DIALOGUE_BUDGET_LIMIT');
+    assert.equal(state.peer.terminated, true);
+    assert.equal(state.ledger.totals().heldUsd, 0.9);
+});
+
+test('extended playback can finish before inactivity and an incomplete reply leaves the conversation usable', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const { state, open } = harness(t, { testing: true });
+    const dialogue = await open({ idleMs: 30_000 });
+    assert.equal(dialogue.append(PCM), true);
+    state.peer.emitEvent('input_audio_buffer.speech_started', { item_id: 'user-1' });
+    commit(state.peer, 1);
+    state.peer.emitEvent('response.created', { response: { id: 'response-1' } });
+    assert.equal(state.peer.matching('response.create')[0].response.max_output_tokens, 1_024);
+    const pcm = Buffer.alloc(96_000, 32).toString('base64');
+    for (let frame = 0; frame < 18; frame++) {
+        state.peer.emitEvent('response.output_audio.delta', { response_id: 'response-1', item_id: 'audio-1', content_index: 0, delta: pcm });
+    }
+    state.peer.emitEvent('response.done', { response: { id: 'response-1', status: 'incomplete',
+        status_details: { reason: 'max_output_tokens' }, usage: USAGE } });
+    t.mock.timers.tick(36_000);
+    assert.equal(state.peer.terminated, false);
+    assert.equal(state.audio.length, 18);
+    assert.ok(state.events.some(event => event.type === 'response_done' && event.status === 'incomplete' &&
+        event.reason === 'max_output_tokens' && event.audioMs === 36_000));
+    assert.equal(state.ledger.totals().heldUsd, 0);
+    dialogue.playbackComplete({ itemId: 'audio-1', responseId: 'response-1' });
+    speak(state, 2);
+    t.mock.timers.tick(30_000);
+    assert.equal(state.dialogue.append(PCM), false);
+    assert.equal(state.events.at(-1).code, 'VOICE_DIALOGUE_IDLE');
 });
 
 test('a long pilot utterance preserves its reservation and lets the next turn continue', async t => {
@@ -142,12 +178,12 @@ test('a long pilot utterance preserves its reservation and lets the next turn co
     assert.equal(state.dialogue.append(chunk), true);
     assert.equal(state.ledger.totals().heldUsd, 0.1);
     state.peer.emitEvent('input_audio_buffer.speech_started', { item_id: 'user-1' });
-    for (let index = 1; index < 80; index++) assert.equal(state.dialogue.append(chunk), true);
+    for (let index = 1; index < 120; index++) assert.equal(state.dialogue.append(chunk), true);
     assert.equal(state.dialogue.append(chunk), false);
     assert.equal(state.events.at(-1).type, 'input_capped');
     const uploaded = state.peer.matching('input_audio_buffer.append');
     const uploadedBytes = uploaded.reduce((total, frame) => total + Buffer.from(frame.audio, 'base64').length, 0);
-    assert.equal(uploadedBytes, (20_000 + 440) * 48);
+    assert.equal(uploadedBytes, (30_000 + 440) * 48);
     commit(state.peer, 1);
     assert.equal(state.dialogue.append(chunk), false);
     assert.equal(state.peer.matching('response.create').length, 0);

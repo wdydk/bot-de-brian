@@ -138,7 +138,8 @@ test('settings are persistent and the only authorized join and leave route throu
     await send('settings', { options: { idioma: 'es', inactividad: 75 } });
     assert.deepEqual(new Store(store.directory).guild(guildId).voiceAi, { voice: 'echo', locale: 'es', idleSeconds: 75 });
     const joined = await send('join');
-    assert.match(joined[1].content, /Activar Timmy/);
+    assert.match(joined[1].content, /Activar Timmy\*\* una vez/);
+    assert.match(joined[1].content, /confirmación privada/);
     assert.equal(actions[0][0], 'join');
     assert.equal(actions[0][1].guild.id, guildId);
     assert.equal(actions[0][1].userId, CREATOR_ID);

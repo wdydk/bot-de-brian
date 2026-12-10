@@ -32,6 +32,7 @@ function voiceLog(event) {
         const label = ['phase', 'type', 'code', 'source', 'status', 'voice'].includes(key);
         const measurement = ['ms', 'responseMs', 'audioEndMs', 'audioMs', 'costUsd', 'wakeDelayMs'].includes(key);
         if (label && typeof value === 'string' && /^[\w-]{1,55}$/.test(value)) safe[key] = value;
+        if (key === 'reason' && ['max_output_tokens', 'content_filter', 'turn_detected', 'client_cancelled'].includes(value)) safe[key] = value;
         if (measurement && Number.isFinite(value)) safe[key] = value;
     }
     if (Object.keys(safe).length) console.info('[VOICE AI]', JSON.stringify(safe));

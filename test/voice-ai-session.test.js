@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter, once } = require('node:events');
 const { setImmediate: flush } = require('node:timers/promises');
 const test = require('node:test');
-const { ChannelType, Collection } = require('discord.js');
+const { ChannelType, Collection, MessageFlags } = require('discord.js');
 const { AudioPlayerStatus, VoiceConnectionStatus } = require('@discordjs/voice');
 const OpusScript = require('opusscript');
 const { CREATOR_ID } = require('../src/sensei');
@@ -31,6 +31,7 @@ function fixture(t, options = {}) {
     let restReads = 0;
     let ends = 0;
     let joins = 0;
+    let rejectFollowUp = options.failFollowUpOnce;
     let engine;
     let sessions;
     const engines = [];
@@ -197,7 +198,15 @@ function fixture(t, options = {}) {
             client.emit('interactionCreate', { isButton: () => true, customId: message.data.custom_id,
                 user: { id }, guild: target.guild, guildId: target.guild.id, channelId: target.roomId, message: { id: messageId },
                 async reply(data) { result.push(data.content); }, async deferUpdate() { result.push('deferred'); },
-                async followUp(data) { result.push(data.content); } });
+                async followUp(data) {
+                    assert.equal(data.flags, MessageFlags.Ephemeral);
+                    assert.equal(result[0], 'deferred');
+                    if (rejectFollowUp) {
+                        rejectFollowUp = false;
+                        throw new Error('Discord follow-up did not reach the participant');
+                    }
+                    result.push(data.content);
+                } });
             await flush();
             return result;
         }
@@ -241,17 +250,23 @@ test('manual activation is the Echo default and only the creator is subscribed a
     const state = fixture(t);
     const armed = await state.join();
     assert.deepEqual(armed, { phase: 'armed', channelId: ROOM_ID, voice: 'echo', wake: false, activatedBy: undefined });
-    assert.match(state.notices[0].content, /Activar Timmy/);
+    assert.match(state.notices[0].content, /Activar Timmy\*\* una vez/);
     assert.match(state.notices[0].content, /pueden ser oídas/);
+    assert.deepEqual(state.notices[0].components[0].components.map(button => button.data.label), ['Activar Timmy', 'Retirar consentimiento']);
     assert.equal(state.engine, undefined);
     assert.deepEqual(state.receivedBy, []);
     assert.match((await state.click(OTHER_ID))[0], /creador/);
     assert.equal(state.engine, undefined);
-    assert.deepEqual(await state.click(CREATOR_ID), ['deferred']);
+    const activation = await state.click(CREATOR_ID);
+    assert.equal(activation[0], 'deferred');
+    assert.match(activation[1], /Ya puedes hablar/);
     assert.equal(state.sessions.status(GUILD_ID).phase, 'listening');
     assert.equal(state.engine.voice, 'echo');
     assert.equal(state.engine.locale, 'auto');
     assert.equal(state.engine.idleMs, 60_000);
+    assert.deepEqual(state.receivedBy, [CREATOR_ID]);
+    assert.match((await state.click(CREATOR_ID))[1], /Ya puedes hablar/);
+    assert.equal(state.engines.length, 1);
     assert.deepEqual(state.receivedBy, [CREATOR_ID]);
     state.receiver.emit('data', packet());
     assert.deepEqual(state.input.map(pcm => pcm.length), [960]);
@@ -281,6 +296,17 @@ test('an armed session automatically leaves without ever sending audio to OpenAI
     assert.equal(state.sessions.status(GUILD_ID), null);
 });
 
+test('a failed private confirmation can be retried without reopening the participant context', async t => {
+    const state = fixture(t, { failFollowUpOnce: true });
+    await state.join();
+    assert.deepEqual(await state.click(CREATOR_ID), ['deferred']);
+    assert.equal(state.sessions.status(GUILD_ID).phase, 'listening');
+    assert.match(state.notices.at(-1).content, /Escucha activa/);
+    assert.match((await state.click(CREATOR_ID))[1], /Ya puedes hablar/);
+    assert.equal(state.engines.length, 1);
+    assert.deepEqual(state.receivedBy, [CREATOR_ID]);
+});
+
 test('a configured wake detector sees only local 16 kHz input until activation and dialogue inactivity disconnects', async t => {
     const localInput = [];
     let workerClosed = false;
@@ -291,12 +317,14 @@ test('a configured wake detector sees only local 16 kHz input until activation a
     } });
     await state.join({ voice: 'cedar', locale: 'es', wake: true, idleSeconds: 30 });
     assert.deepEqual(state.receivedBy, []);
-    await state.click(CREATOR_ID, 1);
+    const activation = await state.click(CREATOR_ID, 1);
+    assert.deepEqual(activation, ['deferred']);
     state.receiver.emit('data', packet());
     assert.deepEqual(localInput.map(pcm => pcm.length), [640]);
     assert.equal(state.engine, undefined);
     wake();
     await flush();
+    assert.match(activation[1], /Ya puedes hablar/);
     assert.equal(workerClosed, true);
     assert.equal(state.sessions.status(GUILD_ID).activatedBy, 'wake');
     assert.equal(state.engine.voice, 'cedar');
@@ -350,8 +378,9 @@ test('only an authorized participant who accepted is subscribed and each turn st
     assert.match((await state.click(THIRD_ID))[0], /No tienes acceso/);
     assert.deepEqual(await state.click(OTHER_ID, 0, 'uncorrelated-notice'), []);
     assert.equal(state.engines.length, 0);
-    await state.click(CREATOR_ID);
-    await state.click(OTHER_ID);
+    assert.match((await state.click(CREATOR_ID))[1], /Ya puedes hablar/);
+    assert.deepEqual(state.receivedBy, [CREATOR_ID]);
+    assert.match((await state.click(OTHER_ID))[1], /Ya puedes hablar/);
     assert.deepEqual(state.receivedBy, [CREATOR_ID, OTHER_ID]);
     assert.deepEqual(state.scoped, [{ guildId: GUILD_ID, userId: CREATOR_ID }, { guildId: GUILD_ID, userId: OTHER_ID }]);
     assert.deepEqual(state.engines.map(engine => engine.params.participant.isCreator), [true, false]);

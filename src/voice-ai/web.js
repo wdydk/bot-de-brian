@@ -67,7 +67,7 @@ function selectedGuildPanel(guild, options, policy, usage, csrf, wakeAvailable) 
         <label class="tm-voice-input">Límite mensual de este servidor en USD<input type="number" name="limit" min="0" max="20" step="0.01" value="${escape(policy.limitUsd ?? '')}"></label>
         <p>Deja el campo de gasto vacío para aplicar el presupuesto global.</p>
         <label><input type="checkbox" name="wake" value="yes"${policy.wake ? ' checked' : ''}> Permitir «Oye, Timmy» de forma experimental</label>
-        ${wakeAvailable === false ? '<p>El detector local aún no está configurado en esta instancia.</p>' : ''}
+        ${wakeAvailable === false ? '<p>La activación experimental está deshabilitada en esta instancia. Esta configuración se aplica cuando la instancia admite la frase.</p>' : ''}
         <button class="button primary" name="action" value="save">Guardar configuración</button></form>` : '<p>Discord no devolvió los roles y canales. Vuelve a cargar esta página para editar la configuración.</p>';
     return `<section><h2>${escape(guild.name)}</h2><p><code>${escape(guild.id)}</code></p>${selectors}<div class="tm-actions">${policy.mode === 'disabled' ? '' : actionButton(csrf, guild.id, 'disable', 'Desactivar Voice AI en este servidor')}</div>${usageSection(usage)}</section>`;
 }

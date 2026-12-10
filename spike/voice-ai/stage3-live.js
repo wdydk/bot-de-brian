@@ -29,7 +29,8 @@ function readLabConfig(env) {
     }
     const tokenId = Buffer.from(token.split('.')[0], 'base64url').toString('utf8');
     if (appId === ORIGINAL_APP_ID || tokenId !== appId) throw fault('VOICE_LAB_APP_MISMATCH');
-    return { token, appId, guildId };
+    const wakeModel = env.VOICE_SPIKE_LAB_WAKE_ENABLED === 'true' ? env.VOICE_SPIKE_WAKE_MODEL : undefined;
+    return { token, appId, guildId, wakeModel };
 }
 
 function webClientFor(client, guildId) {
@@ -71,7 +72,7 @@ async function runStage3Lab(env = process.env, log = data => console.log(JSON.st
         partials: [Partials.Channel, Partials.Message, Partials.GuildMember], allowedMentions: { parse: [] } });
     const store = new Store(join(env.RAILWAY_VOLUME_MOUNT_PATH, 'stage4-voice-control'));
     const runtime = { ...env, VOICE_AI_ENABLED: 'true', VOICE_AI_TESTING: 'true', REGISTER_SLASH: 'true',
-        VOICE_AI_WAKE_MODEL: env.VOICE_SPIKE_WAKE_MODEL, VOICE_AI_WAKE_PYTHON: env.VOICE_SPIKE_PYTHON };
+        VOICE_AI_WAKE_MODEL: config.wakeModel, VOICE_AI_WAKE_PYTHON: env.VOICE_SPIKE_PYTHON };
     const voiceAi = createVoiceAi({ client, store, env: runtime, guildAllowed: id => id === config.guildId });
     let web, timer, stopping;
     async function close() {
@@ -106,7 +107,7 @@ async function runStage3Lab(env = process.env, log = data => console.log(JSON.st
         const policy = voiceAi.control.getPolicy(config.guildId);
         const creatorChannel = client.guilds.cache.get(config.guildId)?.voiceStates.cache.get(CREATOR_ID)?.channelId;
         log({ phase: 'STAGE3_LAB', code: 'READY', oauthConfigured: Boolean(env.DISCORD_CLIENT_SECRET),
-            accessMode: policy.mode, paused: voiceAi.control.isEmergency(), allowedChannels: policy.channels.length,
+            accessMode: policy.mode, paused: voiceAi.control.isEmergency(), wakeAvailable: voiceAi.control.wakeAvailable, allowedChannels: policy.channels.length,
             testChannelSelected: policy.channels.includes(env.VOICE_SPIKE_CHANNEL_ID),
             creatorInVoice: Boolean(creatorChannel), creatorChannelSelected: policy.channels.includes(creatorChannel),
             estimatedUsd: usage.testing.estimatedUsd,

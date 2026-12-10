@@ -7,22 +7,24 @@ const { MODEL, VOICES, RESERVATION_USD } = require('./budget');
 const PCM_RATE = 24_000;
 const BYTES_PER_MS = PCM_RATE * 2 / 1000;
 const DEFAULT_VOICE = 'echo';
-const TRIAL_TURNS = 3;
-const TRIAL_SESSION_MS = 45_000;
-const PILOT_TURNS = 120;
-const PILOT_SESSION_MS = 15 * 60_000;
+const LEGACY_TURNS = 3;
+const LEGACY_SESSION_MS = 45_000;
+const MAX_TIMEOUT_MS = 60 * 60_000;
 const DEFAULT_IDLE_MS = 60_000;
 const MAX_IDLE_MS = 5 * 60_000;
 const PILOT_HANDSHAKE_MS = 12_000;
-const TRIAL_INPUT_MS = 8_000;
-const PILOT_INPUT_MS = 20_000;
-const OUTPUT_BYTES = BYTES_PER_MS * 12_000;
+const LEGACY_INPUT_MS = 8_000;
+const LEGACY_OUTPUT_MS = 12_000;
+const LEGACY_OUTPUT_TOKENS = 240;
+const PILOT_INPUT_MS = 30_000;
+const PILOT_OUTPUT_MS = 45_000;
+const PILOT_OUTPUT_TOKENS = 1_024;
 const CHUNK_BYTES = BYTES_PER_MS * 250;
-const MAX_OUTPUT_TOKENS = 240;
 const CONTEXT_TOKENS = 5_000;
+const RECENT_EVENT_IDS = 256;
 const SILENCE_MS = 440;
 const LEGACY_INSTRUCTIONS = 'Eres Timmy, un androide analítico y sereno. Responde con una frase breve, natural y precisa en el idioma de tu creador. Usa español por defecto.';
-const PERSONALITY = 'Eres Timmy Max. Tu personalidad se inspira en L de Death Note: frío y reservado, investigador, analítico y observador. Habla con calma, seriedad y naturalidad. Usa humor seco cuando encaje. Examina la situación antes de responder, señala contradicciones con tacto y distingue hechos comprobados, hipótesis y suposiciones. Responde con inteligencia y concisión, sin expresiones robóticas ni repeticiones. Conserva tu identidad como Timmy Max y adapta tu manera de hablar al idioma de tu interlocutor.';
+const PERSONALITY = 'Eres Timmy Max. Tu personalidad se inspira en L de Death Note: frío y reservado, investigador, analítico y observador. Habla con calma, seriedad y naturalidad. Usa humor seco cuando encaje. Examina la situación antes de responder, señala contradicciones con tacto y distingue hechos comprobados, hipótesis y suposiciones. Responde directamente a lo que te dicen y evita repetir el saludo. Cuando te pidan una explicación, desarrolla la idea y termina con una frase completa. Conserva tu identidad como Timmy Max y adapta tu manera de hablar al idioma de tu interlocutor.';
 const LOCALE_NAMES = new Intl.DisplayNames(['es'], { type: 'language', fallback: 'none' });
 
 function instructionsFor(locale, participant) {
@@ -46,14 +48,13 @@ function connect(key) {
     });
 }
 
-function config(voice, instructions) {
+function config(voice, instructions, outputTokens) {
     return {
         type: 'realtime', instructions, tools: [], tracing: null,
-        output_modalities: ['audio'], max_output_tokens: MAX_OUTPUT_TOKENS,
+        output_modalities: ['audio'], max_output_tokens: outputTokens,
         reasoning: { effort: 'low' },
-        // Even if every token in the 5k conversation were audio, uncached input
-        // costs $0.05. Output costs at most $0.0048, leaving ample margin within
-        // the $0.10 reservation for the fixed instructions and overhead.
+        // At uncached audio rates, 5k context tokens cost $0.05 and 1,024
+        // output tokens cost $0.02048. The $0.10 hold also covers instructions and overhead.
         truncation: { type: 'retention_ratio', retention_ratio: 0.8, token_limits: { post_instructions: CONTEXT_TOKENS } },
         audio: {
             input: { format: { type: 'audio/pcm', rate: PCM_RATE }, turn_detection: {
@@ -65,11 +66,11 @@ function config(voice, instructions) {
     };
 }
 
-function confirmsLimits(session, voice) {
+function confirmsLimits(session, voice, outputTokens) {
     const input = session?.audio?.input;
     const output = session?.audio?.output;
     const vad = input?.turn_detection;
-    return session?.max_output_tokens === MAX_OUTPUT_TOKENS &&
+    return session?.max_output_tokens === outputTokens &&
         session.truncation?.type === 'retention_ratio' &&
         session.truncation.token_limits?.post_instructions === CONTEXT_TOKENS &&
         input?.format?.type === 'audio/pcm' && input.format.rate === PCM_RATE && !input.transcription &&
@@ -78,15 +79,24 @@ function confirmsLimits(session, voice) {
         vad.idle_timeout_ms == null && session.tools?.length === 0;
 }
 
+function remember(set, id) {
+    if (set.has(id)) return;
+    if (set.size >= RECENT_EVENT_IDS) set.delete(set.values().next().value);
+    set.add(id);
+}
+
 async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = () => {}, onEvent = () => {},
     onInterrupt = () => null, createSocket = connect, signal, timeoutMs, idleMs }, policy) {
-    const { instructions, maxTurns, sessionMs, inputMs, handshakeMs } = policy;
+    const { instructions, maxTurns, sessionMs, inputMs, handshakeMs, outputMs, outputTokens } = policy;
     const inputBytes = BYTES_PER_MS * inputMs;
+    const outputBytes = BYTES_PER_MS * outputMs;
     timeoutMs ??= sessionMs;
     idleMs ??= policy.idleMs;
     if (!VOICES.includes(voice)) throw new Error('VOICE_DIALOGUE_INVALID_VOICE');
     if (typeof key !== 'string' || !key.trim()) throw new Error('VOICE_DIALOGUE_KEY_REQUIRED');
-    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > sessionMs) throw new Error('VOICE_DIALOGUE_INVALID_TIMEOUT');
+    if (timeoutMs !== undefined && (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > (sessionMs ?? MAX_TIMEOUT_MS))) {
+        throw new Error('VOICE_DIALOGUE_INVALID_TIMEOUT');
+    }
     if (!Number.isSafeInteger(idleMs) || idleMs < (policy.idleMs ? 1 : 0) || idleMs > MAX_IDLE_MS) {
         throw new Error('VOICE_DIALOGUE_INVALID_IDLE_TIMEOUT');
     }
@@ -111,7 +121,7 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
         const items = new Set();
         const queue = [];
         const started = performance.now();
-        const timer = setTimeout(() => close('VOICE_DIALOGUE_TIMEOUT'), timeoutMs);
+        const timer = timeoutMs !== undefined ? setTimeout(() => close('VOICE_DIALOGUE_TIMEOUT'), timeoutMs) : null;
         const handshakeTimer = handshakeMs
             ? setTimeout(() => close('VOICE_DIALOGUE_HANDSHAKE_TIMEOUT'), handshakeMs)
             : null;
@@ -140,6 +150,7 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
         function refreshIdle() {
             if (!idleMs || state !== 'ready') return;
             clearTimeout(idleTimer);
+            if (sourceSpeaking || active || playback || queue.length) return;
             idleTimer = setTimeout(() => close('VOICE_DIALOGUE_IDLE'), idleMs);
         }
 
@@ -194,14 +205,15 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
         function pump() {
             if (state !== 'ready' || active || sourceSpeaking || waitingForInputEnd || truncating || !items.has(queue[0]?.itemId)) return;
             active = { ...queue.shift(), requestedAt: performance.now(), outputBytes: 0 };
-            send({ type: 'response.create', response: { max_output_tokens: MAX_OUTPUT_TOKENS } });
+            refreshIdle();
+            send({ type: 'response.create', response: { max_output_tokens: outputTokens } });
         }
 
         function cancel(turn) {
             if (turn.responseId && !turn.cancelled) {
                 turn.cancelled = true;
                 const cancelEventId = `evt_${randomUUID()}`;
-                cancellationIds.add(cancelEventId);
+                remember(cancellationIds, cancelEventId);
                 send({ type: 'response.cancel', response_id: turn.responseId, event_id: cancelEventId });
             }
         }
@@ -249,10 +261,10 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
                 const model = event.session?.model;
                 if (model !== MODEL && !(typeof model === 'string' && model.startsWith(`${MODEL}-`))) return close('VOICE_DIALOGUE_MODEL_MISMATCH');
                 state = 'configuring';
-                return send({ type: 'session.update', session: config(voice, instructions) });
+                return send({ type: 'session.update', session: config(voice, instructions, outputTokens) });
             }
             if (state === 'configuring' && event.type === 'session.updated') {
-                if (!confirmsLimits(event.session, voice)) return close('VOICE_DIALOGUE_CONFIG_MISMATCH');
+                if (!confirmsLimits(event.session, voice, outputTokens)) return close('VOICE_DIALOGUE_CONFIG_MISMATCH');
                 state = 'ready';
                 ready = true;
                 clearTimeout(handshakeTimer);
@@ -270,14 +282,15 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
             if (event.type === 'input_audio_buffer.committed') {
                 if (committed.has(event.item_id)) return;
                 if (!recording || typeof event.item_id !== 'string') return close('VOICE_DIALOGUE_UNRESERVED_INPUT');
-                committed.add(event.item_id);
+                remember(committed, event.item_id);
                 queue.push({ itemId: event.item_id, reservation: recording.reservation });
                 recording = undefined;
+                refreshIdle();
                 return pump();
             }
             if (['conversation.item.added', 'conversation.item.done', 'conversation.item.created'].includes(event.type) && event.item?.role === 'user') {
                 if (typeof event.item.id !== 'string' || (!items.has(event.item.id) && items.size === maxTurns)) return close('VOICE_DIALOGUE_UNEXPECTED_ITEM');
-                items.add(event.item.id);
+                remember(items, event.item.id);
                 return pump();
             }
             if (event.type === 'conversation.item.truncated' && truncating && event.item_id === truncating.itemId && event.audio_end_ms === truncating.audioEndMs) {
@@ -295,7 +308,7 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
                 if (event.content_index !== 0 || typeof event.item_id !== 'string' || typeof event.delta !== 'string' ||
                     (active.outputItem && active.outputItem !== event.item_id)) return close('VOICE_DIALOGUE_INVALID_AUDIO');
                 const pcm = Buffer.from(event.delta, 'base64');
-                if (!pcm.length || pcm.length % 2 || active.outputBytes + pcm.length > OUTPUT_BYTES) return close('VOICE_DIALOGUE_INVALID_AUDIO');
+                if (!pcm.length || pcm.length % 2 || active.outputBytes + pcm.length > outputBytes) return close('VOICE_DIALOGUE_INVALID_AUDIO');
                 active.outputItem = event.item_id;
                 playback = active;
                 if (!active.outputBytes) report('first_audio', { responseMs: Math.round(performance.now() - active.requestedAt) });
@@ -310,7 +323,9 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
                 active = undefined;
                 refreshIdle();
                 const status = ['completed', 'cancelled', 'incomplete', 'failed'].includes(event.response.status) ? event.response.status : 'unknown';
-                report('response_done', { costUsd, status, audioMs: Math.floor(turn.outputBytes / BYTES_PER_MS) });
+                const detail = event.response.status_details?.reason;
+                const reason = ['max_output_tokens', 'content_filter', 'turn_detected', 'client_cancelled'].includes(detail) ? detail : undefined;
+                report('response_done', { costUsd, status, reason, audioMs: Math.floor(turn.outputBytes / BYTES_PER_MS) });
                 if (costUsd > RESERVATION_USD) return close('VOICE_DIALOGUE_BUDGET_LIMIT');
                 if (attempts === maxTurns && !recording && !queue.length && !playback) return close('VOICE_DIALOGUE_TURN_LIMIT');
                 return pump();
@@ -333,12 +348,10 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
     });
 }
 
-async function openDialogue({ locale = 'auto', participant, trial = false, ...options }) {
+async function openDialogue({ locale = 'auto', participant, ...options }) {
     return openWithPolicy(options, {
         instructions: instructionsFor(locale, participant),
-        maxTurns: trial ? TRIAL_TURNS : PILOT_TURNS,
-        sessionMs: trial ? TRIAL_SESSION_MS : PILOT_SESSION_MS,
-        inputMs: trial ? TRIAL_INPUT_MS : PILOT_INPUT_MS,
+        inputMs: PILOT_INPUT_MS, outputMs: PILOT_OUTPUT_MS, outputTokens: PILOT_OUTPUT_TOKENS,
         handshakeMs: PILOT_HANDSHAKE_MS,
         idleMs: DEFAULT_IDLE_MS
     });
@@ -347,8 +360,8 @@ async function openDialogue({ locale = 'auto', participant, trial = false, ...op
 async function openLegacyDialogue(options) {
     if (!VOICES.includes(options.voice)) throw new Error('VOICE_DIALOGUE_INVALID_VOICE');
     return openWithPolicy({ ...options, idleMs: 0 }, {
-        instructions: LEGACY_INSTRUCTIONS, maxTurns: TRIAL_TURNS, sessionMs: TRIAL_SESSION_MS,
-        inputMs: TRIAL_INPUT_MS, idleMs: 0
+        instructions: LEGACY_INSTRUCTIONS, maxTurns: LEGACY_TURNS, sessionMs: LEGACY_SESSION_MS,
+        inputMs: LEGACY_INPUT_MS, outputMs: LEGACY_OUTPUT_MS, outputTokens: LEGACY_OUTPUT_TOKENS, idleMs: 0
     });
 }
 

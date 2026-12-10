@@ -71,7 +71,8 @@ test('audio playback memory is bounded even if the consumer stalls', () => {
     const player = new TestPlayer();
     const playback = createPlayback(player);
     try {
-        assert.throws(() => playback.write('too-much', Buffer.alloc(501 * 960)), /AUDIO_QUEUE_LIMIT/);
+        playback.write('too-much', Buffer.alloc(2_250 * 960));
+        assert.throws(() => playback.write('too-much', Buffer.alloc(960)), /AUDIO_QUEUE_LIMIT/);
         assert.equal(playback.interrupt('too-much'), 0);
     } finally { playback.close(); }
 });

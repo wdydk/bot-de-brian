@@ -7,7 +7,7 @@ const OpusScript = require('opusscript');
 const SAMPLES_PER_FRAME = 480;
 const PCM_FRAME_BYTES = SAMPLES_PER_FRAME * 2;
 const DISCORD_FRAME_SAMPLES = 960;
-const MAX_QUEUED_FRAMES = 500;
+const MAX_QUEUED_FRAMES = 2_250; // 45 seconds of 20 ms Discord frames.
 
 function downsampleStereo48(pcm, ratio) {
     if (ratio !== 2 && ratio !== 3) throw new RangeError('PCM_RATIO_INVALID');

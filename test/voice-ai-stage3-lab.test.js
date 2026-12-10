@@ -25,6 +25,13 @@ test('live validation is bound to the authorized lab and rejects the wrong Disco
     assert.throws(() => readLabConfig({ ...env, VOICE_SPIKE_DISCORD_TOKEN: makeToken('1422829801995243520') }), { code: 'VOICE_LAB_APP_MISMATCH' });
 });
 
+test('the live lab defaults to manual activation even with the voice experiment configured for stage one', () => {
+    const wakeModel = '/opt/vosk-model-small-es-0.42';
+    const configured = { ...env, VOICE_SPIKE_WAKE_ENABLED: 'true', VOICE_SPIKE_WAKE_MODEL: wakeModel };
+    assert.equal(readLabConfig(configured).wakeModel, undefined);
+    assert.equal(readLabConfig({ ...configured, VOICE_SPIKE_LAB_WAKE_ENABLED: 'true' }).wakeModel, wakeModel);
+});
+
 test('lab HTTP uses the real Creator Center and exposes no other Timmy panels or guilds', async t => {
     const directory = mkdtempSync(join(tmpdir(), 'timmy-voice-stage3-lab-'));
     const client = { isReady: () => true, guilds: { cache: new Map([[GUILD, { id: GUILD }], [OTHER, { id: OTHER }]]) } };

@@ -14,9 +14,10 @@ const { startWakeWorker } = require('./wake-worker');
 const { VoiceConnectionStatus, EndBehaviorType } = discordVoice;
 const ROOM_PERMISSIONS = [P.ViewChannel, P.Connect, P.Speak, P.SendMessages];
 const FINISHED = 'Timmy Voice AI · Sesión finalizada. Micrófono desactivado.';
-const CONSENT = 'Timmy Voice AI · Pulsa **Activar Timmy** si aceptas que se procese tu voz con OpenAI. Se escucha únicamente a los participantes autorizados que acepten. Las respuestas de Timmy pueden ser oídas por los participantes del canal. Usa **Retirar consentimiento** para dejar de participar.';
-const WAKE_CONSENT = ' Con el otro botón puedes aceptar y esperar la frase «Oye, Timmy». Hasta detectarla, tu pista se procesa solo en local.';
-const LIMITS = Object.freeze({ guilds: 3, participants: 4, realtime: 8, wake: 2, turnMs: 45_000 });
+const CONSENT = 'Timmy Voice AI · Pulsa **Activar Timmy** una vez si aceptas que se procese tu voz con OpenAI. Cuando recibas la confirmación privada, habla con naturalidad. Se escucha únicamente a los participantes autorizados que acepten. Las respuestas de Timmy pueden ser oídas por los participantes del canal. Usa **Retirar consentimiento** para dejar de participar.';
+const ACTIVATION_READY = 'Ya puedes hablar con Timmy. Tu consentimiento se mantiene durante esta sesión.';
+const WAKE_CONSENT = ' Si prefieres usar la frase experimental, elige **Aceptar y esperar «Oye, Timmy»**. Hasta detectar la frase, tu voz se procesa solo en local.';
+const LIMITS = Object.freeze({ guilds: 3, participants: 4, realtime: 8, wake: 2, turnMs: 120_000 });
 
 function issue(code, message) {
     return Object.assign(new UserError(message), { code });
@@ -133,7 +134,7 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
         const wake = wakeAllowed(session);
         const active = [...session.participants.values()].filter(person => person.phase === 'listening' || person.phase === 'announcing').length;
         const local = [...session.participants.values()].filter(person => person.phase === 'wake').length;
-        const label = active ? ` **Escucha activa**, ${active} participante(s) con consentimiento. Habla cuando tu turno esté libre.` : '';
+        const label = active ? ` **Escucha activa**, ${active} participante(s) con consentimiento.` : '';
         const localLabel = local ? ` **Detección local activa**, ${local} participante(s) con consentimiento.` : '';
         const turn = session.turn && validParticipant(session, session.turn) ? ` **Turno de <@${session.turn.userId}>**.` : '';
         const content = CONSENT + (wake ? WAKE_CONSENT : '') + label + localLabel + turn;
@@ -234,11 +235,16 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
         finally { clearTimeout(timer); }
     }
 
+    function watchTurn(session, participant) {
+        clearTimeout(session.turnTimer);
+        session.turnTimer = setTimeout(() => dropParticipant(session, participant, 'VOICE_TURN_TIMEOUT'), LIMITS.turnMs);
+        session.turnTimer.unref?.();
+    }
+
     function claimTurn(session, participant) {
         if (session.turn) return session.turn === participant;
         session.turn = participant;
-        session.turnTimer = setTimeout(() => dropParticipant(session, participant, 'VOICE_TURN_TIMEOUT'), LIMITS.turnMs);
-        session.turnTimer.unref?.();
+        watchTurn(session, participant);
         refreshNotice(session);
         return true;
     }
@@ -274,13 +280,14 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
     }
 
     function onDialogueEvent(session, participant, event) {
-        const { type, ms, responseMs, audioEndMs, audioMs, costUsd, status } = event;
-        log({ phase: 'DIALOGUE', type, ms, responseMs, audioEndMs, audioMs, costUsd, status });
+        const { type, ms, responseMs, audioEndMs, audioMs, costUsd, status, reason } = event;
+        log({ phase: 'DIALOGUE', type, ms, responseMs, audioEndMs, audioMs, costUsd, status, reason });
         if (type === 'closed') {
             const code = typeof event.code === 'string' && /^VOICE_DIALOGUE_[A-Z0-9_]+$/.test(event.code) ? event.code : 'DIALOGUE_CLOSED';
             return dropParticipant(session, participant, code);
         }
         if (!checkParticipant(session, participant) || session.turn !== participant) return;
+        if (type === 'speech_started') watchTurn(session, participant);
         if (type === 'response_started') participant.responseGeneration = participant.generation;
         if (type === 'audio-done' && participant.output?.itemId === event.itemId) session.playback.end(participant.output.key);
         if (type === 'response_done' && !participant.output && !participant.speaking &&
@@ -322,16 +329,19 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
         session.activatedBy = source;
         subscribeParticipant(session, participant);
         log({ phase: 'ACTIVATED', source });
+        return true;
     }
 
-    async function consentWake(session, participant) {
+    async function consentWake(session, participant, interaction) {
         if (!wakeAllowed(session)) throw issue('VOICE_WAKE_UNAVAILABLE', 'La activación experimental no está disponible en esta sala.');
         if (wakeSlots >= LIMITS.wake) throw issue('VOICE_WAKE_LIMIT', 'El detector local está ocupado. Usa Activar Timmy.');
         wakeSlots++;
         participant.wakeLease = true;
         participant.phase = 'wake';
         participant.wakeWorker = startWake(wakeConfig, () => {
-            void activate(session, participant, 'wake').catch(() => dropParticipant(session, participant, 'ACTIVATION_FAILED'));
+            void activate(session, participant, 'wake')
+                .then(ready => { if (ready) return followUpPrivate(interaction, ACTIVATION_READY); })
+                .catch(() => dropParticipant(session, participant, 'ACTIVATION_FAILED'));
         }, event => {
             if (/^WAKE_WORKER_[A-Z_]+$/.test(event?.code ?? '')) dropParticipant(session, participant, 'WAKE_FAILED');
         });
@@ -371,15 +381,18 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
             if (session.consentRequests.get(userId) === request) session.consentRequests.delete(userId);
         }
         participant = session.participants.get(userId);
-        if (participant && (participant.phase !== 'wake' || action === 'wake')) return;
+        if (participant && (participant.phase !== 'wake' || action === 'wake')) {
+            if (participant.phase === 'listening') return followUpPrivate(interaction, ACTIVATION_READY);
+            return;
+        }
         if (!participant) {
             if (session.participants.size >= LIMITS.participants) return followUpPrivate(interaction, 'La sala alcanzó el límite de participantes simultáneos.');
             participant = { userId, controller: new AbortController(), generation: 0 };
             session.participants.set(userId, participant);
         }
         try {
-            if (action === 'wake') await consentWake(session, participant);
-            else await activate(session, participant, 'button');
+            if (action === 'wake') await consentWake(session, participant, interaction);
+            else if (await activate(session, participant, 'button')) await followUpPrivate(interaction, ACTIVATION_READY);
         } catch (error) {
             dropParticipant(session, participant, 'ACTIVATION_FAILED');
             await followUpPrivate(interaction, error instanceof UserError ? error.message : 'No pude iniciar la conversación de voz.');
