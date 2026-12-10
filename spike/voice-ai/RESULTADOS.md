@@ -80,3 +80,24 @@ El modo de conversación abre Realtime solo después de la activación. La prueb
 - **Runtime en Railway.** La imagen del commit `be3d651` compiló en `iad` con Vosk, el modelo español validado por SHA-256 y las dependencias Node. El proceso Python emitió `ready` durante la construcción. El despliegue aislado completó el chequeo DAVE sin conectarse a Discord.
 - **Persistencia en Railway.** El primer intento de inicialización recibió `EACCES` en el volumen. El arranque del commit `68509f7` ajusta la propiedad del montaje aprobado y baja de privilegios antes de ejecutar Node. Un despliegue inicializó SQLite y un segundo lo abrió desde el mismo volumen. Ambos registraron $0 confirmados, $0 reservados y $1 disponible. El servicio volvió al modo de chequeo.
 - **Pendientes.** Recepción y reproducción reales en Discord desde ambos dispositivos, autenticación y comparación Cedar/Echo en OpenAI, e interrupción audible en una conversación. Las pruebas automatizadas usaron simulaciones. Gasto efectivo de API en esta revisión: **$0.00**.
+
+## Primera ejecución con credenciales del laboratorio
+
+`Only She` inició sesión en el Gateway de Discord con la aplicación configurada. El despliegue anterior ejecutaba solo `runtime-check`, que carga DAVE y se cierra sin iniciar sesión. Se activó `tone` en el servicio temporal. El controlador verificó que el canal configurado era de voz normal y privado, y esperó hasta dos minutos sin abrir el micrófono. El primer intento se cerró porque el canal seguía vacío. En el intento siguiente detectó al creador, negoció **DAVE v1**, recibió y decodificó **12 paquetes con señal** y envió el tono. El despacho del tono comenzó **88 ms** después de preparar la prueba de audio. Queda pendiente confirmar de oído el tono e identificar el dispositivo utilizado.
+
+OpenAI aceptó la clave del servicio temporal para `gpt-realtime-2.1-mini`. La primera solicitud de Cedar devolvió uso facturable y una respuesta que la prueba clasificó como incompleta. Se acortó la frase y se acotó la salida a 320 tokens, dentro de la misma reserva por intento. Cedar y Echo completaron el segundo ensayo desde Railway. La prueba consumió los fragmentos PCM en RAM, sin reproducirlos por Discord.
+
+| Voz | Primer fragmento | Duración del audio | Coste estimado de la muestra completa |
+|---|---:|---:|---:|
+| Cedar | 501 ms | 3,35 s | $0.0014756 |
+| Echo | 613 ms | 2,55 s | $0.0012516 |
+
+En una segunda prueba, el bot envió ambas muestras al reproductor del canal bajo DAVE v1. Cedar entregó su primer fragmento en **468 ms** y generó **2,80 s** de audio. Echo lo entregó en **396 ms** y generó **3,05 s**. Cada pasada invirtió el orden de latencia observado desde Railway, de modo que estas observaciones individuales sirven para verificar el flujo y momento de la prueba. La preferencia auditiva queda pendiente de confirmación del creador.
+
+La primera conversación real se activó con el botón. El primer turno empezó a devolver audio 481 ms después de la solicitud de respuesta. Una intervención detuvo el reproductor, truncó la salida a **80 ms** de audio despachado y canceló la respuesta en OpenAI. El turno siguiente terminó correctamente, con el primer audio en 345 ms. El límite de seis segundos cerró la sesión durante el tercer turno. El ajuste posterior recorta las intervenciones a ocho segundos y conserva la sesión. La prueba local verifica que no se crea otra reserva ni se empieza a responder hasta que cesa la intervención.
+
+La segunda conversación, con Echo y activada también mediante el botón, completó sus tres turnos y llegó al cierre previsto. Se comprobó una segunda variante de la interrupción, con la generación ya finalizada y audio aún en reproducción. Timmy cortó la salida tras **2,32 s** de los 4,85 s generados y procesó la respuesta siguiente. El primer audio de los tres turnos llegó en 432, 425 y 460 ms desde cada solicitud de respuesta.
+
+El registro acumuló **$0.0181716 de coste estimado**, **$0.10 en reserva conservadora del turno sin cierre contable** y **$0.8818284 disponibles** tras las dos conversaciones. Todas las solicitudes usaron el volumen del laboratorio.
+
+La pasada `wake-check` validó la frase en Discord sin abrir un WebSocket de OpenAI. El detector emitió `WAKE_DETECTED` con **31 paquetes con señal** y **700 ms** de demora según el reloj PCM de Vosk. Es una detección real con la voz del creador. El corpus sintético independiente conserva su utilidad para medir la sensibilidad y los falsos positivos en condiciones variadas. Al terminar, el servicio temporal volvió a `VOICE_SPIKE_MODE=runtime-check` con la captura deshabilitada.
