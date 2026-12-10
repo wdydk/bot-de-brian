@@ -24,6 +24,7 @@ const adminActions=require('./src/admin-actions');
 const expressions=require('./src/expression-import');
 const {installServerAudit}=require('./src/server-audit');
 const {installServerPro,recordActivity}=require('./src/server-pro');
+const {Analytics}=require('./src/analytics');
 const { Competitive } = require('./src/competitive');
 const { CompetitiveTickets, inviteRequest } = require('./src/competitive-tickets');
 const { ProfileSetup } = require('./src/competitive-profile');
@@ -145,6 +146,7 @@ function buildBot({ store, client, ai } = {}) {
     const giveaways = new Giveaways(store, client, studio);
     const scheduledEvents = new ScheduledEvents(store, client);
     const rewards = new Rewards(store, log);
+    const analytics=new Analytics(store);
     const boosterRoles = new BoosterRoles(store);
     const birthdays = new Birthdays(store,client);
     const verification = new Verification(store, tickets, log);
@@ -678,7 +680,7 @@ function buildBot({ store, client, ai } = {}) {
     const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets, extraTickets });
     installAudit(client,store);
     installServerAudit(client,store,log);
-    installServerPro({add,store,log,privateReply,previewAdminPlan});
+    installServerPro({add,store,log,privateReply,previewAdminPlan,analytics});
     installRewards({ add, optConfig, getChannel, rewards, store, studio, saveConfig: community.save, privateReply });
     add('ping', 'Comprueba conexión y latencia', '>ping', { guild: false }, async ctx => ctx.reply(`🏓 Pong • Gateway: ${client.ws.ping} ms`));
     add('avatar', 'Muestra un avatar', '>avatar [@usuario]', { aliases: ['av', 'pfp'], params: [userParam('usuario', false)] }, async (ctx, args) => {
@@ -1411,6 +1413,7 @@ function buildBot({ store, client, ai } = {}) {
             if (message.guild && await autoModerate(message)) return;
             if (await handleBanRequest(message)) return;
             const cfg = message.guild ? store.guild(message.guild.id) : null;
+            if(cfg?.analytics?.enabled&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]){try{analytics.record(message);}catch(e){console.warn('[ANALYTICS]',e.code||e.name);}}
             const prefixes = [...new Set([cfg?.prefix, process.env.PREFIX, '>', ','].filter(Boolean))].sort((a, b) => b.length - a.length);
             const prefix = prefixes.find(p => message.content.startsWith(p));
             if (prefix) {
@@ -1842,7 +1845,7 @@ function buildBot({ store, client, ai } = {}) {
     client.on('error', error => console.error('[CLIENT]', error.message));
     client.once('clientReady', async () => {
         console.log(`✅ Timmy Max v3.3 conectado como ${client.user.tag}`);
-        giveaways.start(); birthdays.start(); verification.start(client);
+        giveaways.start(); birthdays.start(); verification.start(client); analytics.start();
         emojis.refresh().catch(error => console.warn('[EMOJI] Usando los equivalentes de teclado:', error.code || error.name));
         for (const guild of client.guilds.cache.values()) {
             if(ownerControl.blocked(guild.id)){
@@ -1890,14 +1893,14 @@ function buildBot({ store, client, ai } = {}) {
         clearInterval(ownerRetry);
         for (const timer of emptyVoiceTimers.values()) clearTimeout(timer);
         await giveaways.close(); await birthdays.close();
-        await officialRuntime.close();roblox.close();music.closeAll(); protection.close(); rewards.close(); store.save();
+        await officialRuntime.close();roblox.close();music.closeAll(); protection.close(); rewards.close(); analytics.close(); clearInterval(verification.closeTimer); store.save();
         if (webServer) await webServer.close();
         await client.destroy();
     }
     async function startWeb() {
         if (process.env.WEB_ENABLED !== 'true' || webServer) return;
         const { createWeb } = require('./src/web');
-        webServer = createWeb({ client, store, definitions, slashDefinitions:slashDefinitions(), rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog: music.catalog, tickets, log, ownerControl });
+        webServer = createWeb({ client, store, definitions, slashDefinitions:slashDefinitions(), rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog: music.catalog, tickets, log, ownerControl, analytics });
         const port = Number(process.env.PORT || 8080);
         await webServer.listen(port);
         console.log(`[WEB] Página de comandos escuchando en ${port}.`);

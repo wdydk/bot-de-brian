@@ -3,7 +3,7 @@
 const {CREATOR_ID}=require('./sensei');
 const GUIDE = 'Para recomendar comandos, usa únicamente las entradas del CATÁLOGO VERIFICADO. Copia el nombre completo (incluido el comando padre y subcomando), respeta el prefijo y los argumentos documentados; nunca inventes abreviaturas, opciones ni rutas slash. Usa ejemplos entre comillas invertidas. No conviertas un subcomando en un comando independiente. Si el catálogo no permite confirmar la sintaxis o el acceso, dilo y recomienda >help. Los permisos y requisitos finales siempre se comprueban al ejecutar.';
 const serverActions={
- check:'>serverpro check',staff:'>serverpro staff [7|30]',history:'>serverpro history @usuario',design:'>serverpro design community|competitive|support',backup:'>serverpro backup create|list|export|preview|restore'
+ check:'>serverpro check',analytics:'>serverpro analytics 7|30',staff:'>serverpro staff [7|30]',history:'>serverpro history @usuario',design:'>serverpro design community|competitive|support',backup:'>serverpro backup create|list|export|preview|restore'
 };
 const tsbActions={
  help:'>tsb help',torneo:'>tsb torneo ver | unir | salir',top:'>tsb top',vs:'>tsb vs @jugador1 @jugador2',leave:'>tsb leave',join:'>tsb join',invite:'>tsb invite [@rival]',swap:'>tsb swap [marcador solicitante-rival]',add:'>tsb add 1 @usuario',remove:'>tsb remove @usuario',score:'>tsb score @jugador1 @jugador2 10-7 [nota]',phase:'>tsb phase 1 low weak @usuario',syncroles:'>tsb syncroles @usuario',publish:'>tsb publish',reset:'>tsb reset @usuario CONFIRMAR',clearboard:'>tsb clearboard CONFIRMAR',deletematch:'>tsb deletematch ID CONFIRMAR'
@@ -83,7 +83,7 @@ function catalog({definitions,slashDefinitions,ctx,cfg,ticket,canShow,canConfigu
         && (d.name !== 'serverpro' || canConfigure(ctx.member,ctx.guild,cfg))).map(d => {
         if (d.name !== 'serverpro') return d;
         const usage = Object.entries(serverActions).filter(([key]) => key !== 'backup' || owner).map(([,value]) => value).join(' ; ');
-        return {...d, usage:usage+(owner ? ' ; >serverpro backup export ID ; >serverpro backup preview ID ; >serverpro backup restore ID CONFIRMAR' : '')};
+        return {...d, usage:usage+(owner ? ' ; >serverpro backup export ID ; >serverpro backup preview ID ; >serverpro backup restore ID CONFIRMAR ; >serverpro analytics on|off' : '')};
     });
     const add = (name, usage, description) => entries.push({name, usage, description});
     if (ctx.user.id === CREATOR_ID) add('filtros','>filtros on|off','Preferencia de conversación del creador');

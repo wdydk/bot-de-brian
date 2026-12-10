@@ -83,13 +83,26 @@ function designPlan(kind){
  if(!Object.hasOwn(plans,kind))throw new UserError('Elige community, competitive o support.');
  return {kind:'plan',actions:plans[kind]};
 }
-function installServerPro({add,store,log,privateReply,previewAdminPlan}){
- add('serverpro','Centro de administración, copias, actividad y diagnóstico','>serverpro check | staff [7|30] | history @user | backup create|list|export|preview|restore | design community|competitive|support', {adminOnly:true,category:'Configuración',private:true,params:[{type:3,name:'opciones',description:'check, staff, history, backup o design',required:false}]},async(ctx,args)=>{
+function installServerPro({add,store,log,privateReply,previewAdminPlan,analytics}){
+ add('serverpro','Centro de administración, copias, actividad y diagnóstico','>serverpro check | staff [7|30] | history @user | backup create|list|export|preview|restore | design community|competitive|support | analytics [7|30|on|off]', {adminOnly:true,category:'Configuración',private:true,params:[{type:3,name:'opciones',description:'check, staff, history, backup o design',required:false}]},async(ctx,args)=>{
   const {guild}=ctx,member=await guild.members.fetch({user:ctx.user.id,force:true}),cfg=store.guild(guild.id);
   if(!canConfigure(member,guild,cfg))throw new UserError('Solo el dueño o el Admin designado.');
   const [command='check',action,id,confirm]=args;
   const card=(title,description)=>privateReply(ctx,{embeds:[new EmbedBuilder().setColor(0x5865f2).setAuthor({name:'TIMMY MAX · SERVER PRO'}).setTitle(title).setDescription(description.slice(0,3900)).setTimestamp()]});
   if(command==='design')return previewAdminPlan(ctx,designPlan(action));
+  if(command==='analytics'){
+   if(!analytics)throw new UserError('Estadísticas no disponibles.');
+   if(action==='on'||action==='off'){
+    assertOwner(member,guild);
+    const enabled=action==='on';
+    store.patchGuild(guild.id,{analytics:{enabled}});
+    if(!enabled)analytics.clear(guild.id);
+    return card('Server Analytics',enabled?'Recopilación activada. Solo actividad de canales públicos; no se almacena contenido.':'Recopilación desactivada y estadísticas activas eliminadas.');
+   }
+   if(!cfg.analytics?.enabled)return card('Server Analytics','El dueño puede activar la recopilación con >serverpro analytics on.');
+   const s=analytics.summary(guild.id,action==='30'?30:7);
+   return card('Actividad real · '+s.days+' días','**Mensajes:** '+s.total+'\n**Miembros activos únicos:** '+s.active+'\n\n'+s.series.map(x=>x.day+': '+x.count).join('\n')+'\n\nSolo canales públicos observados. No se guardan contenidos.');
+  }
   if(command==='check'){
    const problems=permissionReport(guild,await guild.roles.fetch(),await guild.members.fetchMe({force:true}),cfg);
    return card('Diagnóstico de permisos',problems.length?problems.map(x=>'• '+x).join('\n'):'No detecté problemas en las comprobaciones disponibles.');
