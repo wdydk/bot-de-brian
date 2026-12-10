@@ -15,6 +15,7 @@ const adminIntent=require('./src/admin-intent');
 const serverBuilder=require('./src/server-builder');
 const {card,working}=require('./src/work-cards');
 const xpDesigner=require('./src/xp-designer');
+const emojiFinderModule=require('./src/emoji-finder');
 const supportPlan=require('./src/support-plan');
 const channelDialogue=require('./src/channel-dialogue');
 const channelPrivacy=require('./src/bulk-channel-privacy');
@@ -93,6 +94,7 @@ function buildBot({ store, client, ai } = {}) {
     const channelCreations = new Serial();
     const staffBuilds=new ExpiringCache(120000,1000);
     const adminPlans=new ExpiringCache(120000,1000);
+    const emojiFinder=new emojiFinderModule.EmojiFinder();
     const channelDialog=new channelDialogue.ChannelDialogue();
     const bulkPrivacy=new channelPrivacy.BulkPrivacy();
     const adminContext=adminConversation.createContext();
@@ -335,6 +337,18 @@ function buildBot({ store, client, ai } = {}) {
         const cfg=store.guild(ctx.guild.id);
         if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
         return channelDialog.route(ctx,cfg,text,options,(context,raw)=>previewAdminPlan(context,adminIntent.validate(raw)));
+    }
+    async function tryEmojiFinder(ctx,text,options={}){
+        const query=emojiFinderModule.request(text,options);
+        if(!query||!ctx.guild)return false;
+        const cfg=store.guild(ctx.guild.id);
+        if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
+        await requireConfiguredAdmin(ctx,cfg);
+        return working(ctx,async ctx=>{
+            const rows=await emojiFinder.find(query,ctx.guild);
+            await ctx.reply(card(ctx.guild,'Emoji Finder','Emojis para tu servidor',rows.length?emojiFinderModule.describe(rows)+'\n\nDescarga desde el sitio original, sube los emojis a Discord y dime sus nombres si deseas utilizarlos en un diseño. Los que ya coinciden se muestran arriba. Revisa sus licencias antes de usarlos.':'No encontré coincidencias en el catálogo disponible. Prueba otro color o nombre en https://emoji.gg/.'));
+            return true;
+        });
     }
     async function tryXpDesign(ctx,text,options={}){
         if(!ctx.guild)return false;
@@ -737,6 +751,7 @@ function buildBot({ store, client, ai } = {}) {
             if (/^tsb(?:\s|$)/i.test(text.trim())) return competitive.run(ctx,tokenize(text.trim()).slice(1));
             const options={botId:client.user?.id};
             if(await tryBulkPrivacy(ctx,text,options))return;
+            if(await tryEmojiFinder(ctx,text,options))return;
             if(await tryXpDesign(ctx,text,options))return;
             if(await tryServerBuilder(ctx,text,options))return;
             if(await tryChannelDialogue(ctx,text,options))return;
@@ -1453,7 +1468,8 @@ function buildBot({ store, client, ai } = {}) {
                 const options={botId:client.user?.id,requireAddress:true};
                 if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&require('./src/extra-tickets').request(message.content,client.user?.id)&&await extraTickets.route(await makeContext(message),message.content,client.user?.id))return;
                 if(message.guild&&channelPrivacy.request(message.content,options)&&await tryBulkPrivacy(await makeContext(message),message.content,options))return;
-                if(message.guild&&await tryXpDesign(await makeContext(message),message.content,options))return;
+                if(message.guild&&emojiFinderModule.request(message.content,options)&&await tryEmojiFinder(await makeContext(message),message.content,options))return;
+                if(message.guild&&xpDesigner.request(message.content,options)&&await tryXpDesign(await makeContext(message),message.content,options))return;
                 if(message.guild&&(serverBuilder.request(message.content,options)||supportPlan.request(message.content,options))&&await tryServerBuilder(await makeContext(message),message.content,options))return;
                 if(message.guild&&channelDialogue.parse(message.content,options)&&await tryChannelDialogue(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await guided.route(await makeContext(message),message.content))return;
@@ -1537,6 +1553,7 @@ function buildBot({ store, client, ai } = {}) {
                 const ctx = await makeContext(message);
                 if (!attachments.length && replyToTimmy && !directlyMentioned && await tryCommandHelp(ctx,text)) return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryBulkPrivacy(ctx,text,{botId:client.user?.id}))return;
+                if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryEmojiFinder(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryXpDesign(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryServerBuilder(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryChannelDialogue(ctx,text,{botId:client.user?.id}))return;
