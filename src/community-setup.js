@@ -58,7 +58,7 @@ function summary(kind, s) {
             'Pueden solicitar · ' + (s.applicantRole ? roleLabel(s.applicantRole) : 'todos los miembros sin verificar'),
             'Revisan · dueño y administradores', 'Al aprobar · entrega ' + roleLabel(s.roleId) + (s.removeRoleId ? ' y retira ' + roleLabel(s.removeRoleId) : ''),
             'Motivo al denegar · ' + (s.denyReason ? 'obligatorio' : 'opcional'), 'Preguntas · ' + (s.questions.join(' / ') || 'ninguna'),
-            'Panel · **' + s.title + '**\n' + s.text, 'Color · ' + s.color + (s.banner ? ' · con banner' : ''), 'Cierre manual con transcripción privada'];
+            'Panel · **' + s.title + '**\n' + s.text, 'Color · ' + s.color + (s.banner ? ' · con banner' : ''), s.autoClose ? 'Cierre automático tras aprobación (30 s) · transcripción privada' : 'Cierre manual con transcripción privada'];
         case 'snipe': return [status(s.enabled), 'El staff con acceso consulta el último texto eliminado o editado en ese canal durante 5 minutos. Apagarlo borra la memoria de este servidor.'];
         case 'lockdown': return [channelLabel(s.channelId), s.locked ? 'Bloquear Enviar mensajes para @everyone.' : 'Restaurar el permiso anterior del canal.'];
         case 'protection': return [status(s.enabled), 'Aviso en registros desde 5 entradas o 3 eliminaciones de canales o roles en 10 segundos.',
@@ -112,7 +112,7 @@ function render(id, draft, member, rewards) {
             roles('applicantRole', 'Quién puede solicitar (vacío = todos)', true));
     } else if (kind === 'verification') {
         lines.push('Personaliza el panel y escribe hasta tres preguntas de 45 caracteres. Si las dejas vacías, el ticket se abre directamente.');
-        rows.push(row(button('panel', 'Editar panel y preguntas'), button('denyReason', s.denyReason ? 'Motivo obligatorio · Sí' : 'Motivo obligatorio · No')));
+        rows.push(row(button('panel', 'Editar panel y preguntas'), button('denyReason', s.denyReason ? 'Motivo obligatorio · Sí' : 'Motivo obligatorio · No'), button('autoClose', s.autoClose ? 'Cierre automático · Sí' : 'Cierre automático · No')));
     } else if (kind === 'boosts' && step === 1) {
         lines.push('Escribe los beneficios que verá la persona al boostear.', s.perks || 'Puedes añadir una nota o dejar solo el agradecimiento.',
             'Si quieres que Timmy entregue un rol mientras dure el boost, selecciónalo aquí.');
@@ -227,7 +227,7 @@ function communitySetup({ store, rewards, verification, protection, getChannel, 
             }
             if (action === 'next') draft.step = Math.min(last, draft.step + 1);
             else if (action === 'back') draft.step = Math.max(0, draft.step - 1);
-            else if (['enabled', 'gate', 'locked', 'denyReason'].includes(action) && Object.hasOwn(s, action)) s[action] = !s[action];
+            else if (['enabled', 'gate', 'locked', 'denyReason', 'autoClose'].includes(action) && Object.hasOwn(s, action)) s[action] = !s[action];
             else if (['channelId', 'categoryId', 'roleId', 'removeRoleId', 'applicantRole'].includes(action) && Object.hasOwn(s, action)) s[action] = i.values[0] || null;
             else if (i.isModalSubmit() && action.startsWith('submit-')) {
                 const group = action.slice(7), changes = {};

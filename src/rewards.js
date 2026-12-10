@@ -18,6 +18,12 @@ const MILESTONES = [
 const roleName = level => '𝑙𝑒𝑣𝑒𝑙 ' + level;
 const XP_PER_MESSAGE = 15, XP_PER_LEVEL = 100, COOLDOWN = 60000;
 const levelOf = xp => Math.floor(xp / XP_PER_LEVEL);
+function rewardMilestones(cfg){
+    const roles=cfg.levelRoles||{};
+    return [...MILESTONES.map(({level})=>({xp:level*XP_PER_LEVEL,id:roles[level],label:roleName(level)})),
+        ...Object.entries(roles).filter(([key,id])=>/^xp:[1-9]\d{0,9}$/u.test(key)&&typeof id==='string').map(([key,id])=>({xp:Number(key.slice(3)),id,label:key.slice(3)+' XP'}))]
+        .filter(x=>x.id&&Number.isSafeInteger(x.xp)&&x.xp<=2147483647).sort((a,b)=>a.xp-b.xp);
+}
 const DEFAULT_MESSAGES = {
     levels: '{embed}$v{message: {user.mention}}$v{author: {user.name} && {user.avatar}}$v{title: ¡Subiste de nivel!}$v{description: Llegaste al **nivel {level}** en {guild.name}. Ya tienes **{xp} XP**.}$v{thumbnail: {user.avatar}}$v{color: #9381ff}',
     boosts: '{embed}$v{message: {user.mention}}$v{title: ¡Gracias por el boost, {user.name}!}$v{description: Tu boost apoya a **{guild.name}**.\\n\\n{boost.perks}}$v{thumbnail: {user.avatar}}$v{color: #ec89bd}'.replaceAll('\\n', '\n')
@@ -81,8 +87,8 @@ class Rewards {
             this.progress().db.prepare('INSERT INTO xp VALUES(?,?,?,0) ON CONFLICT(guild,user) DO UPDATE SET total=excluded.total').run(guild.id,userId,total);
             const cfg = this.store.guild(guild.id);
             if (!cfg.levels.enabled) return;
-            for (const {level} of MILESTONES) {
-                const id = cfg.levelRoles[level], earned = levelOf(total)>=level;
+            for (const {xp,id} of rewardMilestones(cfg)) {
+                const earned = total>=xp;
                 if (!id || earned === member.roles.cache.has(id)) continue;
                 try {
                     const role = await checkedRole(guild,id,cfg,null,'levels');
@@ -128,17 +134,17 @@ class Rewards {
                     if (dest) await dest.send(this.payload('levels', member, row.total));
                 } catch (error) { await this.log(guild, 'Aviso de nivel pendiente de revisar', String(error.code || error.name)); }
             }
-            for (const milestone of MILESTONES) {
-                const id = cfg.levelRoles[milestone.level];
-                if (milestone.level > level || !id || member.roles.cache.has(id)) continue;
+            for (const milestone of rewardMilestones(cfg)) {
+                const {id,xp}=milestone;
+                if (xp > row.total || member.roles.cache.has(id)) continue;
                 try {
                     const role = await checkedRole(guild, id, cfg, null, 'levels');
-                    await member.roles.add(role, 'Nivel ' + milestone.level + ' alcanzado');
+                    await member.roles.add(role, 'Recompensa de experiencia: '+milestone.label);
                 } catch {
                     const key = guild.id + ':' + id;
                     if (!this.roleAlerts.get(key)) {
                         this.roleAlerts.set(key, true);
-                        await this.log(guild, 'Revisa los roles de nivel', 'No pude entregar ' + roleName(milestone.level) + '. Revisa la jerarquía y guarda Niveles en /setup.');
+                        await this.log(guild, 'Revisa los roles de nivel', 'No pude entregar ' + milestone.label + '. Revisa la jerarquía y guarda Niveles en /setup.');
                     }
                 }
             }

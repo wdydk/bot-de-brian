@@ -1,0 +1,20 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {Analytics}=require('../src/analytics'),{analyticsView}=require('../src/analytics-view');
+const {Store}=require('../src/core'),{ChannelType}=require('discord.js');
+test('analytics is opt-in, counts public messages and distinct members, isolates servers, prunes and clears',t=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'timmy-analytics-')),store=new Store(dir);let now=Date.UTC(2026,11,9);
+ const a=new Analytics(store,()=>now);t.after(()=>{a.close();fs.rmSync(dir,{recursive:true,force:true});});
+ const g={id:'110000000000000001',roles:{everyone:{}}},ch={id:'210000000000000001',name:'general',type:ChannelType.GuildText,permissionsFor:()=>({has:()=>true})},author={id:'310000000000000001'};
+ const msg={guild:g,channel:ch,author};assert.equal(a.record(msg),false);store.guild(g.id).analytics.enabled=true;
+ assert.equal(a.record(msg),true);a.record(msg);a.record({...msg,author:{id:'310000000000000002'}});
+ assert.equal(a.record({...msg,channel:{...ch,permissionsFor:()=>({has:()=>false})}}),false);
+ assert.equal(a.record({...msg,author:{...author,bot:true}}),false);
+ let s=a.summary(g.id);assert.equal(s.total,3);assert.equal(s.active,2);
+ assert.equal(a.summary('110000000000000002').total,0);
+ const html=analyticsView({...g,channels:{cache:new Map([[ch.id,ch]])}},s,{analytics:{enabled:true}},String);
+ assert.match(html,/general/);assert.match(html,/Mensajes observados/);
+ now+=86400000;a.record(msg);assert.equal(a.summary(g.id).active,2);assert.equal(a.summary(g.id).total,4);
+ now+=31*86400000;assert.equal(a.summary(g.id,30).total,0);
+ a.record(msg);a.clear(g.id);assert.equal(a.summary(g.id).total,0);
+});

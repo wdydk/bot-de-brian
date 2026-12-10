@@ -20,9 +20,15 @@ const hidden = { flags: MessageFlags.Ephemeral };
 
 function panel(settings, nonce) {
     const card = new EmbedBuilder().setColor(settings.color || '#84B9A6')
-        .setTitle(settings.title).setDescription(settings.text);
+        .setAuthor({name:'Timmy Max  ·  Verificación'}).setTitle(settings.title).setDescription(settings.text)
+        .addFields({name:'Cómo continuar',value:'Abre tu solicitud con el botón. El equipo revisará tus respuestas en un canal privado.'})
+        .setFooter({text:'Solo tú y el equipo autorizado podrán leer tu solicitud.'});
     if (settings.banner) card.setImage(settings.banner);
     return { embeds: [card], components: [row(button('apply:' + nonce, 'Solicitar verificación', ButtonStyle.Primary))], allowedMentions: silent };
+}
+function verificationName(member,uid){
+    const slug=String(member.displayName||member.user?.username||'usuario').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/gu,'-').replace(/^-+|-+$/gu,'').slice(0,72)||'usuario';
+    return 'verificar-'+slug+'-'+uid.slice(-4);
 }
 class Verification {
     constructor(store, tickets, log) {
@@ -81,7 +87,7 @@ class Verification {
             if (!permissions?.has([P.ViewChannel, P.ManageChannels, P.ManageRoles])) throw new UserError('Revisa los permisos de Timmy para crear tickets privados en la categoría.');
             const answers = settings.questions.map((q, n) => ({ name: q, value: cut(i.fields.getTextInputValue('q' + n), 900) }));
             const channel = await guild.channels.create({
-                name: 'verificar-' + uid, type: ChannelType.GuildText, parent: parent.id,
+                name: verificationName(member,uid), type: ChannelType.GuildText, parent: parent.id,
                 permissionOverwrites: [
                     { id: guild.id, deny: [P.ViewChannel] },
                     { id: uid, allow: [P.ViewChannel, P.SendMessages, P.ReadMessageHistory] },
@@ -89,7 +95,7 @@ class Verification {
                 ], reason: 'Solicitud de verificación de ' + uid
             });
             try {
-                const card = new EmbedBuilder().setTitle('Verificación pendiente').setColor(0xe5b65b)
+                const card = new EmbedBuilder().setAuthor({name:'Timmy Max · Verificación'}).setTitle('Solicitud pendiente de revisión').setColor(0xe5b65b)
                     .setDescription('Solicitud de <@' + uid + '>. Al aprobar se entrega <@&' + settings.roleId + '>' +
                         (settings.removeRoleId ? ' y se retira <@&' + settings.removeRoleId + '>' : '') + '.'+(Date.now()-member.user.createdTimestamp<require('./security-expansion').settings(cfg).age*86400000?'\n⚠ Cuenta reciente; revisar manualmente.':'')).addFields(answers);
                 const first = await channel.send({ embeds: [card], allowedMentions: silent, components: [
@@ -100,6 +106,63 @@ class Verification {
             await i.editReply({ content: 'Tu solicitud está en <#' + channel.id + '>. Allí puedes hablar con el equipo.' });
             await this.log(guild, 'Verificación solicitada', {target:uid,channel});
         });
+    }
+    async archive(guild,channel,reason){
+        const body=await this.tickets.transcript(channel);
+        fs.writeFileSync(path.join(this.tickets.directory,channel.id+'.txt'),body,{mode:0o600});
+        await channel.delete(reason);
+        this.record(guild,channel.id,null);
+    }
+    async sweep(guild,now=Date.now()){
+        const cfg=this.store.guild(guild.id);
+        if(!cfg.verification.enabled||!cfg.verification.autoClose)return;
+        for(const [id,record] of Object.entries(cfg.verificationTickets)){
+            if(record.status!=='aprobada'||!Number.isSafeInteger(record.closeAt)||record.closeAt>now)continue;
+            await this.serial.run(id,async()=>{
+                const fresh=this.store.guild(guild.id),entry=fresh.verificationTickets[id];
+                if(!fresh.verification.enabled||!fresh.verification.autoClose||entry?.status!=='aprobada'||!Number.isSafeInteger(entry.closeAt)||entry.closeAt>now)return;
+                try{
+                    const channel=await guild.channels.fetch(id,{force:true});
+                    if(!channel){this.record(guild,id,null);return;}
+                    if(channel.guild?.id!==guild.id||channel.type!==ChannelType.GuildText)return;
+                    await this.archive(guild,channel,'Verificación aprobada · cierre automático');
+                    await this.log(guild,'Verificación cerrada automáticamente',{target:entry.userId,detail:'Transcripción privada archivada',channel}).catch(()=>{});
+                }catch(error){
+                    if(error.code===10003){this.record(guild,id,null);return;}
+                    console.warn('[VERIFICACIÓN · CIERRE]',error.code||error.name);
+                    // Keep the ticket and retry with a bounded delay if archiving/deletion fails.
+                    const current=this.store.guild(guild.id).verificationTickets[id];
+                    if(current?.status==='aprobada')this.record(guild,id,{...current,closeAt:now+300000});
+                }
+            });
+        }
+    }
+    start(client){
+        if(this.closeTimer)return;
+        let busy=false;
+        const tick=async()=>{
+            if(busy)return;busy=true;
+            try{for(const guild of client.guilds.cache.values())await this.sweep(guild);}
+            catch(error){console.warn('[VERIFICACIÓN · CIERRE]',error.code||error.name);}
+            finally{busy=false;}
+        };
+        this.closeTimer=setInterval(tick,5000);this.closeTimer.unref?.();
+        void tick();
+    }
+    async decisionCard(channel,entry,status,notice,actor,autoClose){
+        const original=await channel.messages.fetch(entry.firstId).catch(()=>null);
+        const card=new EmbedBuilder().setAuthor({name:'Timmy Max · Verificación'})
+            .setTitle(status==='aprobada'?'Verificación aprobada':'Verificación denegada')
+            .setColor(status==='aprobada'?0x23a559:0xed4245)
+            .setDescription('<@'+entry.userId+'> '+notice+'\n\n**Revisado por:** <@'+actor.id+'>')
+            .setFooter({text:autoClose?'Se archivará la transcripción y se cerrará en 30 segundos.':'El equipo puede cerrar y guardar la transcripción.'});
+        const fields=original?.embeds?.[0]?.fields;
+        if(fields?.length)card.addFields(fields.map(({name,value,inline})=>({name,value,inline:Boolean(inline)})));
+        const payload={embeds:[card],components:[row(button('close','Cerrar y guardar transcripción'))],allowedMentions:silent};
+        if(original?.edit){
+            try{await original.edit(payload);return;}catch(error){console.warn('[VERIFICACIÓN · PANEL]',error.code||error.name);}
+        }
+        await channel.send(payload);
     }
     async handle(i) {
         if (!i.customId?.startsWith('tm:verify:')) return false;
@@ -134,16 +197,14 @@ class Verification {
         }
         await i.deferReply(hidden);
         await this.serial.run(id, async () => {
-            entry = cfg.verificationTickets[id];
+            entry = this.store.guild(i.guild.id).verificationTickets[id];
             if (!entry) throw new UserError('El ticket ya está cerrado.');
             const actor = await i.guild.members.fetch({ user: i.user.id, force: true });
             if (!isAdmin(actor, i.guild)) throw new UserError('Se necesita Administrador para continuar.');
             if (action === 'close') {
-                const body = await this.tickets.transcript(i.channel);
-                fs.writeFileSync(path.join(this.tickets.directory, id + '.txt'), body, { mode: 0o600 });
-                await i.editReply({ content: 'Transcripción guardada. Cerrando este ticket.' });
-                await i.channel.delete('Verificación cerrada por ' + actor.id);
-                this.record(i.guild, id, null); return;
+                await this.archive(i.guild,i.channel,'Verificación cerrada por '+actor.id);
+                await i.editReply({content:'Transcripción guardada. Ticket cerrado.'}).catch(()=>{});
+                return;
             }
             if (entry.status !== 'pendiente' && !(entry.status === 'aprobando' && action === 'approve')) throw new UserError('Esta solicitud ya tiene una decisión.');
             if (!['approve', 'deny', 'reason'].includes(action)) throw new UserError('Acción desconocida.');
@@ -165,13 +226,14 @@ class Verification {
                 notice = 'Verificación denegada.' + (action === 'reason' ? ' Motivo: ' + cut(i.fields.getTextInputValue('reason'), 500) : '');
             }
             const status = action === 'approve' ? 'aprobada' : 'denegada';
+            const autoClose=status==='aprobada'&&cfg.verification.autoClose===true;
             this.record(i.guild, id, { ...entry, status });
-            await i.channel.send({ content: '<@' + entry.userId + '> ' + notice, allowedMentions: { users: [entry.userId], parse: [] },
-                components: [row(button('close', 'Cerrar y guardar transcripción'))] });
+            await this.decisionCard(i.channel,entry,status,notice,actor,autoClose);
+            if(autoClose)this.record(i.guild,id,{...entry,status,closeAt:Date.now()+30000});
             await this.log(i.guild, 'Verificación ' + status, {actor,actorLabel:'Revisado por',target:entry.userId,channel:i.channel});
             await i.editReply({ content: 'Decisión guardada.' });
         });
         return true;
     }
 }
-module.exports = { Verification };
+module.exports = { Verification, verificationName };

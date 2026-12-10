@@ -151,3 +151,22 @@ test('automatic staff role preset, style choice, custom scope and safety checks'
  assert.throws(()=>builder.build(builder.request('Timmy crea un servidor competitivo\n- otro-canal')),/lista personalizada/);
  assert.throws(()=>validate({kind:'plan',actions:[{type:'create_role',name:'Admin',permissions:['Administrator']}]},{builder:true}));
 });
+
+test('explicit delete intent is narrow, requires an addressed request when configured and does not need AI',()=>{
+ const id='310000000000000111',parse=require('../src/admin-intent').parseDelete;
+ assert.deepEqual(parse('Timmy elimina el canal <#'+id+'>',{requireAddress:true}),{kind:'plan',actions:[{type:'delete_channel',channel:id}]});
+ for(const t of ['Timmy no elimines el canal general','Timmy cómo elimino el canal general','Timmy elimina el canal general y otro','elimina el canal general'])assert.equal(parse(t,{requireAddress:true}),null);
+ assert.throws(()=>validate({kind:'plan',actions:[{type:'delete_channel',channel:id},{type:'create_role',name:'Test',permissions:[]}]}),/por solicitud/);
+});
+test('delete preview is read-only, checks authorization, configuration and stale target, then deletes just once',async()=>{
+ const {ctx,cfg,channels,calls,other}=fixture(),id='310000000000000111';
+ const ch={id,name:'ola-si',guild:ctx.guild,type:ChannelType.GuildText,deletable:true,parentId:null,permissionsFor:()=>new PermissionsBitField([P.ViewChannel,P.ManageChannels]),permissionOverwrites:{cache:new Collection()},async delete(reason){calls.push(['delete',id,reason]);channels.delete(id);}};
+ channels.set(id,ch);const plan=()=>validate({kind:'plan',actions:[{type:'delete_channel',channel:id}]});
+ await assert.rejects(inspect({...ctx,user:{id:other.id}},plan(),cfg),/Admin/);
+ await assert.rejects(inspect(ctx,plan(),{...cfg,logChannel:id}),/vinculado/);
+ await assert.rejects(inspect({...ctx,isProtectedAdminChannel:()=>true},plan(),cfg),/vinculado/);
+ const p=plan();await inspect(ctx,p,cfg);assert.equal(calls.length,0);assert.match(description(p),/permanentemente/);
+ ch.name='changed';await assert.rejects(execute(ctx,p,cfg),/cambió/);assert.equal(calls.length,0);
+ ch.name='ola-si';const result=await execute(ctx,p,cfg);assert.equal(result.error,null);assert.equal(calls.length,1);assert.equal(calls[0][1],id);
+ await assert.rejects(execute(ctx,p,cfg),/No encontré/);
+});

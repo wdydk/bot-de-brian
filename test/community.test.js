@@ -42,7 +42,7 @@ function harness(t, assistant) {
     const normal = member(ids.member, 2, []), bot = member(ids.bot, 20, [P.ManageNicknames, P.KickMembers]);
     mod.roles.cache.set(role.id, role);
     guild.members = { fetch: async arg => members.get(arg?.user || arg), fetchMe: async () => bot, me: bot };
-    const channel = { id: '414141414141414141', send: async data => seen.push(data), sendTyping: async () => {},
+    const channel = { id: '414141414141414141', send: async data => { const i=seen.push(data)-1; return {edit:async next=>{seen[i]=next;}}; }, sendTyping: async () => {},
         permissionsFor: m => m.permissions, isThread: () => false };
     async function send(who, text, extra = {}) {
         now += 9000; seen.length = 0; reactions.length = 0;
@@ -704,6 +704,7 @@ test('verificación revisada publica un panel, aísla el ticket, entrega y retir
     assert.equal(h.rooms.length, 1);
     const room = h.rooms[0];
     assert.ok(room.opts.permissionOverwrites.find(p => p.id === h.guild.id).deny.includes(P.ViewChannel));
+    assert.match(room.name,/^verificar-[a-z0-9-]+-\d{4}$/u);
     assert.match((await h.verify(h.normal, room, 'tm:verify:approve')).text, /Solo el dueño/);
     assert.equal(h.normal.roles.cache.has(grant.id), false);
     assert.match((await h.verify(h.mod, room, 'tm:verify:approve')).text, /guardada/);
@@ -1043,4 +1044,48 @@ test('designated Admin manages staff whitelist directly in setup and cannot chan
     const revoked=(await pressSetup(h,h.mod,add,[ids.member])).payload;
     assert.match(revoked.content,/Solo el dueño/);
     assert.deepEqual(h.store.guild(ids.guild).staffPolicy.whitelist,[]);
+});
+
+test('verification channel names are short, readable, and retain an ID suffix',()=>{
+ const {verificationName}=require('../src/verification');
+ assert.equal(verificationName({displayName:'Ángel ✦'},'123456789012345678'),'verificar-angel-5678');
+ assert.ok(verificationName({displayName:'a'.repeat(300)},'123456789012345678').length<=100);
+ assert.equal(verificationName({displayName:'✨'},'123456789012345678'),'verificar-usuario-5678');
+});
+test('verification automatic closure only archives due approvals and preserves pending requests',async t=>{
+ const {Verification}=require('../src/verification');
+ const h=communityGuild(t);
+ const gid=h.guild.id,id='611111111111111111',pending='622222222222222222',now=Date.now();
+ const cfg=h.cfg;cfg.verification.enabled=true;cfg.verification.autoClose=true;
+ cfg.verificationTickets={[id]:{userId:h.normal.id,status:'aprobada',closeAt:now-1},[pending]:{userId:h.normal.id,status:'pendiente',closeAt:now-1}};
+ const deleted=[];const room={id,guild:h.guild,type:ChannelType.GuildText,delete:async()=>deleted.push(id)};
+ h.guild.channels.fetch=async key=>key===id?room:null;
+ const verify=new Verification(h.store,{directory:path.join(h.dir,'transcripts'),transcript:async()=> 'private transcript'},async()=>{});
+ await verify.sweep(h.guild,now);
+ assert.deepEqual(deleted,[id]);assert.equal(cfg.verificationTickets[id],undefined);assert.ok(cfg.verificationTickets[pending]);
+ assert.equal(fs.readFileSync(path.join(h.dir,'transcripts',id+'.txt'),'utf8'),'private transcript');
+});
+
+test('custom XP designer stores exact thresholds, preserves defaults and grants through real message events',async t=>{
+ const h=communityGuild(t),{request,inspect,apply}=require('../src/xp-designer');
+ const role=h.newRole('Elite'),role2=h.newRole('Legend');
+ h.cfg.levels.enabled=true;
+ const ctx={guild:h.guild,user:h.owner.user};
+ const input='Timmy configura recompensas XP: 250 XP <@&'+role.id+'>, 1000 XP <@&'+role2.id+'>';
+ const rows=request(input,{requireAddress:true});assert.deepEqual(rows,[{xp:250,roleId:role.id},{xp:1000,roleId:role2.id}]);
+ assert.equal(request('Timmy cómo configuro XP',{requireAddress:true}),null);
+ assert.throws(()=>request('Timmy configura recompensas XP: 0 XP <@&'+role.id+'>',{requireAddress:true}),/entre/);
+ const old=h.newRole('Old milestone');h.cfg.levelRoles[5]=old.id;
+ const draft=await inspect(ctx,h.cfg,rows);assert.equal(h.cfg.levelRoles['xp:250'],undefined);
+ await assert.rejects(inspect({guild:h.guild,user:h.normal.user},h.cfg,rows),/dueño|Admin/);
+ await apply(ctx,h.store,{rows,before:draft.before,snapshots:draft.snapshots});
+ assert.equal(h.cfg.levelRoles[5],old.id);
+ assert.equal(h.cfg.levelRoles['xp:250'],role.id);
+ assert.throws(()=>guardSelfAssignable(role.id,h.cfg),/automáticamente/);
+ for(let n=0;n<16;n++)await h.send(h.normal,'Conversación', {createdTimestamp:1800000000000+n*60000});
+ assert.equal(h.normal.roles.cache.has(role.id),false);
+ await h.send(h.normal,'Conversación', {createdTimestamp:1800000000000+16*60000});
+ assert.equal(h.normal.roles.cache.has(role.id),true);
+ assert.equal(h.normal.roles.cache.has(role2.id),false);
+ assert.equal(new Store(h.dir).guild(h.guild.id).levelRoles['xp:250'],role.id);
 });

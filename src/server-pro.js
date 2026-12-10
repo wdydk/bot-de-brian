@@ -4,6 +4,7 @@ const { ChannelType, PermissionsBitField, AttachmentBuilder, EmbedBuilder }=requ
 const { UserError, Serial }=require('./core');
 const { P }=require('./permissions');
 const { canConfigure,roleIds,policyOf }=require('./staff-policy');
+const {canUse,canShow}=require('./access');
 const serial=new Serial();
 const kinds=new Set([ChannelType.GuildText,ChannelType.GuildVoice,ChannelType.GuildCategory,ChannelType.GuildAnnouncement,ChannelType.GuildStageVoice,ChannelType.GuildForum]);
 const bit=x=>String(x?.bitfield??x??0);
@@ -41,6 +42,14 @@ function permissionReport(guild,roles,bot,cfg){
  const native=all.filter(r=>r.id!==guild.id&&!r.managed&&r.permissions.has(P.Administrator)&&!admin.includes(r.id));
  for(const r of native.slice(0,15))problems.push('Administrador nativo no designado: '+r.name);
  return problems;
+}
+function securityReport(cfg,now=Date.now()){
+ const security=require('./security-expansion').settings(cfg),alerts=(cfg.moderationCases||[]).filter(c=>c.kind==='audit-alert'&&c.at>=now-7*86400000&&c.at<=now);
+ return {nuke:Boolean(security.nuke),raid:Boolean(cfg.protection?.enabled&&cfg.protection?.gate),captcha:Boolean(security.captcha),gate:cfg.gateUntil>now,logs:Boolean(cfg.logChannel),backups:(cfg.serverBackups||[]).length,locks:Object.keys(cfg.locks||{}).length,alerts:alerts.length,pendingAppeals:(cfg.moderationCases||[]).filter(c=>c.appeal?.status==='pending').length,risk:alerts.length?'Revisar alertas':!security.nuke||!cfg.protection?.enabled||!cfg.logChannel?'Configuración incompleta':'Sin alertas registradas'};
+}
+function simulatePermission(def,ctx,cfg,member,ticket){
+ const simulated={...ctx,user:member.user||{id:member.id},member,staffPolicy:policyOf(cfg),delegatedRoles:cfg.delegatedRoles,supportRole:cfg.supportRole,snipeRole:cfg.snipeRole};
+ return {name:def.name,allowed:canUse(def,simulated)&&canShow(def,simulated,ticket)&&(def.name!=='serverpro'||canConfigure(member,ctx.guild,cfg))};
 }
 function assertOwner(member,guild){if(member?.id!==guild.ownerId)throw new UserError('Solo el dueño real puede gestionar copias estructurales.');}
 async function restoreMissing(guild,saved,actor){
@@ -83,13 +92,44 @@ function designPlan(kind){
  if(!Object.hasOwn(plans,kind))throw new UserError('Elige community, competitive o support.');
  return {kind:'plan',actions:plans[kind]};
 }
-function installServerPro({add,store,log,privateReply,previewAdminPlan}){
- add('serverpro','Centro de administración, copias, actividad y diagnóstico','>serverpro check | staff [7|30] | history @user | backup create|list|export|preview|restore | design community|competitive|support', {adminOnly:true,category:'Configuración',private:true,params:[{type:3,name:'opciones',description:'check, staff, history, backup o design',required:false}]},async(ctx,args)=>{
+function installServerPro({add,store,log,privateReply,previewAdminPlan,analytics,lookupCommand,tickets}){
+ add('serverpro','Centro de administración, copias, actividad y diagnóstico','>serverpro check | staff [7|30] | history @user | backup create|list|export|preview|restore | design community|competitive|support | analytics [7|30|on|off] | security | test comando [@usuario]', {adminOnly:true,category:'Configuración',private:true,params:[{type:3,name:'opciones',description:'check, staff, history, backup o design',required:false}]},async(ctx,args)=>{
   const {guild}=ctx,member=await guild.members.fetch({user:ctx.user.id,force:true}),cfg=store.guild(guild.id);
   if(!canConfigure(member,guild,cfg))throw new UserError('Solo el dueño o el Admin designado.');
   const [command='check',action,id,confirm]=args;
   const card=(title,description)=>privateReply(ctx,{embeds:[new EmbedBuilder().setColor(0x5865f2).setAuthor({name:'TIMMY MAX · SERVER PRO'}).setTitle(title).setDescription(description.slice(0,3900)).setTimestamp()]});
   if(command==='design')return previewAdminPlan(ctx,designPlan(action));
+  if(command==='analytics'){
+   if(!analytics)throw new UserError('Estadísticas no disponibles.');
+   if(action==='on'||action==='off'){
+    assertOwner(member,guild);
+    const enabled=action==='on';
+    store.patchGuild(guild.id,{analytics:{enabled}});
+    if(!enabled)analytics.clear(guild.id);
+    return card('Server Analytics',enabled?'Recopilación activada. Solo actividad de canales públicos; no se almacena contenido.':'Recopilación desactivada y estadísticas activas eliminadas.');
+   }
+   if(!cfg.analytics?.enabled)return card('Server Analytics','El dueño puede activar la recopilación con >serverpro analytics on.');
+   const s=analytics.summary(guild.id,action==='30'?30:7);
+   return card('Actividad real · '+s.days+' días','**Mensajes:** '+s.total+'\n**Miembros activos únicos:** '+s.active+'\n\n'+s.series.map(x=>x.day+': '+x.count).join('\n')+'\n\nSolo canales públicos observados. No se guardan contenidos.');
+  }
+  if(command==='security'){
+   const report=securityReport(cfg);
+   const active=value=>value?'Configurado':'Desactivado';
+   const description='**Estado:** '+report.risk+'\n**Alertas de Anti-Nuke registradas (7 días):** '+report.alerts+'\n\nAnti-Nuke (detección): '+active(report.nuke)+'\nAnti-Raid (control de entrada): '+active(report.raid)+'\nCAPTCHA: '+active(report.captcha)+'\nCanal de registros: '+active(report.logs)+'\nCopias estructurales: '+report.backups+'\nCanales con bloqueo registrado: '+report.locks+'\nApelaciones pendientes: '+report.pendingAppeals+'\n\nLas alertas no equivalen a ataques bloqueados. Utiliza el diagnóstico de permisos para revisar riesgos.';
+   return card('Security Center',description);
+  }
+  if(command==='test'){
+   const name=String(action||'').replace(/^[>/,]/u,'').toLowerCase();
+   if(!/^[a-z0-9_-]{1,40}$/u.test(name))throw new UserError('Indica el nombre de un comando, por ejemplo >serverpro test ban @Usuario.');
+   const def=lookupCommand?.(name);
+   if(!def)throw new UserError('Ese comando no está en el registro nativo.');
+   const m=id&&/^(?:<@!?(\d{17,20})>|(\d{17,20}))$/u.exec(id);
+   if(id&&!m)throw new UserError('Menciona un miembro válido.');
+   const target=m?await guild.members.fetch({user:m[1]||m[2],force:true}):member;
+   if(!target)throw new UserError('Miembro no encontrado.');
+   const result=simulatePermission(def,ctx,cfg,target,tickets?.get(ctx.channel.id));
+   return card('Command Tester · '+def.name,'**Miembro:** <@'+target.id+'>\n**Canal:** <#'+ctx.channel.id+'>\n**Acceso inicial:** '+(result.allowed?'Permitido':'Denegado')+'\n\nNo se ejecutó el comando. La ejecución real puede requerir argumentos, permisos específicos, jerarquía o comprobaciones adicionales.\n\n**Uso:** '+def.usage);
+  }
   if(command==='check'){
    const problems=permissionReport(guild,await guild.roles.fetch(),await guild.members.fetchMe({force:true}),cfg);
    return card('Diagnóstico de permisos',problems.length?problems.map(x=>'• '+x).join('\n'):'No detecté problemas en las comprobaciones disponibles.');
@@ -134,4 +174,4 @@ function installServerPro({add,store,log,privateReply,previewAdminPlan}){
   });
  });
 }
-module.exports={snapshot,diff,activitySummary,permissionReport,recordActivity,installServerPro,restoreMissing,designPlan};
+module.exports={snapshot,diff,activitySummary,permissionReport,recordActivity,installServerPro,restoreMissing,designPlan,securityReport,simulatePermission};

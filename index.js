@@ -13,6 +13,9 @@ const { parseAdminBuild, executeAdminBuild } = require('./src/admin-build');
 const {parseStaffBundle,parseStaffPreset,inspect:inspectStaffBundle,executeStaffBundle}=require('./src/admin-staff-bundle');
 const adminIntent=require('./src/admin-intent');
 const serverBuilder=require('./src/server-builder');
+const {card,working}=require('./src/work-cards');
+const xpDesigner=require('./src/xp-designer');
+const emojiFinderModule=require('./src/emoji-finder');
 const supportPlan=require('./src/support-plan');
 const channelDialogue=require('./src/channel-dialogue');
 const channelPrivacy=require('./src/bulk-channel-privacy');
@@ -21,6 +24,7 @@ const adminActions=require('./src/admin-actions');
 const expressions=require('./src/expression-import');
 const {installServerAudit}=require('./src/server-audit');
 const {installServerPro,recordActivity}=require('./src/server-pro');
+const {Analytics}=require('./src/analytics');
 const { Competitive } = require('./src/competitive');
 const { CompetitiveTickets, inviteRequest } = require('./src/competitive-tickets');
 const { ProfileSetup } = require('./src/competitive-profile');
@@ -91,6 +95,7 @@ function buildBot({ store, client, ai } = {}) {
     const channelCreations = new Serial();
     const staffBuilds=new ExpiringCache(120000,1000);
     const adminPlans=new ExpiringCache(120000,1000);
+    const emojiFinder=new emojiFinderModule.EmojiFinder();
     const channelDialog=new channelDialogue.ChannelDialogue();
     const bulkPrivacy=new channelPrivacy.BulkPrivacy();
     const adminContext=adminConversation.createContext();
@@ -141,6 +146,7 @@ function buildBot({ store, client, ai } = {}) {
     const giveaways = new Giveaways(store, client, studio);
     const scheduledEvents = new ScheduledEvents(store, client);
     const rewards = new Rewards(store, log);
+    const analytics=new Analytics(store);
     const boosterRoles = new BoosterRoles(store);
     const birthdays = new Birthdays(store,client);
     const verification = new Verification(store, tickets, log);
@@ -334,12 +340,40 @@ function buildBot({ store, client, ai } = {}) {
         if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
         return channelDialog.route(ctx,cfg,text,options,(context,raw)=>previewAdminPlan(context,adminIntent.validate(raw)));
     }
+    async function tryEmojiFinder(ctx,text,options={}){
+        const query=emojiFinderModule.request(text,options);
+        if(!query||!ctx.guild)return false;
+        const cfg=store.guild(ctx.guild.id);
+        if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
+        await requireConfiguredAdmin(ctx,cfg);
+        return working(ctx,async ctx=>{
+            const rows=await emojiFinder.find(query,ctx.guild);
+            await ctx.reply(card(ctx.guild,'Emoji Finder','Emojis para tu servidor',rows.length?emojiFinderModule.describe(rows)+'\n\nDescarga desde el sitio original, sube los emojis a Discord y dime sus nombres si deseas utilizarlos en un diseño. Los que ya coinciden se muestran arriba. Revisa sus licencias antes de usarlos.':'No encontré coincidencias en el catálogo disponible. Prueba otro color o nombre en https://emoji.gg/.'));
+            return true;
+        });
+    }
+    async function tryXpDesign(ctx,text,options={}){
+        if(!ctx.guild)return false;
+        const cfg=store.guild(ctx.guild.id);
+        if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
+        const rows=xpDesigner.request(text,options);
+        if(!rows)return false;
+        await requireConfiguredAdmin(ctx,cfg);
+        return working(ctx,async ctx=>{
+            const draft=await xpDesigner.inspect(ctx,store.guild(ctx.guild.id),rows);
+            const token=randomUUID();
+            adminPlans.set(token,{guildId:ctx.guild.id,userId:ctx.user.id,channelId:ctx.channel.id,xp:{rows,before:draft.before,snapshots:draft.snapshots}});
+            await ctx.reply({...card(ctx.guild,'AI Studio · Level Designer','Recompensas por experiencia',xpDesigner.describe(rows)+'\n\nLos roles se entregarán al alcanzar la XP indicada. Se conservan las recompensas existentes. Los miembros con XP suficiente recibirán el rol al obtener su siguiente XP.\n\n**Vista previa:** no se ha cambiado nada. Confirma en 2 minutos.'),components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:adminplan:'+token+':confirm').setLabel('Activar recompensas').setStyle(ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:adminplan:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))]});
+            return true;
+        });
+    }
     async function tryServerBuilder(ctx,text,options={}){
         const support=supportPlan.request(text,options),request=serverBuilder.request(text,options);
         if((!request&&!support)||!ctx.guild)return false;
         const cfg=store.guild(ctx.guild.id);
         if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
         const actor=await requireConfiguredAdmin(ctx,cfg);
+        return working(ctx,async ctx=>{
         if(support){
             const plan=await supportPlan.inspect(ctx.guild,actor,cfg,store.data,support),token=randomUUID();
             adminPlans.set(token,{guildId:ctx.guild.id,userId:ctx.user.id,channelId:ctx.channel.id,support:plan});
@@ -348,6 +382,7 @@ function buildBot({ store, client, ai } = {}) {
         const inventory={roles:[...(await ctx.guild.roles.fetch()).values()],channels:[...(await ctx.guild.channels.fetch()).values()].filter(Boolean)};
         const plan=adminIntent.validate(serverBuilder.build(request,inventory),{builder:true});
         await previewAdminPlan(ctx,plan);return true;
+        });
     }
     async function tryAdminIntent(ctx,text,options={}){
         if(!adminIntent.candidate(text,options))return false;
@@ -355,24 +390,26 @@ function buildBot({ store, client, ai } = {}) {
         const cfg=store.guild(ctx.guild.id);
         if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
         await requireConfiguredAdmin(ctx,cfg);
-        const preset=adminIntent.parsePreset(text,options);
+        return working(ctx,async ctx=>{
+        const preset=adminIntent.parseDelete(text,options)||adminIntent.parsePreset(text,options);
         const plan=preset?adminIntent.validate(preset):await adminIntent.propose(ai,ctx.user.id,text);
         if(plan.kind!=='plan'){await ctx.reply(plan.message);return true;}
         await previewAdminPlan(ctx,plan);
         return true;
+        });
     }
     async function previewAdminPlan(ctx,plan){
         const cfg=store.guild(ctx.guild.id);
         if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('Usa un canal normal con la IA habilitada.');
         await channelCreations.run(ctx.guild.id,async()=>{
-            await adminIntent.inspect(ctx,plan,store.guild(ctx.guild.id));
+            await adminIntent.inspect({...ctx,isProtectedAdminChannel:id=>Boolean(tickets.get(id))},plan,store.guild(ctx.guild.id));
             const token=randomUUID(),description=adminIntent.description(plan);
             if(!plan.builder&&description.length>1800)throw new UserError('La vista previa es demasiado larga. Divide la solicitud.');
             const sections=[];let part='';for(const line of description.split('\n')){if(part.length+line.length+1>3500){sections.push(part);part='';}part+=(part?'\n':'')+line;}if(part)sections.push(part);
             if(sections.length>5||description.length>5200)throw new UserError('El plan supera el límite de vista previa; divide la estructura.');
             adminPlans.set(token,{guildId:ctx.guild.id,userId:ctx.user.id,channelId:ctx.channel.id,plan});
-            await ctx.reply({embeds:sections.map((section,i)=>new EmbedBuilder().setColor(0x5865f2).setTitle((plan.builder?'Timmy · Server Builder':'Timmy · Plan de administración')+(sections.length>1?' · '+(i+1)+'/'+sections.length:'')).setDescription(section).setFooter({text:plan.builder?'Solo añade elementos. Admin nuevo es etiqueta sin autoridad. No asigna roles ni activa módulos. Confirma en 2 minutos.':'Revisa los cambios y confirma en 2 minutos. No se ha ejecutado nada todavía.'})),
-                components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:adminplan:'+token+':confirm').setLabel('Ejecutar plan').setStyle(ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:adminplan:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))],allowedMentions:{parse:[]}});
+            await ctx.reply({embeds:sections.map((section,i)=>new EmbedBuilder().setAuthor({name:'Timmy Max 4.0  ·  Vista previa'}).setColor(0x6674ed).setTitle((plan.builder?'Diseño de tu servidor':'Plan de administración')+(sections.length>1?' · '+(i+1)+'/'+sections.length:'')).setDescription(section).setFooter({text:plan.builder?'Revisa los canales, los roles y quién tendrá acceso. El borrador caduca en 2 minutos.':'Revisa los cambios y confirma en 2 minutos. No se ha ejecutado nada todavía.'})),
+                components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:adminplan:'+token+':confirm').setLabel(plan.actions.some(a=>a.type==='delete_channel')?'Eliminar canal':'Ejecutar plan').setStyle(plan.actions.some(a=>a.type==='delete_channel')?ButtonStyle.Danger:ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:adminplan:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))],allowedMentions:{parse:[]}});
         });
         return true;
     }
@@ -570,15 +607,22 @@ function buildBot({ store, client, ai } = {}) {
             ].join('\n');
         }
         await emojis.refreshIfStale().catch(()=>{});
-        let generated;
-        const verify = attachments.length ? undefined : answer => commandCatalog.validateAnswer(answer,verified);
-        try { generated = await ai.ask(chat, ctx.user.id, text, knowledge, false, capabilities, attachments, verify); }
-        catch (error) {
-            if (ticket && !allowMemory && error.code === 'AI_BUSY') return;
-            throw error;
-        }
-        const answer = emojis.style(verify ? verify(generated) : generated, text, Boolean(ticket)) || 'No pude redactar la respuesta. ¿Puedes reformular la pregunta?';
-        for (const chunk of answer.match(/[\s\S]{1,1900}/g) || []) await ctx.reply(chunk);
+        const generate = async output => {
+            let generated;
+            const verify = attachments.length ? undefined : answer => commandCatalog.validateAnswer(answer,verified);
+            try { generated = await ai.ask(chat, ctx.user.id, text, knowledge, false, capabilities, attachments, verify); }
+            catch (error) {
+                if (ticket && !allowMemory && error.code === 'AI_BUSY') return;
+                throw error;
+            }
+            const answer = emojis.style(verify ? verify(generated) : generated, text, Boolean(ticket)) || 'No pude redactar la respuesta. ¿Puedes reformular la pregunta?';
+            if (output.working && answer.length > 1900) {
+                return output.reply({content: 'Tu respuesta completa está en el archivo.', files: [{attachment: Buffer.from(answer), name: 'respuesta-timmy.txt'}]});
+            }
+            for (const chunk of answer.match(/[\s\S]{1,1900}/g) || []) await output.reply(chunk);
+        };
+        if (attachments.length || /\b(?:diseñ\w*|analiza\w*|investiga\w*|busca\w*|configura\w*)\b/iu.test(text)) return working(ctx,generate);
+        return generate(ctx);
     }
 
     async function privateReply(ctx, payload) {
@@ -636,7 +680,7 @@ function buildBot({ store, client, ai } = {}) {
     const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets, extraTickets });
     installAudit(client,store);
     installServerAudit(client,store,log);
-    installServerPro({add,store,log,privateReply,previewAdminPlan});
+    installServerPro({add,store,log,privateReply,previewAdminPlan,analytics,tickets,lookupCommand:name=>commands.get(aliases.get(name)||name)});
     installRewards({ add, optConfig, getChannel, rewards, store, studio, saveConfig: community.save, privateReply });
     add('ping', 'Comprueba conexión y latencia', '>ping', { guild: false }, async ctx => ctx.reply(`🏓 Pong • Gateway: ${client.ws.ping} ms`));
     add('avatar', 'Muestra un avatar', '>avatar [@usuario]', { aliases: ['av', 'pfp'], params: [userParam('usuario', false)] }, async (ctx, args) => {
@@ -709,11 +753,13 @@ function buildBot({ store, client, ai } = {}) {
             if (/^tsb(?:\s|$)/i.test(text.trim())) return competitive.run(ctx,tokenize(text.trim()).slice(1));
             const options={botId:client.user?.id};
             if(await tryBulkPrivacy(ctx,text,options))return;
+            if(await tryEmojiFinder(ctx,text,options))return;
+            if(await tryXpDesign(ctx,text,options))return;
             if(await tryServerBuilder(ctx,text,options))return;
             if(await tryChannelDialogue(ctx,text,options))return;
             if(await guided.route(ctx,text))return;
             if(await tryAdminConversation(ctx,text,options))return;
-            if(adminIntent.parsePreset(text,options)&&await tryAdminIntent(ctx,text,options))return;
+            if((adminIntent.parseDelete(text,options)||adminIntent.parsePreset(text,options))&&await tryAdminIntent(ctx,text,options))return;
             if(await tryAdminAction(ctx,text,options))return;
             const build = parseStaffBundle(text,options)||parseStaffPreset(text,options)||parseAdminBuild(text,options);
             if(build&&!build.problem)return handleAdminBuild(ctx,build);
@@ -1367,6 +1413,7 @@ function buildBot({ store, client, ai } = {}) {
             if (message.guild && await autoModerate(message)) return;
             if (await handleBanRequest(message)) return;
             const cfg = message.guild ? store.guild(message.guild.id) : null;
+            if(cfg?.analytics?.enabled&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]){try{analytics.record(message);}catch(e){console.warn('[ANALYTICS]',e.code||e.name);}}
             const prefixes = [...new Set([cfg?.prefix, process.env.PREFIX, '>', ','].filter(Boolean))].sort((a, b) => b.length - a.length);
             const prefix = prefixes.find(p => message.content.startsWith(p));
             if (prefix) {
@@ -1424,11 +1471,13 @@ function buildBot({ store, client, ai } = {}) {
                 const options={botId:client.user?.id,requireAddress:true};
                 if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&require('./src/extra-tickets').request(message.content,client.user?.id)&&await extraTickets.route(await makeContext(message),message.content,client.user?.id))return;
                 if(message.guild&&channelPrivacy.request(message.content,options)&&await tryBulkPrivacy(await makeContext(message),message.content,options))return;
+                if(message.guild&&emojiFinderModule.request(message.content,options)&&await tryEmojiFinder(await makeContext(message),message.content,options))return;
+                if(message.guild&&xpDesigner.request(message.content,options)&&await tryXpDesign(await makeContext(message),message.content,options))return;
                 if(message.guild&&(serverBuilder.request(message.content,options)||supportPlan.request(message.content,options))&&await tryServerBuilder(await makeContext(message),message.content,options))return;
                 if(message.guild&&channelDialogue.parse(message.content,options)&&await tryChannelDialogue(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await guided.route(await makeContext(message),message.content))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await tryAdminConversation(await makeContext(message),message.content,options))return;
-                if(message.guild&&adminIntent.parsePreset(message.content,options)&&await tryAdminIntent(await makeContext(message),message.content,options))return;
+                if(message.guild&&(adminIntent.parseDelete(message.content,options)||adminIntent.parsePreset(message.content,options))&&await tryAdminIntent(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminActions.request(message.content,client.user?.id,true)&&await tryAdminAction(await makeContext(message),message.content,options))return;
                 const build = parseStaffBundle(message.content,options)||parseStaffPreset(message.content,options)||parseAdminBuild(message.content,options);
                 if(build&&!build.problem){await handleAdminBuild(await makeContext(message),build);return;}
@@ -1507,6 +1556,8 @@ function buildBot({ store, client, ai } = {}) {
                 const ctx = await makeContext(message);
                 if (!attachments.length && replyToTimmy && !directlyMentioned && await tryCommandHelp(ctx,text)) return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryBulkPrivacy(ctx,text,{botId:client.user?.id}))return;
+                if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryEmojiFinder(ctx,text,{botId:client.user?.id}))return;
+                if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryXpDesign(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryServerBuilder(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryChannelDialogue(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await guided.route(ctx,text))return;
@@ -1544,24 +1595,25 @@ function buildBot({ store, client, ai } = {}) {
                 return await execute(ctx,job.action.command,job.action.args,{fromAsk:true,strictRoleAssignment:Boolean(job.action.strict)});
             }
             if(interaction.isButton()&&interaction.customId.startsWith('tm:adminplan:')){
-                await interaction.deferReply({flags:MessageFlags.Ephemeral});
                 const m=/^tm:adminplan:([a-f0-9-]{36}):(confirm|cancel)$/u.exec(interaction.customId);
                 const job=m&&adminPlans.get(m[1]);
                 if(!job||job.guildId!==interaction.guildId||job.userId!==interaction.user.id||job.channelId!==interaction.channelId)throw new UserError('Este plan caducó o pertenece a otra persona.');
                 adminPlans.delete(m[1]);
-                await interaction.message.edit({components:[]}).catch(()=>{});
-                if(m[2]==='cancel')return interaction.editReply({content:'Plan cancelado. No se realizaron cambios.'});
-                const ctx=await makeContext(interaction,true);
+                await interaction.deferUpdate();
+                const update=payload=>interaction.editReply({content:null,embeds:[],components:[],allowedMentions:{parse:[]},...(typeof payload==='string'?{content:payload}:payload)});
+                if(m[2]==='cancel')return update(card(interaction.guild,'Administración','Plan cancelado','Puedes preparar otro borrador cuando quieras.'));
+                const ctx={...await makeContext(interaction,true),reply:update};
                 return await channelCreations.run(ctx.guild.id,async()=>{
                     const cfg=store.guild(ctx.guild.id);
                     if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('Usa un canal normal con IA habilitada.');
+                    if(job.xp){const result=await xpDesigner.apply(ctx,store,job.xp);await log(ctx.guild,'Recompensas XP configuradas por IA',{actor:ctx.user,channel:ctx.channel,detail:result}).catch(()=>{});return ctx.reply(card(ctx.guild,'Level Designer','Recompensas activadas',result+'\n\nSe aplicarán automáticamente; las recompensas anteriores permanecen intactas.'));}
                     if(job.support){const member=await requireConfiguredAdmin(ctx,cfg);const result=await supportPlan.apply({guild:ctx.guild,member,store,tickets,plan:job.support});await log(ctx.guild,'Panel de soporte configurado por IA',{actor:ctx.user,channel:ctx.channel}).catch(()=>{});return ctx.reply(result);}
-                    const result=await adminIntent.execute(ctx,job.plan,cfg);
+                    const result=await adminIntent.execute({...ctx,isProtectedAdminChannel:id=>Boolean(tickets.get(id))},job.plan,cfg);
                     if(result.roleResults?.length===1)adminContext.recent.set(adminContext.key(ctx),result.roleResults[0]);
                     else if(result.roleResults?.length>1)adminContext.recent.delete(adminContext.key(ctx));
                     const content=(result.done.length?'Acciones confirmadas:\n'+result.done.join('\n'):'No se confirmó ninguna acción.')+(result.error?'\nOperación detenida: '+result.error:'');
                     await log(ctx.guild,'Plan administrativo IA',{actor:ctx.user,channel:ctx.channel,detail:content}).catch(()=>{});
-                    for(const chunk of content.match(/[\s\S]{1,1900}/g)||[])await ctx.reply({content:chunk,allowedMentions:{parse:[]}});return;
+                    await ctx.reply(card(ctx.guild,'Administración',result.error?'Revisa el resultado':'Plan aplicado',content));return;
                 });
             }
             if(interaction.isButton()&&interaction.customId.startsWith('tm:staffbuild:')){
@@ -1793,7 +1845,7 @@ function buildBot({ store, client, ai } = {}) {
     client.on('error', error => console.error('[CLIENT]', error.message));
     client.once('clientReady', async () => {
         console.log(`✅ Timmy Max v3.3 conectado como ${client.user.tag}`);
-        giveaways.start(); birthdays.start();
+        giveaways.start(); birthdays.start(); verification.start(client); analytics.start();
         emojis.refresh().catch(error => console.warn('[EMOJI] Usando los equivalentes de teclado:', error.code || error.name));
         for (const guild of client.guilds.cache.values()) {
             if(ownerControl.blocked(guild.id)){
@@ -1841,14 +1893,14 @@ function buildBot({ store, client, ai } = {}) {
         clearInterval(ownerRetry);
         for (const timer of emptyVoiceTimers.values()) clearTimeout(timer);
         await giveaways.close(); await birthdays.close();
-        await officialRuntime.close();roblox.close();music.closeAll(); protection.close(); rewards.close(); store.save();
+        await officialRuntime.close();roblox.close();music.closeAll(); protection.close(); rewards.close(); analytics.close(); clearInterval(verification.closeTimer); store.save();
         if (webServer) await webServer.close();
         await client.destroy();
     }
     async function startWeb() {
         if (process.env.WEB_ENABLED !== 'true' || webServer) return;
         const { createWeb } = require('./src/web');
-        webServer = createWeb({ client, store, definitions, slashDefinitions:slashDefinitions(), rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog: music.catalog, tickets, log, ownerControl });
+        webServer = createWeb({ client, store, definitions, slashDefinitions:slashDefinitions(), rewards, community, birthdays, ai, music, security, communityExpansion, voiceMaster, roblox, catalog: music.catalog, tickets, log, ownerControl, analytics });
         const port = Number(process.env.PORT || 8080);
         await webServer.listen(port);
         console.log(`[WEB] Página de comandos escuchando en ${port}.`);

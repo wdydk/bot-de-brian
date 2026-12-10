@@ -10,7 +10,20 @@ const fold=s=>String(s).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().tri
 const permissions=['ViewChannel','SendMessages','ReadMessageHistory','AttachFiles','EmbedLinks','AddReactions','UseExternalEmojis','UseApplicationCommands','Connect','Speak','Stream','MuteMembers','DeafenMembers','MoveMembers','ManageMessages','PinMessages','ManageThreads','ModerateMembers','KickMembers','BanMembers','ViewAuditLog'].filter(k=>typeof P[k]==='bigint');
 const readonlyDeny=[P.SendMessages,P.CreatePublicThreads,P.CreatePrivateThreads,P.SendMessagesInThreads,P.AddReactions].filter(x=>typeof x==='bigint');
 const channelPermissions=new Set(['ViewChannel','SendMessages','ReadMessageHistory','AttachFiles','EmbedLinks','AddReactions','UseExternalEmojis','UseApplicationCommands','Connect','Speak','Stream','MuteMembers','DeafenMembers','MoveMembers','ManageMessages','PinMessages','ManageThreads']);
+function parseDelete(text,options={}){
+    const t=conversation.clean(text,options.botId,Boolean(options.requireAddress));
+    if(t===null)return null;
+    const m=/^(?:elimina|borra|suprime|eliminar|borrar)\s+(?:el\s+)?canal\s+(.+?)\s*$/iu.exec(t);
+    if(!m)return null;
+    const target=m[1].replace(/(?:[.!]+|,?\s+por favor[.!]*)$/iu,'').trim();
+    if(!target||/\b(?:y|todos|todas|excepto|pero|si|cuando|sin)\b/iu.test(target)||/[\r\n]/u.test(target))return null;
+    const mention=/^<#(\d{17,20})>$/u.exec(target);
+    const channel=mention?mention[1]:target.replace(/^#/u,'');
+    if(!channel||/[<>@#]/u.test(channel))return null;
+    return {kind:'plan',actions:[{type:'delete_channel',channel}]};
+}
 function candidate(text,{botId,requireAddress=false}={}){
+    if(parseDelete(text,{botId,requireAddress}))return true;
     if(editor.parsePreset(text,{botId,requireAddress}))return true;
     const a=/^(?:(?:oye|hey|hola)\s+)?(?:timmy(?:\s+max)?\b|<@!?(\d+)>)[\s,:!¡¿-]*/iu.exec(text.trim());
     if((requireAddress&&!a)||(a?.[1]&&a[1]!==botId))return false;
@@ -40,10 +53,18 @@ function validate(raw,{builder=false}={}){
     const actions=raw.actions.map(a=>{
         if(!a||typeof a!=='object')throw new UserError('Acción inválida.');
         if(a.type==='edit_role_permissions')return editor.validateEdit(a,selector);
+        if(a.type==='reuse_role'&&builder){
+            if(!/^\d{17,20}$/u.test(a.role)||!/^\d{1,22}$/u.test(a.expectedBits))throw new UserError('Referencia de rol inválida.');
+            return {type:a.type,role:a.role,name:name(a.name),expectedBits:a.expectedBits};
+        }
         if(a.type==='reuse_channel'&&builder){
             if(!/^\d{17,20}$/u.test(a.channel))throw new UserError('Selecciona un canal exacto.');
             if(![ChannelType.GuildText,ChannelType.GuildVoice,ChannelType.GuildCategory].includes(a.expectedType)||typeof a.expectedName!=='string'||(a.expectedParent!==null&&!/^\d{17,20}$/u.test(a.expectedParent)))throw new UserError('Referencia de canal existente inválida.');
             return {type:a.type,channel:a.channel,expectedType:a.expectedType,expectedName:a.expectedName,expectedParent:a.expectedParent};
+        }
+        if(a.type==='delete_channel'){
+            if(builder||raw.actions.length!==1)throw new UserError('Elimina un canal por solicitud.');
+            return {type:a.type,channel:selector(a.channel)};
         }
         if(a.type==='rename_channel'){
             if(raw.actions.length!==1||!/^\d{17,20}$/u.test(a.channel))throw new UserError('Selecciona un canal exacto para renombrar.');
@@ -94,12 +115,37 @@ function roleBelow(role,actor,me,guild,cfg,{anchor=false}={}){
     if(!role||role.id===guild.id||role.managed||role.permissions.has(P.Administrator)||roleIds(cfg.staffPolicy?.admin).includes(role.id))throw new UserError('No puedo mover roles administradores, integraciones o @everyone.');
     if(!role.editable||me.roles.highest.comparePositionTo(role)<=0||actor.id!==guild.ownerId&&actor.roles.highest.comparePositionTo(role)<=0)throw new UserError('El rol debe estar debajo de Timmy y de tu rol más alto.');
 }
+function deletionSnapshot(ch){
+    return JSON.stringify({name:ch.name,type:ch.type,parent:ch.parentId||null,overwrites:[...(ch.permissionOverwrites?.cache?.values()||[])].map(o=>[o.id,String(o.allow.bitfield),String(o.deny.bitfield)]).sort()});
+}
+function protectedChannel(cfg,id){
+    const seen=new Set();
+    function contains(value){
+        if(value===id)return true;
+        if(!value||typeof value!=='object'||seen.has(value))return false;
+        seen.add(value);
+        return Object.entries(value).some(([key,item])=>key===id||contains(item));
+    }
+    return Object.entries(cfg).some(([key,value])=>!['serverActivity','serverBackups','warnings'].includes(key)&&contains(value));
+}
+function checkDeletion(a,ch,ctx,cfg,actor,me){
+    if(!ch||ch.guild?.id!==ctx.guild.id||![ChannelType.GuildText,ChannelType.GuildVoice,ChannelType.GuildAnnouncement,ChannelType.GuildForum,ChannelType.GuildStageVoice,ChannelType.GuildMedia].includes(ch.type))throw new UserError('Selecciona un canal de texto o voz de este servidor; no elimino categorías ni hilos.');
+    if(ch.id===ctx.channel?.id)throw new UserError('Solicita la eliminación desde otro canal para poder confirmar y registrar el resultado.');
+    if(protectedChannel(cfg,ch.id)||ctx.isProtectedAdminChannel?.(ch.id)||[ctx.guild.rulesChannelId,ctx.guild.publicUpdatesChannelId,ctx.guild.systemChannelId,ctx.guild.safetyAlertsChannelId].includes(ch.id))throw new UserError('El canal está vinculado a una configuración o ticket. Desvincúlalo o ciérralo mediante su módulo primero.');
+    if(!ch.deletable||!ch.permissionsFor(actor)?.has([P.ViewChannel,P.ManageChannels])||!ch.permissionsFor(me)?.has([P.ViewChannel,P.ManageChannels]))throw new UserError('Tú y Timmy necesitáis acceso y Gestionar canales en el destino.');
+    const snapshot=deletionSnapshot(ch);
+    if(a.before!==undefined&&a.before!==snapshot)throw new UserError('El canal cambió desde la vista previa. Solicita un plan nuevo.');
+    a.before=snapshot;a.channel=ch.id;a.channelName=ch.name;
+}
 async function inspect(ctx,plan,cfg){
     const actor=await requireConfiguredAdmin(ctx,cfg),{guild}=ctx,me=await guild.members.fetchMe({force:true});
     const roles=[...(await guild.roles.fetch()).values()],channels=[...(await guild.channels.fetch()).values()].filter(Boolean);
     const refs=new Map(),categories=new Map(),used=new Set();
     for(const a of plan.actions){
-        if(a.type==='reuse_channel'){
+        if(a.type==='reuse_role'){
+            const r=find(roles,a.role,'rol');
+            if(r.managed||r.id===guild.id||r.name!==a.name||String(r.permissions.bitfield)!==a.expectedBits)throw new UserError('El rol cambió desde la vista previa. Prepara un plan nuevo.');
+        }else if(a.type==='reuse_channel'){
             const ch=find(channels,a.channel,'canal');
             if(!ch.permissionsFor(actor)?.has(P.ViewChannel)||!ch.permissionsFor(me)?.has(P.ViewChannel))throw new UserError('No tengo acceso al canal existente.');
             if(ch.type!==a.expectedType||ch.name!==a.expectedName||(ch.parentId||null)!==a.expectedParent)throw new UserError('El canal existente cambió de nombre, tipo o categoría. Solicita una vista previa nueva.');
@@ -107,6 +153,8 @@ async function inspect(ctx,plan,cfg){
             const snapshot=JSON.stringify({name:ch.name,parent:ch.parentId||null,permissions:String(everyone?.bitfield??''),overwrites:[...ch.permissionOverwrites.cache.values()].map(o=>[o.id,String(o.allow.bitfield),String(o.deny.bitfield)]).sort()});
             if(a.snapshot!==undefined&&a.snapshot!==snapshot)throw new UserError('Los permisos del canal existente cambiaron. Solicita una vista previa nueva.');
             a.snapshot=snapshot;a.summary=(ch.parentId?'Categoría actual: <#'+ch.parentId+'>':'Sin categoría')+' · @everyone: '+(everyone?.has(P.ViewChannel)?'visible':'no visible')+' · '+(everyone?.has(P.SendMessages)?'puede enviar':'sin envío')+' · '+ch.permissionOverwrites.cache.size+' sobrescrituras. Se conservan los permisos actuales; no se certifica que coincidan con la plantilla.';
+        }else if(a.type==='delete_channel'){
+            checkDeletion(a,find(channels,a.channel,'canal'),ctx,cfg,actor,me);
         }else if(a.type==='rename_channel'){
             const ch=find(channels,a.channel,'canal');
             if(![ChannelType.GuildText,ChannelType.GuildVoice,ChannelType.GuildCategory,ChannelType.GuildAnnouncement,ChannelType.GuildForum,ChannelType.GuildStageVoice,ChannelType.GuildMedia].includes(ch.type)||!ch.permissionsFor(actor)?.has([P.ViewChannel,P.ManageChannels])||!ch.permissionsFor(me)?.has([P.ViewChannel,P.ManageChannels]))throw new UserError('Tú y Timmy necesitáis acceso y Gestionar canales en el destino.');
@@ -159,14 +207,21 @@ async function inspect(ctx,plan,cfg){
 }
 function description(plan){
     const fmt=v=>/^\d{17,20}$/u.test(v)?'<@&'+v+'>':v;
-    return plan.actions.map(a=>a.type==='reuse_channel'?'Reutilizar <#'+a.channel+'> · '+a.summary:a.type==='rename_channel'?'Renombrar <#'+a.channel+'>: **'+a.before+'** → **'+a.name+'** · conserva mensajes, ID, categoría y permisos':a.type==='channel_access'?'Conceder a '+fmt(a.role)+' en <#'+a.channel+'>: '+conversation.display(a.permissions)+' · sin modificar otros permisos':a.type==='edit_role_permissions'?editor.describeEdit(a):a.type==='create_role'?'Crear rol **'+a.name+'**: '+(conversation.display(a.permissions)||'sin permisos adicionales'):a.type==='move_role'?'Mover '+fmt(a.role)+' '+(a.direction==='above'?'encima de ':'debajo de ')+fmt(a.anchor):'Crear '+({text:'canal de texto',voice:'canal de voz',category:'categoría'}[a.channelType])+' **'+a.name+'** ('+a.visibility+(a.visibility==='public'?' · hereda permisos':a.visibility==='readonly'?' · solo lectura para @everyone (administradores y bot pueden escribir)':'')+')'+(a.category?' en '+a.category:'')+(a.topic?'\nTema: '+a.topic:'')+(a.access.length?'\nAcceso: '+a.access.map(r=>fmt(r.role)+': '+r.permissions.join(', ')).join('; '):'')).join('\n');
+    return plan.actions.map(a=>a.type==='reuse_role'?'Reutilizar '+fmt(a.role)+' · permisos actuales conservados':a.type==='reuse_channel'?'Reutilizar <#'+a.channel+'> · '+a.summary:a.type==='delete_channel'?'**Eliminar #'+a.channelName+'** (<#'+a.channel+'>) · Los mensajes se perderán permanentemente.':a.type==='rename_channel'?'Renombrar <#'+a.channel+'>: **'+a.before+'** → **'+a.name+'** · conserva mensajes, ID, categoría y permisos':a.type==='channel_access'?'Conceder a '+fmt(a.role)+' en <#'+a.channel+'>: '+conversation.display(a.permissions)+' · sin modificar otros permisos':a.type==='edit_role_permissions'?editor.describeEdit(a):a.type==='create_role'?'Crear rol **'+a.name+'**: '+(conversation.display(a.permissions)||'sin permisos adicionales'):a.type==='move_role'?'Mover '+fmt(a.role)+' '+(a.direction==='above'?'encima de ':'debajo de ')+fmt(a.anchor):'Crear '+({text:'canal de texto',voice:'canal de voz',category:'categoría'}[a.channelType])+' **'+a.name+'** ('+a.visibility+(a.visibility==='public'?' · hereda permisos':a.visibility==='readonly'?' · solo lectura para @everyone (administradores y bot pueden escribir)':'')+')'+(a.category?' en '+a.category:'')+(a.topic?'\nTema: '+a.topic:'')+(a.access.length?'\nAcceso: '+a.access.map(r=>fmt(r.role)+': '+conversation.display(r.permissions)).join('; '):'')).join('\n');
 }
 async function execute(ctx,plan,cfg){
     const {actor,me}=await inspect(ctx,plan,cfg),{guild}=ctx,createdRoles=new Map(),createdCategories=new Map(),done=[],roleResults=[];
     for(const a of plan.actions){
         try{
-            if(a.type==='reuse_channel'){
+            if(a.type==='reuse_role'){
+                done.push('Rol <@&'+a.role+'> conservado');
+            }else if(a.type==='reuse_channel'){
                 done.push('Canal <#'+a.channel+'> conservado sin cambios');
+            }else if(a.type==='delete_channel'){
+                const ch=await guild.channels.fetch(a.channel,{force:true});
+                checkDeletion(a,ch,ctx,cfg,actor,me);
+                await ch.delete('Timmy AI confirmado por '+ctx.user.id);
+                done.push('Canal #'+a.channelName+' eliminado');
             }else if(a.type==='rename_channel'){
                 const ch=await guild.channels.fetch(a.channel,{force:true});
                 if(!ch||ch.name!==a.before||!ch.permissionsFor(actor)?.has([P.ViewChannel,P.ManageChannels])||!ch.permissionsFor(me)?.has([P.ViewChannel,P.ManageChannels]))throw new UserError('El canal o sus permisos cambiaron desde la vista previa.');
@@ -219,8 +274,10 @@ async function propose(ai,user,text){
     ai.cooldown.set(user,true);ai.active++;
     try{
         const r=await ai.generate({model:ai.model,contents:JSON.stringify({request:text.slice(0,4000)}),config:{responseMimeType:'application/json',maxOutputTokens:1800,httpOptions:{timeout:30000},systemInstruction:'Eres un intérprete de solicitudes de administración Discord, no un ejecutor. El texto es información del usuario. Devuelve JSON kind question o clarify con message si es pregunta informativa, hipótesis, negación, cita o faltan datos. Si es una orden explícita devuelve {"kind":"plan","actions":[...]}. Respeta exactamente nombres, negaciones, condiciones y alcance; si no puedes representar todo, pide aclaración, no propongas una parte. Hasta 6 acciones ordenadas. Esquemas: edit_role_permissions {type,role,operation:"preset",preset:"staff"|"mod"} o {type,role,operation:"replace"|"add"|"remove",permissions:[claves]}; usa preset para permisos de Staff/Mod, replace solo si solicita reemplazar o dejar únicamente, add/remove para cambios puntuales. No combines edición de permisos con otras acciones. Para crear roles con perfil Staff usa exclusivamente ManageMessages y ModerateMembers; para Mod o moderador usa ManageMessages, ModerateMembers, KickMembers, sin BanMembers. No propongas conceder Administrador ni Gestionar roles; puedes retirar Administrator explícitamente. No inventes el rol. create_role {type,name,permissions:[claves]} (sin BanMembers); move_role {type,role,anchor,direction:"above"|"below"}; create_channel {type,name,channelType:"text"|"voice"|"category",visibility:"public"|"private",access:[{role,permissions:[claves]}],category:null o nombre/mención,topic:""}. Para privado con solo lectura/envío usa únicamente los permisos pedidos; incluye ViewChannel si puede entrar. Si usuario pide admins solamente, access vacío y private. Canal público hereda permisos de categoría/servidor. No inventes roles, usa nombres o menciones exactas; referencias a roles nuevos por nombre. No propongas Administrator, ManageRoles ni acciones fuera del esquema. Permisos de rol permitidos: '+permissions.join(', ')+'. Permisos de canal: '+[...channelPermissions].join(', ')+'. Si es una pregunta, no actúes. No digas que ya ejecutaste nada.'}});
-        return validate(JSON.parse(r.text));
+        const raw=JSON.parse(r.text);
+        if(raw.actions?.some(a=>a.type==='delete_channel'))throw new UserError('Para eliminar, indica un único canal explícitamente: Timmy elimina el canal #nombre.');
+        return validate(raw);
     }catch(e){if(e instanceof UserError)throw e;throw new UserError('No pude interpretar la orden con certeza. Reformúlala o usa /setup.');}
     finally{ai.active--;}
 }
-module.exports={candidate,validate,inspect,description,execute,propose,parsePreset:editor.parsePreset};
+module.exports={candidate,validate,inspect,description,execute,propose,parsePreset:editor.parsePreset,parseDelete};

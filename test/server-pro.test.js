@@ -71,3 +71,17 @@ test('server design templates stay in the existing six-action validated builder'
  for(const key of ['community','competitive','support']){const p=validate(designPlan(key));assert.equal(p.kind,'plan');assert.ok(p.actions.length<=6);}
  assert.throws(()=>designPlan('unknown'),/Elige/);
 });
+
+test('security report never labels observed alerts as blocked attacks and filters by window',()=>{
+ const {securityReport}=require('../src/server-pro');
+ const now=Date.now(),cfg={securityExpansion:{nuke:true,captcha:true},protection:{enabled:true,gate:true},logChannel:id(10),serverBackups:[{}],moderationCases:[{kind:'audit-alert',at:now},{kind:'audit-alert',at:now-8*86400000},{kind:'ban',at:now,appeal:{status:'pending'}}]};
+ const report=securityReport(cfg,now);assert.equal(report.alerts,1);assert.equal(report.risk,'Revisar alertas');assert.equal(report.raid,true);assert.equal(report.pendingAppeals,1);
+});
+test('command tester uses real access rules without invoking command handlers',()=>{
+ const {simulatePermission}=require('../src/server-pro');
+ const guild={id:guildId,ownerId:owner},member={id:id(44),permissions:new PermissionsBitField(),roles:{cache:new Collection()}};
+ const ctx={guild,channel:{permissionsFor:m=>m.permissions}},cfg={staffPolicy:{mode:'off'},delegatedRoles:{}};
+ const def={name:'ban',guild:true,adminOnly:true,handler:()=>{throw new Error('must not execute');}};
+ assert.equal(simulatePermission(def,ctx,cfg,member,null).allowed,false);
+ assert.equal(simulatePermission(def,ctx,cfg,{...member,id:owner},null).allowed,true);
+});

@@ -368,9 +368,9 @@ test('Discord conversation keeps welcome channel through privacy reply and prepa
  const rename=await say('timmy modifica el canal <#'+CHANNEL+'> por bienvenida con estilo de texto astetic');
  assert.match(rename.data.embeds[0].description,/✦・bienvenida/);assert.equal(writes.length,0);
  const customId=rename.data.components[0].components[0].custom_id,results=[];
- const i={guild:g,guildId:G,channel:ch,channelId:CHANNEL,user:actor.user,member:actor,customId,isButton:()=>true,isChatInputCommand:()=>false,async deferReply(){this.deferred=true;this.ephemeral=true;},editReply:async p=>results.push(p),followUp:async p=>results.push(p),message:{edit:noop}};
+ const i={guild:g,guildId:G,channel:ch,channelId:CHANNEL,user:actor.user,member:actor,customId,isButton:()=>true,isChatInputCommand:()=>false,async deferUpdate(){this.deferred=true;},async deferReply(){this.deferred=true;this.ephemeral=true;},editReply:async p=>results.push(p),followUp:async p=>results.push(p),message:{edit:noop}};
  await app.client.listeners('interactionCreate')[0](i);assert.deepEqual(writes,['✦・bienvenida']);
- assert.ok(results.some(x=>x.content?.includes('renombrado')));
+ assert.equal(results.length,1);assert.match(results[0].embeds[0].toJSON().description,/renombrado/);
 });
 
 test('native slash configuration saves role, text and action fields, and blocks unauthorized writes',async t=>{
