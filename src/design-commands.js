@@ -2,10 +2,36 @@
 const { AttachmentBuilder } = require('discord.js');
 const { UserError } = require('./core');
 const { isAdmin } = require('./access');
+const { requireConfiguredAdmin }=require('./ai-role-actions');
+const {working}=require('./work-cards');
+const {clean}=require('./admin-conversation');
+const finderTools=require('./emoji-finder');
 const { validateTemplate, renderTemplate, greetings, saveGreetings, DEFAULT_TEMPLATE } = require('./templates');
 function take(text) { const m = /^\s*(\S+)(?:\s+([\s\S]*))?$/.exec(text || ''); return [m?.[1] || '', m?.[2] || '']; }
 function raw(ctx,args) { return ctx.rawArgs ?? args.join(' '); }
-function installDesignCommands({add,store,studio,ai,tickets,getChannel,optConfig,openSetup}) {
+function embedRequest(text,options={}){
+    const raw=clean(text,options.botId,Boolean(options.requireAddress));
+    if(raw===null)return null;
+    const folded=raw.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+    return /^(?:por favor[, ]+)?(?:crea(?:me|nos)?|crear|haz(?:me|nos)?|hacer|disena(?:me|nos)?|genera(?:me|nos)?|redacta(?:me|nos)?|prepara(?:me|nos)?|(?:quiero|necesito) (?:que (?:me )?(?:crees|hagas|disenes)|crear|hacer))\s+[\s\S]{0,100}\bembeds?\b/u.test(folded)?raw:null;
+}
+function sanitizeDraftEmojis(model,available){
+    const map=new Map(available.map(e=>[e.name.toLowerCase(),e]));
+    const code=e=>'<'+(e.animated?'a':'')+':'+e.name+':'+e.id+'>';
+    const safe=text=>typeof text==='string'?text.replace(/<a?:([a-zA-Z0-9_]{2,32}):(\d{17,20})>|:([a-zA-Z0-9_]{2,32}):/gu,(m,name,id,short)=>{
+      const e=map.get((name||short).toLowerCase());
+      return e?code(e):name?'✦':m;
+    }):text;
+    for(const e of model.embeds){
+      for(const k of ['title','description'])if(e[k])e[k]=safe(e[k]);
+      for(const k of ['footer','author'])if(e[k]?.text)e[k].text=safe(e[k].text);
+      for(const f of e.fields||[]){f.name=safe(f.name);f.value=safe(f.value);}
+    }
+    if(model.content)model.content=safe(model.content);
+    for(const b of model.buttons||[])if(b.emoji&&/^<a?:/u.test(b.emoji)){const v=safe(b.emoji);if(v==='✦')delete b.emoji;else b.emoji=v;}
+    return model;
+}
+function installDesignCommands({add,store,studio,ai,tickets,getChannel,optConfig,openSetup,emojiFinder}) {
     for (const kind of ['welcome','goodbye']) add(kind, kind === 'welcome' ? 'Bienvenidas con texto, embeds y editor' : 'Despedidas con texto, embeds y editor', `>${kind} add #canal <plantilla> | setup | edit|view|test|remove #canal | list | off`, {...optConfig(),raw:true}, async (ctx,args)=>{
         const cfg=store.guild(ctx.guild.id);
         const [action,tail]=take(raw(ctx,args));
@@ -35,17 +61,31 @@ function installDesignCommands({add,store,studio,ai,tickets,getChannel,optConfig
         if (/^(?:<#\d{17,20}>|\d{17,20})$/.test(first)) { channelId=(await getChannel(ctx,first)).id; source=rest; }
         await studio.create(ctx,source || DEFAULT_TEMPLATE,{channelId});
     });
-    async function draftAI(ctx,text) {
+    async function draftAI(ctx,text,{natural=false}={}) {
         if(!isAdmin(ctx.member,ctx.guild)) throw new UserError('Solo el dueño o un administrador puede preparar anuncios con el bot.');
         if(!store.guild(ctx.guild.id).ai) throw new UserError('La IA está desactivada en este servidor.');
-        const mentioned=text.match(/<#(\d{17,20})>/)?.[1];
-        const channel=mentioned ? await getChannel(ctx,mentioned) : ctx.channel;
-        const source=await ai.draft(ctx.user.id,text);
-        let model;
-        try { model=validateTemplate(source,ctx.member); if(!model.embeds.length) throw new Error(); }
-        catch { throw new UserError('La IA devolvió un formato inválido. Prueba de nuevo o usa >embed para escribirlo tú.'); }
-        // The model only drafts content. The caller, not the model, selects destination and pings.
-        await studio.create(ctx,model,{channelId:channel.id});
+        if(natural)await requireConfiguredAdmin(ctx,store.guild(ctx.guild.id));
+        return working(ctx,async ctx=>{
+            const mentioned=text.match(/<#(\d{17,20})>/)?.[1];
+            const channel=mentioned ? await getChannel(ctx,mentioned) : ctx.channel;
+            const wantsEmoji=/\bemojis?\b/iu.test(text);
+            let available=[],matches=[],suggestions=[];
+            const query=wantsEmoji?finderTools.searchQuery(text):'';
+            if(wantsEmoji){
+                try{const list=await ctx.guild.emojis.fetch();available=[...list.values()].filter(e=>e.available!==false&&/^\d{17,20}$/u.test(e.id||'')&&/^[a-zA-Z0-9_]{2,32}$/u.test(e.name||''));}catch{}
+                if(query)matches=finderTools.localSuggestions(available,query);
+            }
+            const missing=query&&(!matches.length||finderTools.facets(query).colors.some(k=>!matches.some(e=>e.colors.includes(k)))||finderTools.facets(query).themes.some(k=>!matches.some(e=>e.themes.includes(k))));
+            if(missing&&emojiFinder){try{suggestions=(await emojiFinder.find(query,ctx.guild)).filter(x=>!x.local).slice(0,4);}catch{}}
+            let prompt=text;
+            if(wantsEmoji)prompt+='\nDiseña un embed real, elegante y legible. Usa los emojis reales siguientes si encajan, sin inventar IDs: '+(matches.map(e=>e.local).join(' ')||'ninguno compatible')+'. Si faltan estrellas de colores, utiliza símbolos Unicode como 🔴✦ y 🔵✦ según los colores solicitados, no afirmes que son emojis personalizados. No pongas enlaces de descarga en el contenido final.';
+            const source=await ai.draft(ctx.user.id,prompt);
+            let model;
+            try { model=validateTemplate(source,ctx.member); if(!model.embeds.length) throw new Error(); if(wantsEmoji)model=validateTemplate(sanitizeDraftEmojis(model,available),ctx.member); }
+            catch { throw new UserError('La IA devolvió un formato inválido. Pídeme otra vista previa o usa el editor manual.'); }
+            const note=missing?'\nNo encontré todos los emojis personalizados solicitados en el servidor. El diseño usa los disponibles y/o símbolos provisionales.'+(suggestions.length?'\nOpciones de Emoji.gg: '+suggestions.map(x=>'['+x.name+']('+x.url+')').join(' · ')+'\nDescárgalos, súbelos a Discord y vuelve a pedir el diseño con sus nombres.':''):'';
+            await studio.create(ctx,model,{channelId:channel.id,previewNote:note});
+        });
     }
     add('embedai','Diseña un anuncio con IA antes de publicarlo','>embedai #canal <instrucciones>',opts,async(ctx,args)=>draftAI(ctx,raw(ctx,args)));
     add('ticketdesign','Edita el aspecto del panel de tickets','>ticketdesign [plantilla | reset]',{...opts,category:'Tickets',params:[{type:3,name:'opciones',description:'Plantilla opcional o reset',required:false}]},async(ctx,args)=>{
@@ -108,4 +148,4 @@ async function sendGreeting(member,store,kind) {
         } catch(error) { console.error(`[${kind.toUpperCase()}]`,entry.channelId,error.message); }
     }
 }
-module.exports={installDesignCommands,sendGreeting,take};
+module.exports={installDesignCommands,sendGreeting,take,embedRequest,sanitizeDraftEmojis};
