@@ -359,7 +359,7 @@ function buildBot({ store, client, ai } = {}) {
         if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
         await requireConfiguredAdmin(ctx,cfg);
         return working(ctx,async ctx=>{
-        const preset=adminIntent.parsePreset(text,options);
+        const preset=adminIntent.parseDelete(text,options)||adminIntent.parsePreset(text,options);
         const plan=preset?adminIntent.validate(preset):await adminIntent.propose(ai,ctx.user.id,text);
         if(plan.kind!=='plan'){await ctx.reply(plan.message);return true;}
         await previewAdminPlan(ctx,plan);
@@ -370,14 +370,14 @@ function buildBot({ store, client, ai } = {}) {
         const cfg=store.guild(ctx.guild.id);
         if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('Usa un canal normal con la IA habilitada.');
         await channelCreations.run(ctx.guild.id,async()=>{
-            await adminIntent.inspect(ctx,plan,store.guild(ctx.guild.id));
+            await adminIntent.inspect({...ctx,isProtectedAdminChannel:id=>Boolean(tickets.get(id))},plan,store.guild(ctx.guild.id));
             const token=randomUUID(),description=adminIntent.description(plan);
             if(!plan.builder&&description.length>1800)throw new UserError('La vista previa es demasiado larga. Divide la solicitud.');
             const sections=[];let part='';for(const line of description.split('\n')){if(part.length+line.length+1>3500){sections.push(part);part='';}part+=(part?'\n':'')+line;}if(part)sections.push(part);
             if(sections.length>5||description.length>5200)throw new UserError('El plan supera el límite de vista previa; divide la estructura.');
             adminPlans.set(token,{guildId:ctx.guild.id,userId:ctx.user.id,channelId:ctx.channel.id,plan});
             await ctx.reply({embeds:sections.map((section,i)=>new EmbedBuilder().setAuthor({name:'Timmy Max 4.0  ·  Vista previa'}).setColor(0x6674ed).setTitle((plan.builder?'Diseño de tu servidor':'Plan de administración')+(sections.length>1?' · '+(i+1)+'/'+sections.length:'')).setDescription(section).setFooter({text:plan.builder?'Revisa los canales, los roles y quién tendrá acceso. El borrador caduca en 2 minutos.':'Revisa los cambios y confirma en 2 minutos. No se ha ejecutado nada todavía.'})),
-                components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:adminplan:'+token+':confirm').setLabel('Ejecutar plan').setStyle(ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:adminplan:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))],allowedMentions:{parse:[]}});
+                components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:adminplan:'+token+':confirm').setLabel(plan.actions.some(a=>a.type==='delete_channel')?'Eliminar canal':'Ejecutar plan').setStyle(plan.actions.some(a=>a.type==='delete_channel')?ButtonStyle.Danger:ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:adminplan:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))],allowedMentions:{parse:[]}});
         });
         return true;
     }
@@ -725,7 +725,7 @@ function buildBot({ store, client, ai } = {}) {
             if(await tryChannelDialogue(ctx,text,options))return;
             if(await guided.route(ctx,text))return;
             if(await tryAdminConversation(ctx,text,options))return;
-            if(adminIntent.parsePreset(text,options)&&await tryAdminIntent(ctx,text,options))return;
+            if((adminIntent.parseDelete(text,options)||adminIntent.parsePreset(text,options))&&await tryAdminIntent(ctx,text,options))return;
             if(await tryAdminAction(ctx,text,options))return;
             const build = parseStaffBundle(text,options)||parseStaffPreset(text,options)||parseAdminBuild(text,options);
             if(build&&!build.problem)return handleAdminBuild(ctx,build);
@@ -1440,7 +1440,7 @@ function buildBot({ store, client, ai } = {}) {
                 if(message.guild&&channelDialogue.parse(message.content,options)&&await tryChannelDialogue(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await guided.route(await makeContext(message),message.content))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await tryAdminConversation(await makeContext(message),message.content,options))return;
-                if(message.guild&&adminIntent.parsePreset(message.content,options)&&await tryAdminIntent(await makeContext(message),message.content,options))return;
+                if(message.guild&&(adminIntent.parseDelete(message.content,options)||adminIntent.parsePreset(message.content,options))&&await tryAdminIntent(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminActions.request(message.content,client.user?.id,true)&&await tryAdminAction(await makeContext(message),message.content,options))return;
                 const build = parseStaffBundle(message.content,options)||parseStaffPreset(message.content,options)||parseAdminBuild(message.content,options);
                 if(build&&!build.problem){await handleAdminBuild(await makeContext(message),build);return;}
@@ -1568,7 +1568,7 @@ function buildBot({ store, client, ai } = {}) {
                     const cfg=store.guild(ctx.guild.id);
                     if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('Usa un canal normal con IA habilitada.');
                     if(job.support){const member=await requireConfiguredAdmin(ctx,cfg);const result=await supportPlan.apply({guild:ctx.guild,member,store,tickets,plan:job.support});await log(ctx.guild,'Panel de soporte configurado por IA',{actor:ctx.user,channel:ctx.channel}).catch(()=>{});return ctx.reply(result);}
-                    const result=await adminIntent.execute(ctx,job.plan,cfg);
+                    const result=await adminIntent.execute({...ctx,isProtectedAdminChannel:id=>Boolean(tickets.get(id))},job.plan,cfg);
                     if(result.roleResults?.length===1)adminContext.recent.set(adminContext.key(ctx),result.roleResults[0]);
                     else if(result.roleResults?.length>1)adminContext.recent.delete(adminContext.key(ctx));
                     const content=(result.done.length?'Acciones confirmadas:\n'+result.done.join('\n'):'No se confirmó ninguna acción.')+(result.error?'\nOperación detenida: '+result.error:'');
