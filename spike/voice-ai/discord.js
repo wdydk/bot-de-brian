@@ -239,10 +239,18 @@ if (require.main === module) {
     const command = Promise.resolve().then(() => {
         const mode = process.env.VOICE_SPIKE_MODE;
         const modeArgs = new Map([['runtime-check', '--runtime-check'], ['init-ledger', '--init-ledger'],
-            ['budget-status', '--budget-status'], ['tone', ''], ['compare', '--compare'], ['conversation', '--conversation']]);
+            ['budget-status', '--budget-status'], ['tone', ''], ['compare', '--compare'],
+            ['conversation', '--conversation'], ['realtime-measure', '--realtime-measure']]);
         if (mode !== undefined && !modeArgs.has(mode)) throw fault('INVALID_PROBE_MODE');
         const arg = mode !== undefined ? modeArgs.get(mode) : process.argv[2];
         if (arg === '--runtime-check') { console.log(JSON.stringify(checkNativeDave())); return true; }
+        if (arg === '--realtime-measure') {
+            const { runMeasuredLab } = require('./realtime-lab');
+            return runMeasuredLab(process.env).then(result => {
+                console.log(JSON.stringify(result));
+                return result.result !== 'FAIL';
+            });
+        }
         if (arg === '--init-ledger' || arg === '--budget-status') {
             const { ledgerPath } = require('./live-discord');
             const { openProbeBudget } = require('./realtime-budget');
