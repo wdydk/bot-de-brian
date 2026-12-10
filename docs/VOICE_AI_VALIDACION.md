@@ -17,3 +17,9 @@ El despliegue aislado `0147691e-e2b7-4a92-bedd-cc77538b56b8` se inició correcta
 5. Brian usa la desconexión forzada y el interruptor global en el panel durante una sesión de prueba. Se revisa el saldo del registro y que las reservas pendientes sigan contabilizadas. Los participantes confirman lo que oyeron, sin guardar grabaciones ni transcripciones.
 
 Las pruebas locales pasaron con 599 casos, incluidos los de seguridad web, permisos, aislamiento, concurrencia, música y presupuesto. Aquí constan por separado las comprobaciones HTTPS completadas y la prueba que requiere la participación de los usuarios en Discord.
+
+## Guardado del panel desde iPhone
+
+La primera escritura desde el navegador del iPhone devolvió 403 en el control de origen. El formulario corregido acepta una petición con `Origin` ausente u opaco únicamente cuando el navegador aporta evidencia del origen oficial. El backend mantiene el rechazo de orígenes ajenos y la validación de identidad de Brian y del token CSRF. Las casillas muestran directamente los roles y canales elegidos y se conservan al recargar después de guardar.
+
+Tras desplegar la corrección solo en el servicio temporal, el panel respondió 200 con sesión de Brian y las solicitudes autenticadas de guardado devolvieron 303. Las 600 pruebas de regresión pasaron. La verificación de voz con los participantes se realiza aparte.
