@@ -117,8 +117,9 @@ function toneBuffer(seconds = 3) {
     return buffer;
 }
 class Music {
-    constructor(client, store) {
+    constructor(client, store, { voiceOwnership, voiceGuildId } = {}) {
         this.client = client; this.store = store;
+        this.voiceOwnership = voiceOwnership; this.voiceGuildId = voiceGuildId;
         this.sessions = new Map(); this.serial = new Serial(); this.lastPlayback = new Map();
         this.searches = new Set(); this.catalog = new MusicCatalog(store);
         this.safety=new MusicSafety();this.library=new AudioLibrary(store.directory);
@@ -171,6 +172,92 @@ class Music {
         if (!session) throw new UserError('No hay una sesión de música. Usa >play o >join.');
         return session;
     }
+    _voiceLease(guild, voiceId, mode) {
+        if (!this.voiceOwnership || guild.id !== this.voiceGuildId) return;
+        if (this.voiceShutdown) throw new UserError('El servicio de voz se está cerrando.');
+        if (this.client.guilds?.cache && this.client.guilds.cache.get(guild.id) !== guild) {
+            throw new UserError('El servidor de voz ya no está disponible.');
+        }
+        const lease = this.voiceOwnership.acquire({ guildId: guild.id, channelId: voiceId, mode,
+            botId: this.client.user.id });
+        if (!lease) throw new UserError('La conexión de voz está ocupada o terminando una sesión. Intenta de nuevo.');
+        return lease;
+    }
+    _voiceAdapter(guild, session) {
+        if (!session.voiceLease) return guild.voiceAdapterCreator;
+        return methods => {
+            const current = () => this.voiceOwnership.isActive(session.voiceLease);
+            const owned = () => this.voiceOwnership.owns(session.voiceLease);
+            let attached = true;
+            const adapter = guild.voiceAdapterCreator({
+                onVoiceStateUpdate: data => {
+                    if (!attached || !current()) return;
+                    if (data.user_id === session.voiceLease.botId) {
+                        if (data.channel_id) {
+                            session.voiceInChannel = true;
+                            session.voiceExited = false;
+                        } else if (data.channel_id === null && session.voiceInChannel) {
+                            session.voiceInChannel = false;
+                            session.voiceExited = true;
+                        }
+                    }
+                    methods.onVoiceStateUpdate(data);
+                },
+                onVoiceServerUpdate: data => { if (attached && current()) methods.onVoiceServerUpdate(data); },
+                destroy: () => { if (attached && current()) methods.destroy(); }
+            });
+            const scoped = {
+                sendPayload(payload) {
+                    const isLeave = payload.d?.channel_id === null;
+                    if (!attached || !owned() || (!current() && !(isLeave && session.voiceClosing))) return false;
+                    if (isLeave && (!session.voiceJoinSent || session.voiceExited)) return false;
+                    const sent = adapter.sendPayload(payload);
+                    if (sent && !isLeave) {
+                        session.voiceJoinSent = true;
+                        session.voiceInChannel = false;
+                        session.voiceExited = false;
+                    }
+                    return sent;
+                },
+                destroy() {
+                    if (!attached) return;
+                    attached = false;
+                    if (owned()) adapter.destroy();
+                }
+            };
+            session.voiceAdapter = scoped;
+            return scoped;
+        };
+    }
+    _beginVoiceClose(session) {
+        if (session.voiceLease && this.voiceOwnership.beginClose(session.voiceLease)) session.voiceClosing = true;
+    }
+    _finishVoiceClose(session, transportClosed) {
+        const lease = session.voiceLease;
+        if (!lease) return;
+        const ownership = this.voiceOwnership;
+        if (!session.voiceJoinSent || session.voiceExited) ownership.confirmDiscordExit(lease);
+        else void ownership.waitForRelease(lease, 2500).then(async released => {
+            if (released) return;
+            // A join can fail before the Gateway acknowledges it. Verify the server state instead of using the cache.
+            try {
+                const state = await session.guild.voiceStates.fetch('@me', { force: true, cache: false });
+                if (state.channelId === null) ownership.confirmDiscordExit(lease);
+            } catch (error) {
+                if (error?.status === 404 && Number(error?.code) === 10065) ownership.confirmDiscordExit(lease);
+            }
+        });
+        if (transportClosed === true) ownership.confirmBackendClosed(lease);
+        else void Promise.resolve(transportClosed).then(closed => {
+            if (closed === true) ownership.confirmBackendClosed(lease);
+        });
+        session.voiceRelease = ownership.waitForRelease(lease);
+        return session.voiceRelease;
+    }
+    async _switchVoice(session) {
+        const released = this._destroy(session);
+        if (released && !await released) throw new UserError('Aún no se confirmó la salida de la sesión anterior.');
+    }
     async _connect(ctx,officialVoice=null) {
         const voice = officialVoice||await this.access(ctx);
         let session = this.sessions.get(ctx.guild.id);
@@ -178,13 +265,20 @@ class Music {
             if (session.voiceId !== voice.id) throw new UserError('Ya hay una sesión en otro canal.');
             if (session.backend !== 'lavalink') { session.text = ctx.channel; return session; }
             if (session.current || session.queue.length) throw new UserError('Primero usa >stop para cambiar de Lavalink a Audius.');
-            this._destroy(session);
+            await this._switchVoice(session);
         }
-        const connection = joinVoiceChannel({ channelId: voice.id, guildId: ctx.guild.id,
-            adapterCreator: ctx.guild.voiceAdapterCreator, selfDeaf: true, selfMute: false });
-        const player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
-        session = { connection, player, guildId: ctx.guild.id, voiceId: voice.id, text: ctx.channel,
+        session = { guild: ctx.guild, guildId: ctx.guild.id, voiceId: voice.id, text: ctx.channel,
+            voiceLease: this._voiceLease(ctx.guild, voice.id, officialVoice ? 'radio' : 'music'),
             queue: [], current: null, volume: 0.65, loop: 'off', destroyed: false, idleTimer: null };
+        let connection, player;
+        try {
+            connection = session.connection = joinVoiceChannel({ channelId: voice.id, guildId: ctx.guild.id,
+                adapterCreator: this._voiceAdapter(ctx.guild, session), selfDeaf: true, selfMute: false });
+            player = session.player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
+        } catch (error) {
+            this._destroy(session);
+            throw error;
+        }
         this.sessions.set(ctx.guild.id, session);
         connection.subscribe(player);
         player.on('stateChange', (old, state) => {
@@ -227,15 +321,20 @@ class Music {
             if (existing.voiceId !== voice.id) throw new UserError('Ya hay una sesión en otro canal.');
             if (existing.backend === 'lavalink') { existing.text = ctx.channel; return existing; }
             if (existing.current || existing.queue.length || existing.officialPinned) throw new UserError('Primero usa >stop para cambiar de motor de voz.');
-            this._destroy(existing);
+            await this._switchVoice(existing);
         }
-        const s={backend:'lavalink',guildId:id,voiceId:voice.id,text:ctx.channel,queue:[],current:null,volume:.65,loop:'off',destroyed:false,idleTimer:null,
+        const s={backend:'lavalink',guild:ctx.guild,guildId:id,voiceId:voice.id,text:ctx.channel,queue:[],current:null,volume:.65,loop:'off',destroyed:false,idleTimer:null,
+            voiceLease:this._voiceLease(ctx.guild,voice.id,'lavalink'),
             player:{state:{status:'idle'},stop(){this.state.status='idle';}}};
-        const connection=new LavaVoice({api:this.lavaApi(),guild:ctx.guild,voiceId:voice.id,userId:this.client.user.id,
-            onEvent:(token,reason,error)=>this._scheduleFinish(s,token,reason,error),
-            onLost:()=>{this.serial.run(id,()=>{if(this.sessions.get(id)===s){this._destroy(s);return s.text.send({content:'❌ Se desconectó Lavalink. Puedes volver a usar Audius o intentar de nuevo.',allowedMentions:{parse:[]}}).catch(()=>{});}}).catch(()=>{});}});
-        s.connection=connection;this.sessions.set(id,s);
-        try{await connection.connect();this._idleTimer(s);return s;}
+        try{
+            const connection=new LavaVoice({api:this.lavaApi(),guild:ctx.guild,voiceId:voice.id,userId:this.client.user.id,
+                voiceAdapterCreator:this._voiceAdapter(ctx.guild,s),
+                onClosing:()=>this._beginVoiceClose(s),
+                onEvent:(token,reason,error)=>this._scheduleFinish(s,token,reason,error),
+                onLost:()=>{this.serial.run(id,()=>{if(this.sessions.get(id)===s){this._destroy(s);return s.text.send({content:'❌ Se desconectó Lavalink. Puedes volver a usar Audius o intentar de nuevo.',allowedMentions:{parse:[]}}).catch(()=>{});}}).catch(()=>{});}});
+            s.connection=connection;this.sessions.set(id,s);
+            await connection.connect();this._idleTimer(s);return s;
+        }
         catch(error){this._destroy(s);throw error;}
     }
     async _startLava(s){
@@ -269,10 +368,13 @@ class Music {
         return this.serial.run(guild.id,async()=>{
             const live=this.store.guild(guild.id).officialRuntime?.voice;if(!live||live.channel!==cfg.channel||live.owner!==cfg.owner)return;
             const existing=this.sessions.get(guild.id);if(existing&&existing.voiceId!==cfg.channel)return;
+            const owned=()=>guild.id===this.voiceGuildId&&this.voiceOwnership?.status(guild.id);
+            if(owned()&&!existing)return;
             const voice=await guild.channels.fetch(cfg.channel),text=await guild.channels.fetch(cfg.text),me=await guild.members.fetchMe({force:true});
             if(voice?.type!==2||!voice.permissionsFor(me)?.has([P.ViewChannel,P.Connect,P.Speak])||me.voice.serverMute||!text?.permissionsFor(me)?.has([P.ViewChannel,P.SendMessages,P.EmbedLinks]))throw new UserError('Radio sin permisos.');
             if(me.voice.channelId&&me.voice.channelId!==voice.id)return;
             const latest=this.store.guild(guild.id).officialRuntime?.voice;if(!latest||latest.channel!==cfg.channel||latest.owner!==cfg.owner||latest.text!==cfg.text||latest.playlist!==cfg.playlist)return;
+            if(owned()&&!this.sessions.has(guild.id))return;
             const s=await this._connect({guild,channel:text},voice);s.officialPinned=true;clearTimeout(s.idleTimer);
             if(!cfg.playlist||s.autoPaused||s.current||s.queue.length||Date.now()<(s.autoRetryAt||0))return;
             const p=this.library.managed.info().playlists.find(p=>p.id===cfg.playlist);
@@ -313,13 +415,25 @@ class Music {
         current.meter?.destroy();
     }
     _destroy(s) {
-        if (!s || s.destroyed) return;
+        if (!s || s.destroyed) return s?.voiceRelease;
         s.destroyed = true; s.remoteQueueHeld=false; clearTimeout(s.idleTimer);
+        this._beginVoiceClose(s);
         void this.retirePanel(s,s.current,'stop');
         this._cleanup(s.current); s.current = null; s.queue = [];
-        s.player.stop(true);
-        if (s.connection.state.status !== VoiceConnectionStatus.Destroyed) s.connection.destroy();
+        s.player?.stop(true);
+        let transportClosed = true;
+        if (s.backend === 'lavalink' && s.connection) transportClosed = s.connection.destroy();
+        else if (s.connection && s.connection.state.status !== VoiceConnectionStatus.Destroyed) s.connection.destroy();
+        else s.voiceAdapter?.destroy();
         if (this.sessions.get(s.guildId) === s) this.sessions.delete(s.guildId);
+        return this._finishVoiceClose(s, transportClosed);
+    }
+    guildDeleted(guildId) {
+        const session = this.sessions.get(guildId);
+        if (session?.voiceLease) {
+            session.voiceExited = true;
+            this._destroy(session);
+        }
     }
     _scheduleFinish(s, token, reason, error) {
         const current = s.current;
@@ -745,6 +859,15 @@ class Music {
             '', 'Prueba >audiotest sin música activa. Si no oyes el tono: revisa volumen del bot en tu Discord, silencio y permisos de voz.'
         ].join('\n');
     }
-    closeAll() { for (const s of this.sessions.values()) this._destroy(s); this.catalog.close(); }
+    closeAll() {
+        this.voiceShutdown = true;
+        const releases = [];
+        for (const session of this.sessions.values()) {
+            const release = this._destroy(session);
+            if (release) releases.push(release);
+        }
+        this.catalog.close();
+        if (releases.length) return Promise.all(releases);
+    }
 }
 module.exports = { Music, requestStatus, musicQuery, processResult, resolveTrack, toneBuffer, explainAudioError, generateDependencyReport };

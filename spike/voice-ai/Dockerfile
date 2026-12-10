@@ -17,6 +17,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 COPY src/sensei.js src/core.js ./src/
+COPY src/voice-ai ./src/voice-ai
 COPY spike/voice-ai/*.js spike/voice-ai/wake.py ./spike/voice-ai/
 COPY --chmod=755 spike/voice-ai/railway-entrypoint.sh /usr/local/bin/voice-spike-entrypoint
 RUN gosu node /opt/wake-worker/bin/python -B spike/voice-ai/wake.py /opt/vosk-model-small-es-0.42 --stream </dev/null

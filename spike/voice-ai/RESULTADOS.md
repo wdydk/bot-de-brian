@@ -101,3 +101,5 @@ La segunda conversación, con Echo y activada también mediante el botón, compl
 El registro acumuló **$0.0181716 de coste estimado**, **$0.10 en reserva conservadora del turno sin cierre contable** y **$0.8818284 disponibles** tras las dos conversaciones. Todas las solicitudes usaron el volumen del laboratorio.
 
 La pasada `wake-check` validó la frase en Discord sin abrir un WebSocket de OpenAI. El detector emitió `WAKE_DETECTED` con **31 paquetes con señal** y **700 ms** de demora según el reloj PCM de Vosk. Es una detección real con la voz del creador. El corpus sintético independiente conserva su utilidad para medir la sensibilidad y los falsos positivos en condiciones variadas. Al terminar, el servicio temporal volvió a `VOICE_SPIKE_MODE=runtime-check` con la captura deshabilitada.
+
+El creador confirmó que las pasadas se hicieron desde celular y que escuchó correctamente ambas voces. Eligió Echo como predeterminada. La validación desde PC queda pendiente. El diseño modular de la etapa 2 se documenta en [Voice AI](../../docs/VOICE_AI.md).

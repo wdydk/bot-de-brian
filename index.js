@@ -65,6 +65,7 @@ const { Studio } = require('./src/studio');
 const { installDesignCommands, sendGreeting, embedRequest } = require('./src/design-commands');
 
 const { openStore } = require('./src/persistence');
+const { createVoiceAi, logCode: voiceErrorCode } = require('./src/voice-ai');
 const { rank, policyOf, savePolicy, installAudit, canConfigure, roleIds } = require('./src/staff-policy');
 const { validateCustom, saveCustom } = require('./src/custom-commands');
 const { randomInt, randomUUID } = require('node:crypto');
@@ -103,7 +104,22 @@ function buildBot({ store, client, ai } = {}) {
     const bulkRoles = new BulkRoles(store);
     const moderationChats = new ExpiringCache(5 * 60000, 1000);
     const replyCooldown = new ExpiringCache(5000, 5000);
-    const music = new Music(client, store);
+    const voiceAi = createVoiceAi({ client, store });
+    const music = new Music(client, store, voiceAi.musicOptions);
+    function voiceEvent(action) {
+        const report = error => console.warn('[VOICE AI]', voiceErrorCode(error, 'VOICE_EVENT_FAILED'));
+        try { Promise.resolve(action()).catch(report); }
+        catch (error) { report(error); }
+    }
+    if (voiceAi.sessions) {
+        client.on('voiceStateUpdate', (old, next) => voiceEvent(() => voiceAi.onVoiceStateUpdate(old, next)));
+        client.on('messageDelete', message => voiceEvent(() => voiceAi.onNoticeRemoved(message)));
+        client.on('messageDeleteBulk', messages => {
+            for (const message of messages.values()) voiceEvent(() => voiceAi.onNoticeRemoved(message));
+        });
+        client.on('channelUpdate', (old, next) => voiceEvent(() => voiceAi.onChannelChanged(old, next)));
+        client.on('channelDelete', channel => voiceEvent(() => voiceAi.onChannelChanged(channel, null)));
+    }
     const recentSpotify = new ExpiringCache(10 * 60000, 5000);
     const musicApprovals = new MusicApprovals(new ExpiringCache(120000,1000));
     const musicRequests = new ExpiringCache(10*60000,5000);
@@ -1582,6 +1598,7 @@ function buildBot({ store, client, ai } = {}) {
     client.on('interactionCreate', async interaction => {
         if(stopping||(interaction.guildId&&ownerControl.blocked(interaction.guildId)))return;
         try {
+            if (interaction.commandName === 'voice' && interaction.isChatInputCommand()) return await voiceAi.handle(interaction);
             if(await tsbMenu.handle(interaction))return;
             if(await profileSetup.handle(interaction))return;
             if(interaction.isButton()&&interaction.customId.startsWith('tm:privacybulk:')){
@@ -1777,10 +1794,15 @@ function buildBot({ store, client, ai } = {}) {
             if(await ownerControl.joined(guild))return;
             if(ownerControl.blocked(guild.id))return; // retry on next startup; do not provision a blocked guild
             store.guild(guild.id); store.save();
+            if (guild.id === voiceAi.guildId && process.env.REGISTER_SLASH !== 'false') voiceEvent(() => voiceAi.register());
             console.log(`[SERVIDOR] Configuración independiente lista: ${guild.id}`);
         }catch(e){console.warn('[OWNER JOIN]',e.code||e.name);}
     });
-    client.on('guildDelete',guild=>{ownerControl.departed(guild).catch(e=>console.warn('[OWNER LEAVE]',e.code||e.name));});
+    client.on('guildDelete',guild=>{
+        music.guildDeleted(guild.id);
+        voiceEvent(() => voiceAi.onGuildDelete(guild));
+        ownerControl.departed(guild).catch(e=>console.warn('[OWNER LEAVE]',e.code||e.name));
+    });
     function setSnipe(guild, enabled, roleId) {
         store.patchGuild(guild.id, { snipe: enabled, ...(roleId !== undefined && {snipeRole:roleId}) });
         if (!enabled) for (const ch of guild.channels.cache.values()) { snipes.delete(ch.id); edits.delete(ch.id); }
@@ -1873,16 +1895,23 @@ function buildBot({ store, client, ai } = {}) {
         console.log(generateDependencyReport());
         client.user.setPresence({ activities: [{ name: '/help • Timmymax.com', type: ActivityType.Listening }], status: 'online' });
         if (process.env.REGISTER_SLASH !== 'false') {
+            let refreshedGuildId;
             try {
                 const slash=slashDefinitions();
                 const globalRegistered=await client.application.commands.set(slash);
                 if (process.env.GUILD_ID) {
                     const guild = await client.guilds.fetch(process.env.GUILD_ID);
                     const local = slash.map(({ contexts, integration_types, ...d }) => d);
-                    await guild.commands.set(local);
+                    const pilotAllowed = !ownerControl.blocked(guild.id);
+                    await guild.commands.set(pilotAllowed ? voiceAi.guildCommands(guild.id, local) : local);
+                    refreshedGuildId = guild.id;
                 }
                 console.log(`✅ ${globalRegistered.size ?? slash.length}/${slash.length} comandos / registrados (incluye /tsb torneo y selectores nativos).`);
             } catch (error) { console.error('[SLASH] Revisa GUILD_ID e invitación con applications.commands:', error.message); }
+            if (voiceAi.guildId && !ownerControl.blocked(voiceAi.guildId)) {
+                try { await voiceAi.register(refreshedGuildId); }
+                catch (error) { console.warn('[VOICE AI]', voiceErrorCode(error, 'VOICE_COMMAND_REGISTRATION_FAILED')); }
+            }
         }
         officialRuntime.start();
         // Retry a failed automatic departure without requiring a restart.
@@ -1902,7 +1931,10 @@ function buildBot({ store, client, ai } = {}) {
         clearInterval(ownerRetry);
         for (const timer of emptyVoiceTimers.values()) clearTimeout(timer);
         await giveaways.close(); await birthdays.close();
-        await officialRuntime.close();roblox.close();music.closeAll(); protection.close(); rewards.close(); analytics.close(); clearInterval(verification.closeTimer); store.save();
+        await officialRuntime.close();
+        try { await voiceAi.shutdown(); }
+        catch (error) { console.warn('[VOICE AI]', voiceErrorCode(error, 'VOICE_SHUTDOWN_FAILED')); }
+        roblox.close();await music.closeAll(); protection.close(); rewards.close(); analytics.close(); clearInterval(verification.closeTimer); store.save();
         if (webServer) await webServer.close();
         await client.destroy();
     }
@@ -1914,7 +1946,7 @@ function buildBot({ store, client, ai } = {}) {
         await webServer.listen(port);
         console.log(`[WEB] Página de comandos escuchando en ${port}.`);
     }
-    return { client, store, music, ai, tickets, studio, giveaways, rewards, birthdays, boosterRoles, commands, definitions, slashDefinitions, execute, tryMusicRequest, startWeb, shutdown };
+    return { client, store, music, voiceAi, ai, tickets, studio, giveaways, rewards, birthdays, boosterRoles, commands, definitions, slashDefinitions, execute, tryMusicRequest, startWeb, shutdown };
 }
 if (require.main === module) {
     if (!process.env.DISCORD_TOKEN) {

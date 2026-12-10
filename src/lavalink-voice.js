@@ -46,6 +46,7 @@ class LavaApi {
             const response=await this.request(new URL(path,this.origin),{method,headers:{Authorization:this.password,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,redirect:'error',signal:AbortSignal.timeout(8000)});
             if(!response.ok){
                 await response.body?.cancel().catch(()=>{});
+                if(method==='DELETE'&&response.status===404)return null;
                 if(this.origin.hostname==='gateway.lavahost.net'){
                     const hints={400:'Solicitud no admitida',401:'Clave rechazada',403:'Acceso no permitido',404:'Recurso no encontrado',429:'Límite de solicitudes',503:'Servicio temporalmente no disponible o límite de reproductores'};
                     throw new UserError('Lavahost: HTTP '+response.status+' · '+(hints[response.status]||'Error del proveedor')+'.');
@@ -70,8 +71,9 @@ class LavaApi {
     }
 }
 class LavaVoice {
-    constructor({api,guild,voiceId,userId,onEvent,onLost,Socket=WebSocket}) {
-        Object.assign(this,{api,guild,voiceId,userId,onEvent,onLost,Socket});this.closed=false;this.state={status:'connecting'};
+    constructor({api,guild,voiceId,userId,onEvent,onLost,onClosing,voiceAdapterCreator=guild.voiceAdapterCreator,Socket=WebSocket}) {
+        Object.assign(this,{api,guild,voiceId,userId,onEvent,onLost,onClosing,voiceAdapterCreator,Socket});
+        this.closed=false;this.state={status:'connecting'};this.pendingPatches=new Set();
     }
     async wait(predicate,ms,interval=50) {
         const end=Date.now()+ms;
@@ -86,7 +88,7 @@ class LavaVoice {
         this.ws.on('message',raw=>{try{this.message(JSON.parse(String(raw)));}catch{}});
         try {
             await this.wait(()=>this.sessionId,10000);
-            this.adapter=this.guild.voiceAdapterCreator({
+            this.adapter=this.voiceAdapterCreator({
                 onVoiceStateUpdate:p=>{
                     if(p.user_id!==this.userId)return;
                     if(p.channel_id!==this.voiceId){if(this.voiceSession)this.lost();return;}
@@ -128,7 +130,14 @@ class LavaVoice {
         else if(event.type==='TrackEndEvent'){this.failed=true;this.onEvent?.(token,'error',new Error('Lavalink finalizó inesperadamente la pista.'));}
     }
     path(){return '/v4/sessions/'+encodeURIComponent(this.sessionId)+'/players/'+encodeURIComponent(this.guild.id);}
-    patch(body){if(this.closed||!this.sessionId)throw new UserError('La sesión Lavalink ya no está conectada.');return this.api.call(this.path(),'PATCH',body);}
+    patch(body){
+        if(this.closed||!this.sessionId)throw new UserError('La sesión Lavalink ya no está conectada.');
+        const request=Promise.resolve(this.api.call(this.path(),'PATCH',body));
+        this.pendingPatches.add(request);
+        const cleanup=()=>this.pendingPatches.delete(request);
+        request.then(cleanup,cleanup);
+        return request;
+    }
     async play(track,token,volume,filters) {
         this.token=token;this.started=false;this.failed=false;this.finished=false;
         await this.patch({track:{encoded:track.lavaEncoded,userData:{timmyToken:token}},paused:false,volume:Math.round(volume*100),...(filters?{filters}:{}),...(track.lavaTest?{endTime:5000}:{})});
@@ -147,12 +156,21 @@ class LavaVoice {
     async stop(){this.token=null;if(!this.closed)await this.patch({track:{encoded:null}});}
     lost(){if(this.closed)return;this.destroy();this.onLost?.();}
     destroy(){
-        if(this.closed)return;
+        if(this.closed)return this.teardown;
         this.closed=true;this.state.status='destroyed';this.token=null;
+        this.onClosing?.();
         try{this.sendVoice(null);}catch{}
         try{this.adapter?.destroy();}catch{}
-        if(this.sessionId)void this.api.call(this.path(),'DELETE').catch(()=>{});
+        const deletePlayer=async()=>{
+            if(!this.sessionId)return true;
+            try{await this.api.call(this.path(),'DELETE');return true;}catch{return false;}
+        };
+        // A pending PATCH can create a player. Confirm deletion only after those requests finish.
+        this.teardown=this.pendingPatches.size
+            ? Promise.allSettled(this.pendingPatches).then(deletePlayer)
+            : deletePlayer();
         try{this.ws?.terminate();}catch{}
+        return this.teardown;
     }
 }
 module.exports={LavaApi,LavaVoice,approvedUrl,testUrl,toneWav,TEST_PATH};

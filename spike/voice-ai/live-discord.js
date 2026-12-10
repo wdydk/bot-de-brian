@@ -1,9 +1,7 @@
 'use strict';
 
-const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const path = require('node:path');
-const { createInterface } = require('node:readline');
 const { setTimeout: delay } = require('node:timers/promises');
 const { AudioPlayerStatus, EndBehaviorType, createAudioPlayer, entersState } = require('@discordjs/voice');
 const OpusScript = require('opusscript');
@@ -13,6 +11,7 @@ const { openDialogue } = require('./dialogue');
 const { openProbeBudget, VOICES } = require('./realtime-budget');
 const { runRealtimeProbe } = require('./realtime');
 const { createPlayback, downsampleStereo48 } = require('./probe-audio');
+const { startWakeWorker } = require('../../src/voice-ai/wake-worker');
 
 const LAB = {
     project: 'ef724dec-f708-42cd-bfb2-e130b9057705',
@@ -34,66 +33,6 @@ function ledgerPath(env) {
     const directory = env.TIMMY_VOICE_PROBE_DATA_DIR;
     if (!directory || !path.isAbsolute(directory)) throw fault('VOICE_LAB_VOLUME_REQUIRED');
     return directory;
-}
-
-function startWakeWorker(config, onWake, log) {
-    if (config.VOICE_SPIKE_WAKE_ENABLED !== 'true' || !config.VOICE_SPIKE_WAKE_MODEL) return null;
-    const worker = spawn(config.VOICE_SPIKE_PYTHON || 'python3', ['-B', path.join(__dirname, 'wake.py'),
-        config.VOICE_SPIKE_WAKE_MODEL, '--stream'], {
-        env: { PATH: process.env.PATH, PYTHONUNBUFFERED: '1' }, stdio: ['pipe', 'pipe', 'ignore']
-    });
-    const lines = createInterface({ input: worker.stdout });
-    let ready = false;
-    let closed = false;
-    let silenceTimer;
-    const timeout = setTimeout(() => finish('WAKE_WORKER_TIMEOUT'), 10_000);
-    function finish(code) {
-        if (closed) return;
-        closed = true;
-        clearTimeout(timeout);
-        clearInterval(silenceTimer);
-        lines.close();
-        worker.stdin.destroy();
-        worker.kill();
-        if (code) log({ phase: 'WAKE', code });
-    }
-    worker.on('error', () => finish('WAKE_WORKER_ERROR'));
-    worker.on('exit', () => finish('WAKE_WORKER_EXIT'));
-    worker.stdin.on('error', () => finish('WAKE_WORKER_ERROR'));
-    lines.on('line', line => {
-        try {
-            const event = JSON.parse(line);
-            if (event.event === 'ready') {
-                ready = true;
-                clearTimeout(timeout);
-                log({ phase: 'WAKE', code: 'READY' });
-            }
-            if (ready && event.event === 'wake') onWake(event);
-        } catch { finish('WAKE_WORKER_OUTPUT_INVALID'); }
-    });
-    function write(pcm) {
-        if (!ready || closed) return;
-        if (worker.stdin.writableLength > 64_000) return finish('WAKE_WORKER_SLOW');
-        worker.stdin.write(pcm);
-    }
-    return {
-        input(pcm) {
-            clearInterval(silenceTimer);
-            write(pcm);
-        },
-        endUtterance() {
-            clearInterval(silenceTimer);
-            if (!ready || closed) return;
-            const silence = Buffer.alloc(640);
-            let frames = 0;
-            silenceTimer = setInterval(() => {
-                write(silence);
-                if (++frames >= 75) clearInterval(silenceTimer);
-            }, 20);
-            silenceTimer.unref();
-        },
-        close: () => finish()
-    };
 }
 
 function createComparison({ connection, notice, log, stop, signal }) {
@@ -213,12 +152,14 @@ async function runConversation({ env, client, notice, connection, canCapture, ha
             : 'Timmy Voice AI · Pulsa «Activar» para conectar con OpenAI.', components: wakeOnly ? [] : activation.components });
         signal.throwIfAborted();
         activation.bind(notice);
-        wake = startWakeWorker(env, event => {
+        wake = env.VOICE_SPIKE_WAKE_ENABLED === 'true' ? startWakeWorker({
+            model: env.VOICE_SPIKE_WAKE_MODEL, python: env.VOICE_SPIKE_PYTHON
+        }, event => {
             if (Number.isFinite(event.elapsedMs) && Number.isFinite(event.wakeEndMs)) {
                 wakeDelayMs = Math.max(0, Math.round(event.elapsedMs - event.wakeEndMs));
             }
             void activation.triggerWake();
-        }, log);
+        }, log) : null;
         if (wakeOnly && !wake) throw fault('WAKE_WORKER_UNAVAILABLE');
         receiver = connection.receiver.subscribe(CREATOR_ID, { end: { behavior: EndBehaviorType.Manual } });
         receiver.on('error', () => stop('RECEIVER_ERROR'));
