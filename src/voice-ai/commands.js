@@ -70,6 +70,10 @@ function statusText(session, ownership, unavailable) {
     return `${phases[session.phase] || 'Sesión de voz activa'} en <#${session.channelId}> con **Echo**.`;
 }
 
+function joinError(code, message) {
+    return Object.assign(new UserError(message), { code });
+}
+
 function createVoiceCommands({ policy, store, sessions, budget, ownership, wakeAvailable }) {
     async function handle(interaction) {
         const guild = interaction.guild;
@@ -94,9 +98,19 @@ function createVoiceCommands({ policy, store, sessions, budget, ownership, wakeA
             return reply(left ? creator ? 'Sesión de Timmy Voice AI cerrada.' : 'Tu participación en Voice AI terminó.' : 'No tienes una sesión que cerrar.');
         }
         if (action === 'join') {
-            if (!sessions || !policy.channelAllowed(guild, channelId)) throw new UserError('Entra a un canal habilitado para Timmy Voice AI.');
-            if (!policy.canParticipate(guild, userId, channelId)) throw new UserError('Tu cuenta no tiene acceso a Voice AI en este canal.');
+            if (!sessions || guild.available === false) throw joinError('VOICE_JOIN_UNAVAILABLE', 'Timmy Voice AI no está disponible para conectarse ahora.');
             const access = policy.getPolicy(guild.id);
+            if (policy.isEmergency()) throw joinError('VOICE_JOIN_PAUSED', creator
+                ? 'Voice AI está en pausa global. Puedes retirar la pausa en Timmy Voice Control.'
+                : 'Voice AI está en pausa.');
+            if (access.mode === 'disabled') throw joinError('VOICE_JOIN_DISABLED', creator
+                ? 'Voice AI está desactivado en este servidor. Habilítalo en Timmy Voice Control.'
+                : 'Voice AI está desactivado en este servidor.');
+            if (!channelId) throw joinError('VOICE_JOIN_NOT_IN_CHANNEL', 'Discord no te muestra conectado a un canal de voz de este servidor. Entra al canal y vuelve a usar `/voice join` con la misma cuenta.');
+            if (!policy.channelAllowed(guild, channelId)) throw joinError('VOICE_JOIN_CHANNEL_DENIED', creator
+                ? `Discord te muestra en <#${channelId}>. Para usar Voice AI, entra a un canal de voz autorizado o guarda ese canal en Timmy Voice Control.`
+                : 'Tu canal actual no está habilitado para Timmy Voice AI.');
+            if (!policy.canParticipate(guild, userId, channelId)) throw joinError('VOICE_ACCESS_DENIED', 'Tu cuenta no tiene acceso a Voice AI en este canal.');
             const settings = { ...settingsFrom(store.guild(guild.id).voiceAi), wake: access.wake && wakeAvailable };
             const session = await sessions.join({ guild, channelId, userId, settings });
             return reply(`${statusText(session)} Usa **Activar Timmy** en el chat del canal para aceptar participar.`);

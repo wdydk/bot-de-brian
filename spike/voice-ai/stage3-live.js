@@ -6,6 +6,7 @@ const { Client, GatewayIntentBits: I, MessageFlags, Partials } = require('discor
 const { Store, UserError } = require('../../src/core');
 const { createVoiceAi, logCode } = require('../../src/voice-ai');
 const { attachVoiceEvents } = require('../../src/voice-ai/discord-events');
+const { CREATOR_ID } = require('../../src/sensei');
 const { createWeb } = require('../../src/web');
 
 const PROJECT = 'ef724dec-f708-42cd-bfb2-e130b9057705';
@@ -44,12 +45,19 @@ function webClientFor(client, guildId) {
     };
 }
 
-function wireCommands(client, voiceAi, guildId) {
+function wireCommands(client, voiceAi, guildId, log) {
     client.on('interactionCreate', async interaction => {
         if (interaction.guildId !== guildId || interaction.commandName !== 'voice' || !interaction.isChatInputCommand()) return;
-        try { await voiceAi.handle(interaction); }
+        const joining = interaction.options.getSubcommand(false) === 'join';
+        try {
+            await voiceAi.handle(interaction);
+            if (joining && interaction.guild) log({ phase: 'VOICE_JOIN', code: 'VOICE_JOIN_READY' });
+        }
         catch (error) {
             const content = error instanceof UserError ? error.message : 'No pude completar la operación de voz.';
+            if (error instanceof UserError && joining) {
+                log({ phase: 'VOICE_JOIN', code: logCode(error, 'VOICE_JOIN_REJECTED') });
+            }
             if (!(error instanceof UserError)) console.warn('[VOICE LAB]', logCode(error, 'VOICE_LAB_COMMAND_FAILED'));
             if (interaction.deferred || interaction.replied) await interaction.editReply({ content, allowedMentions: { parse: [] } }).catch(() => {});
             else await interaction.reply({ content, flags: MessageFlags.Ephemeral }).catch(() => {});
@@ -80,7 +88,7 @@ async function runStage3Lab(env = process.env, log = data => console.log(JSON.st
         if (!voiceAi.sessions) throw fault('VOICE_LAB_LEDGER_UNAVAILABLE');
         client.on('error', error => console.warn('[VOICE LAB]', logCode(error, 'VOICE_LAB_CLIENT_ERROR')));
         attachVoiceEvents(client, voiceAi, id => id === config.guildId);
-        wireCommands(client, voiceAi, config.guildId);
+        wireCommands(client, voiceAi, config.guildId, log);
         client.on('guildDelete', guild => {
             if (guild.id === config.guildId) void voiceAi.onGuildDelete(guild).catch(() => {}).finally(stop);
         });
@@ -95,8 +103,13 @@ async function runStage3Lab(env = process.env, log = data => console.log(JSON.st
                 DISCORD_CLIENT_ID: config.appId, DISCORD_CLIENT_SECRET: env.DISCORD_CLIENT_SECRET } });
         await web.listen(8080);
         const usage = voiceAi.control.summary();
+        const policy = voiceAi.control.getPolicy(config.guildId);
+        const creatorChannel = client.guilds.cache.get(config.guildId)?.voiceStates.cache.get(CREATOR_ID)?.channelId;
         log({ phase: 'STAGE3_LAB', code: 'READY', oauthConfigured: Boolean(env.DISCORD_CLIENT_SECRET),
-            accessMode: voiceAi.control.getPolicy(config.guildId).mode, estimatedUsd: usage.testing.estimatedUsd,
+            accessMode: policy.mode, paused: voiceAi.control.isEmergency(), allowedChannels: policy.channels.length,
+            testChannelSelected: policy.channels.includes(env.VOICE_SPIKE_CHANNEL_ID),
+            creatorInVoice: Boolean(creatorChannel), creatorChannelSelected: policy.channels.includes(creatorChannel),
+            estimatedUsd: usage.testing.estimatedUsd,
             heldUsd: usage.testing.heldUsd, availableUsd: usage.availableUsd });
         process.once('SIGINT', stop);
         process.once('SIGTERM', stop);

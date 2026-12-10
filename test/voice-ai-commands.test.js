@@ -21,10 +21,10 @@ const otherGuildId = '100000000000000002';
 const channelId = '300000000000000001';
 const baseEnv = { VOICE_AI_ENABLED: 'true' };
 
-function interaction(action, { user = CREATOR_ID, guild = guildId, options = {} } = {}) {
+function interaction(action, { user = CREATOR_ID, guild = guildId, voiceChannel = channelId, options = {} } = {}) {
     const replies = [];
     const request = {
-        commandName: 'voice', guildId: guild, guild: guild ? { id: guild, voiceStates: { cache: new Map([[user, { channelId }]]) } } : null, user: { id: user },
+        commandName: 'voice', guildId: guild, guild: guild ? { id: guild, voiceStates: { cache: new Map([[user, { channelId: voiceChannel }]]) } } : null, user: { id: user },
         options: {
             getSubcommand: () => action, getString: name => options[name] ?? null,
             getInteger: name => options[name] ?? null, getBoolean: name => options[name] ?? null
@@ -147,6 +147,31 @@ test('settings are persistent and the only authorized join and leave route throu
     assert.match((await send('status'))[1].content, /En espera de activación/);
     await send('leave');
     assert.deepEqual(actions[1], ['leave', guildId, CREATOR_ID]);
+});
+
+test('join identifies configuration and Discord voice-state failures without starting a session', async t => {
+    const store = new Store(tmp(t));
+    const guilds = new Map();
+    const policy = createVoicePolicy({ store, client: { guilds: { cache: guilds } }, enabled: true });
+    const sessions = { join: () => assert.fail('Join must stop before opening a connection') };
+    const { handle } = createVoiceCommands({ policy, store, sessions });
+    const send = async options => {
+        const { request, replies } = interaction('join', options);
+        request.guild.channels = { cache: new Map() };
+        guilds.set(guildId, request.guild);
+        await assert.rejects(handle(request), options.expected);
+        assert.deepEqual(replies, [{ flags: MessageFlags.Ephemeral }]);
+    };
+
+    await send({ expected: { code: 'VOICE_JOIN_DISABLED', message: /Habilítalo en Timmy Voice Control/ } });
+    store.patchGuild(guildId, { voiceAiPolicy: { mode: 'creator', channels: [channelId], roles: [] } });
+    policy.setEmergency(CREATOR_ID, true);
+    await send({ expected: { code: 'VOICE_JOIN_PAUSED', message: /pausa global/ } });
+    policy.setEmergency(CREATOR_ID, false);
+    await send({ voiceChannel: null, expected: { code: 'VOICE_JOIN_NOT_IN_CHANNEL', message: /no te muestra conectado/ } });
+    const wrongChannel = '300000000000000002';
+    await send({ voiceChannel: wrongChannel, expected: { code: 'VOICE_JOIN_CHANNEL_DENIED', message: new RegExp(`<#${wrongChannel}>`) } });
+    await send({ voiceChannel: wrongChannel, user: '500000000000000001', expected: { code: 'VOICE_JOIN_CHANNEL_DENIED', message: 'Tu canal actual no está habilitado para Timmy Voice AI.' } });
 });
 
 test('policy is off by default, isolates guilds and uses roles without owner or administrator bypass', async t => {
