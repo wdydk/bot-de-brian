@@ -14,6 +14,7 @@ const {parseStaffBundle,parseStaffPreset,inspect:inspectStaffBundle,executeStaff
 const adminIntent=require('./src/admin-intent');
 const serverBuilder=require('./src/server-builder');
 const {card,working}=require('./src/work-cards');
+const xpDesigner=require('./src/xp-designer');
 const supportPlan=require('./src/support-plan');
 const channelDialogue=require('./src/channel-dialogue');
 const channelPrivacy=require('./src/bulk-channel-privacy');
@@ -334,6 +335,21 @@ function buildBot({ store, client, ai } = {}) {
         const cfg=store.guild(ctx.guild.id);
         if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
         return channelDialog.route(ctx,cfg,text,options,(context,raw)=>previewAdminPlan(context,adminIntent.validate(raw)));
+    }
+    async function tryXpDesign(ctx,text,options={}){
+        if(!ctx.guild)return false;
+        const cfg=store.guild(ctx.guild.id);
+        if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
+        const rows=xpDesigner.request(text,options);
+        if(!rows)return false;
+        await requireConfiguredAdmin(ctx,cfg);
+        return working(ctx,async ctx=>{
+            const draft=await xpDesigner.inspect(ctx,store.guild(ctx.guild.id),rows);
+            const token=randomUUID();
+            adminPlans.set(token,{guildId:ctx.guild.id,userId:ctx.user.id,channelId:ctx.channel.id,xp:{rows,before:draft.before,snapshots:draft.snapshots}});
+            await ctx.reply({...card(ctx.guild,'AI Studio · Level Designer','Recompensas por experiencia',xpDesigner.describe(rows)+'\n\nLos roles se entregarán al alcanzar la XP indicada. Se conservan las recompensas existentes. Los miembros con XP suficiente recibirán el rol al obtener su siguiente XP.\n\n**Vista previa:** no se ha cambiado nada. Confirma en 2 minutos.'),components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:adminplan:'+token+':confirm').setLabel('Activar recompensas').setStyle(ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:adminplan:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))]});
+            return true;
+        });
     }
     async function tryServerBuilder(ctx,text,options={}){
         const support=supportPlan.request(text,options),request=serverBuilder.request(text,options);
@@ -721,6 +737,7 @@ function buildBot({ store, client, ai } = {}) {
             if (/^tsb(?:\s|$)/i.test(text.trim())) return competitive.run(ctx,tokenize(text.trim()).slice(1));
             const options={botId:client.user?.id};
             if(await tryBulkPrivacy(ctx,text,options))return;
+            if(await tryXpDesign(ctx,text,options))return;
             if(await tryServerBuilder(ctx,text,options))return;
             if(await tryChannelDialogue(ctx,text,options))return;
             if(await guided.route(ctx,text))return;
@@ -1436,6 +1453,7 @@ function buildBot({ store, client, ai } = {}) {
                 const options={botId:client.user?.id,requireAddress:true};
                 if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&require('./src/extra-tickets').request(message.content,client.user?.id)&&await extraTickets.route(await makeContext(message),message.content,client.user?.id))return;
                 if(message.guild&&channelPrivacy.request(message.content,options)&&await tryBulkPrivacy(await makeContext(message),message.content,options))return;
+                if(message.guild&&await tryXpDesign(await makeContext(message),message.content,options))return;
                 if(message.guild&&(serverBuilder.request(message.content,options)||supportPlan.request(message.content,options))&&await tryServerBuilder(await makeContext(message),message.content,options))return;
                 if(message.guild&&channelDialogue.parse(message.content,options)&&await tryChannelDialogue(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await guided.route(await makeContext(message),message.content))return;
@@ -1519,6 +1537,7 @@ function buildBot({ store, client, ai } = {}) {
                 const ctx = await makeContext(message);
                 if (!attachments.length && replyToTimmy && !directlyMentioned && await tryCommandHelp(ctx,text)) return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryBulkPrivacy(ctx,text,{botId:client.user?.id}))return;
+                if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryXpDesign(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryServerBuilder(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryChannelDialogue(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await guided.route(ctx,text))return;
@@ -1567,6 +1586,7 @@ function buildBot({ store, client, ai } = {}) {
                 return await channelCreations.run(ctx.guild.id,async()=>{
                     const cfg=store.guild(ctx.guild.id);
                     if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('Usa un canal normal con IA habilitada.');
+                    if(job.xp){const result=await xpDesigner.apply(ctx,store,job.xp);await log(ctx.guild,'Recompensas XP configuradas por IA',{actor:ctx.user,channel:ctx.channel,detail:result}).catch(()=>{});return ctx.reply(card(ctx.guild,'Level Designer','Recompensas activadas',result+'\n\nSe aplicarán automáticamente; las recompensas anteriores permanecen intactas.'));}
                     if(job.support){const member=await requireConfiguredAdmin(ctx,cfg);const result=await supportPlan.apply({guild:ctx.guild,member,store,tickets,plan:job.support});await log(ctx.guild,'Panel de soporte configurado por IA',{actor:ctx.user,channel:ctx.channel}).catch(()=>{});return ctx.reply(result);}
                     const result=await adminIntent.execute({...ctx,isProtectedAdminChannel:id=>Boolean(tickets.get(id))},job.plan,cfg);
                     if(result.roleResults?.length===1)adminContext.recent.set(adminContext.key(ctx),result.roleResults[0]);

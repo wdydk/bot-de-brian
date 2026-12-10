@@ -1065,3 +1065,27 @@ test('verification automatic closure only archives due approvals and preserves p
  assert.deepEqual(deleted,[id]);assert.equal(cfg.verificationTickets[id],undefined);assert.ok(cfg.verificationTickets[pending]);
  assert.equal(fs.readFileSync(path.join(h.dir,'transcripts',id+'.txt'),'utf8'),'private transcript');
 });
+
+test('custom XP designer stores exact thresholds, preserves defaults and grants through real message events',async t=>{
+ const h=communityGuild(t),{request,inspect,apply}=require('../src/xp-designer');
+ const role=h.newRole('Elite'),role2=h.newRole('Legend');
+ h.cfg.levels.enabled=true;
+ const ctx={guild:h.guild,user:h.owner.user};
+ const input='Timmy configura recompensas XP: 250 XP <@&'+role.id+'>, 1000 XP <@&'+role2.id+'>';
+ const rows=request(input,{requireAddress:true});assert.deepEqual(rows,[{xp:250,roleId:role.id},{xp:1000,roleId:role2.id}]);
+ assert.equal(request('Timmy cómo configuro XP',{requireAddress:true}),null);
+ assert.throws(()=>request('Timmy configura recompensas XP: 0 XP <@&'+role.id+'>',{requireAddress:true}),/entre/);
+ const old=h.newRole('Old milestone');h.cfg.levelRoles[5]=old.id;
+ const draft=await inspect(ctx,h.cfg,rows);assert.equal(h.cfg.levelRoles['xp:250'],undefined);
+ await assert.rejects(inspect({guild:h.guild,user:h.normal.user},h.cfg,rows),/dueño|Admin/);
+ await apply(ctx,h.store,{rows,before:draft.before,snapshots:draft.snapshots});
+ assert.equal(h.cfg.levelRoles[5],old.id);
+ assert.equal(h.cfg.levelRoles['xp:250'],role.id);
+ assert.throws(()=>guardSelfAssignable(role.id,h.cfg),/automáticamente/);
+ for(let n=0;n<16;n++)await h.send(h.normal,'Conversación', {createdTimestamp:1800000000000+n*60000});
+ assert.equal(h.normal.roles.cache.has(role.id),false);
+ await h.send(h.normal,'Conversación', {createdTimestamp:1800000000000+16*60000});
+ assert.equal(h.normal.roles.cache.has(role.id),true);
+ assert.equal(h.normal.roles.cache.has(role2.id),false);
+ assert.equal(new Store(h.dir).guild(h.guild.id).levelRoles['xp:250'],role.id);
+});
