@@ -62,3 +62,15 @@
 .community-description{white-space:pre-wrap;overflow-wrap:anywhere}
 
 .tm-analytics-chart{display:block;width:100%;max-height:260px;margin:1.2rem 0;color:inherit}.tm-analytics-list{list-style:none;padding:0;margin:0}.tm-analytics-list li{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.6rem 0;border-bottom:1px solid var(--line,rgba(140,140,160,.22))}.tm-analytics-list li span{overflow-wrap:anywhere}
+
+.tm-voice-policy { display:grid; gap:1rem; margin-block:1rem }
+.tm-voice-input { display:grid; gap:.4rem }
+.tm-voice-policy > button { justify-self:start }
+.tm-voice-policy > p { margin:0; color:var(--muted) }
+.tm-voice-fieldset { min-width:0; margin:0; padding:.6rem .75rem; border:1px solid var(--line); border-radius:.65rem }
+.tm-voice-fieldset legend { padding-inline:.4rem; font-weight:650 }
+.tm-voice-choices { max-height:16rem; overflow:auto; overscroll-behavior:contain }
+.tm-voice-choice { display:grid; grid-template-columns:1.25rem minmax(0,1fr); align-items:center; gap:.65rem; min-height:44px; padding:.4rem .2rem; cursor:pointer; overflow-wrap:anywhere }
+.tm-voice-choice + .tm-voice-choice { border-top:1px solid var(--line) }
+.tm-voice-choice input { width:1.12rem; height:1.12rem; accent-color:var(--accent) }
+.tm-voice-choice code { display:block; color:var(--muted); font-size:.76rem }

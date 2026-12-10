@@ -108,6 +108,7 @@ test('Voice Control protects anonymous access and renders only escaped, creator-
     const { html, headers } = await h.view(cookie);
     assert.equal(headers.get('cache-control'), 'no-store');
     assert.equal(headers.get('x-robots-tag'), 'noindex, nofollow, noarchive');
+    assert.equal(headers.get('referrer-policy'), 'same-origin');
     assert.match(html, /<a href="\/creator\/voice">Timmy Voice Control<\/a>/);
     assert.match(html, /Servidor &lt;script&gt;A&lt;\/script&gt;/);
     assert.match(html, /Rol &lt;img&gt;/);
@@ -152,12 +153,35 @@ test('Voice Control validates the method, exact origin, content type and singula
     const { csrf } = await h.view(cookie);
     assert.equal((await h.request(route, cookie, { method: 'DELETE' })).status, 405);
     assert.equal((await h.post(cookie, csrf, draft(), { headers: { Origin: 'https://foreign.example' } })).status, 403);
-    assert.equal((await h.request(route, cookie, { method: 'POST', headers: { 'Sec-Fetch-Site': 'same-origin' },
+    assert.equal((await h.request(route, cookie, { method: 'POST',
         body: new URLSearchParams([['csrf', csrf], ...draft()]) })).status, 403);
     assert.equal((await h.post(cookie, csrf, draft(), { headers: { 'Content-Type': 'application/json' } })).status, 415);
     assert.equal((await h.post(cookie, 'wrong-token', draft())).status, 403);
     assert.equal((await h.post(cookie, csrf, [['csrf', csrf], ...draft()])).status, 403);
     assert.equal(h.controls.writes, 0);
+});
+
+test('mobile form submissions require affirmative same-origin evidence when Origin is omitted or null', async t => {
+    const h = await harness(t);
+    const cookie = await h.login();
+    const { csrf } = await h.view(cookie);
+    const fromPanel = origin + route + '?guild=' + A;
+    const send = (headers, token = csrf) => h.request(route, cookie, { method: 'POST', headers,
+        body: new URLSearchParams([['csrf', token], ...draft()]) });
+    for (const headers of [
+        { Origin: 'null' },
+        { Origin: 'null', 'Sec-Fetch-Site': 'same-site', Referer: fromPanel },
+        { Origin: 'null', 'Sec-Fetch-Site': 'same-origin', Referer: 'https://foreign.example/creator/voice' },
+        { Origin: 'null', 'Sec-Fetch-Site': 'same-origin', Referer: 'not a URL' },
+        { Origin: 'null', Referer: origin + '/other' },
+        { Origin: 'https://foreign.example', 'Sec-Fetch-Site': 'same-origin', Referer: fromPanel }
+    ]) assert.equal((await send(headers)).status, 403);
+    assert.equal((await send({ Origin: 'null', Referer: fromPanel }, 'wrong')).status, 403);
+    assert.equal(h.controls.writes, 0);
+    assert.equal((await send({ Origin: 'null', Referer: fromPanel })).status, 303);
+    assert.equal((await send({ 'Sec-Fetch-Site': 'same-origin' })).status, 303);
+    assert.equal((await send({ Origin: 'null', 'Sec-Fetch-Site': 'same-origin' })).status, 303);
+    assert.equal(h.controls.writes, 3);
 });
 
 test('only valid multiple roles and normal voice channels from the selected guild can be saved', async t => {
@@ -176,7 +200,8 @@ test('only valid multiple roles and normal voice channels from the selected guil
         channels: [VOICE_A], limitUsd: 7.5, wake: true });
     assert.equal(h.state.getPolicy(B).mode, 'disabled');
     const html = (await h.view(cookie)).html;
-    assert.match(html, new RegExp(`value="${ROLE_A}" selected`));
+    assert.match(html, new RegExp(`type="checkbox" name="role" value="${ROLE_A}" checked`));
+    assert.match(html, new RegExp(`type="checkbox" name="channel" value="${VOICE_A}" checked`));
     assert.match(html, /value="7\.5"/);
 });
 

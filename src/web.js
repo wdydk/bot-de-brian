@@ -47,6 +47,20 @@ function publicOrigin(env = process.env) {
         return url.origin;
     } catch { return ''; }
 }
+function voiceFormFromOrigin(headers, origin) {
+    const source = headers.origin;
+    const site = headers['sec-fetch-site'];
+    if (site !== undefined && site !== 'same-origin') return false;
+    if (source !== undefined && source !== 'null' && source !== origin) return false;
+    if (headers.referer !== undefined) {
+        try {
+            const page = new URL(headers.referer);
+            return page.origin === origin && !page.username && !page.password &&
+                [VOICE_CONTROL_PATH, VOICE_CONTROL_PATH + '/'].includes(page.pathname);
+        } catch { return false; }
+    }
+    return source === origin || site === 'same-origin';
+}
 const permissionName = value => Object.keys(P).find(key => P[key] === value) || 'Permiso específico';
 function guildBadge(guild) {
     const hash=typeof guild.icon === 'string' ? guild.icon : null;
@@ -238,7 +252,17 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                 const verifyCurrent = () => assertCurrentIdentity(session, sid, CREATOR_ID);
                 verifyCurrent();
                 if (req.method === 'POST') {
-                    if (req.headers.origin !== origin) throw new WebError(403, 'Abre el panel desde su enlace oficial.');
+                    if (!voiceFormFromOrigin(req.headers, origin)) {
+                        if (voiceControlOnly) {
+                            const reported = req.headers.origin;
+                            const site = req.headers['sec-fetch-site'];
+                            console.warn(JSON.stringify({ phase: 'VOICE_CONTROL', code: 'FORM_ORIGIN_REJECTED',
+                                originSignal: reported === undefined ? 'missing' : reported === 'null' ? 'opaque' : reported === origin ? 'local' : 'other',
+                                sameOriginFetch: site === 'same-origin', fetchSignalPresent: site !== undefined,
+                                refererPresent: req.headers.referer !== undefined }));
+                        }
+                        throw new WebError(403, 'Abre el panel desde su enlace oficial.');
+                    }
                     if (req.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase() !== 'application/x-www-form-urlencoded') {
                         throw new WebError(415, 'Formato de formulario inválido.');
                     }
@@ -262,6 +286,7 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                 const content = await renderVoiceControl({ client, control: voiceControl, actorId: session.user.id, csrf: session.csrf,
                     selected: url.searchParams.get('guild') });
                 verifyCurrent();
+                res.setHeader('Referrer-Policy', 'same-origin');
                 return reply(res, 200, layout('Timmy Voice Control', content, session, configured));
             }
             const image=route.match(/^\/imagenes\/(\d{17,20})\/([a-f0-9]{64}\.(png|jpeg|webp|gif))$/);
@@ -324,7 +349,9 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
             if (req.method === 'POST') {
                 const source = req.headers.origin;
                 const sameOriginForm = (!source || source === 'null') && req.headers['sec-fetch-site'] === 'same-origin';
-                if (source !== origin && !sameOriginForm) throw new WebError(403, 'Abre el panel desde su enlace oficial y vuelve a guardar.');
+                if (source !== origin && !sameOriginForm && !(route === '/logout' && voiceFormFromOrigin(req.headers, origin))) {
+                    throw new WebError(403, 'Abre el panel desde su enlace oficial y vuelve a guardar.');
+                }
                 if (!session?.user || session.expires <= Date.now()) throw new WebError(401, 'Tu sesión expiró. Inicia sesión de nuevo.');
                 if (!panelGuild && !['/logout','/musica/spotify','/musica/spotify/quitar','/roblox','/roblox/quitar','/owner'].includes(route)) throw new WebError(403,'Solicitud no válida.');
                 if(panelGuild&&url.searchParams.has('musicUpload')){

@@ -18,7 +18,6 @@ function assertCreator(actorId) {
 const money = amount => Number.isFinite(amount) && amount >= 0 ? currency.format(amount) : '—';
 const csrfField = csrf => `<input type="hidden" name="csrf" value="${escape(csrf)}">`;
 const guildField = guildId => `<input type="hidden" name="guild" value="${escape(guildId)}">`;
-const optionLabel = entry => `${escape(entry.name)} · ${escape(entry.id)}`;
 const ordered = values => [...values].sort((a, b) => String(a.name).localeCompare(String(b.name), 'es') || a.id.localeCompare(b.id));
 
 function getGuild(client, guildId) {
@@ -36,9 +35,11 @@ async function guildOptions(guild) {
     };
 }
 
-function optionList(choices, selected) {
+function checkboxGroup(label, name, choices, selected) {
     const current = new Set(selected);
-    return choices.map(choice => `<option value="${escape(choice.id)}"${current.has(choice.id) ? ' selected' : ''}>${optionLabel(choice)}</option>`).join('');
+    const orderedChoices = [...choices].sort((a, b) => Number(current.has(b.id)) - Number(current.has(a.id)));
+    const inputs = orderedChoices.map(choice => `<label class="tm-voice-choice"><input type="checkbox" name="${name}" value="${escape(choice.id)}"${current.has(choice.id) ? ' checked' : ''}><span>${escape(choice.name)}<code>${escape(choice.id)}</code></span></label>`).join('');
+    return `<fieldset class="tm-voice-fieldset"><legend>${label}</legend><div class="tm-voice-choices">${inputs || '<p>No hay opciones disponibles.</p>'}</div></fieldset>`;
 }
 
 function modeOptions(current) {
@@ -58,12 +59,12 @@ function usageSection(usage) {
 }
 
 function selectedGuildPanel(guild, options, policy, usage, csrf, wakeAvailable) {
-    const selectors = options ? `<form method="post" action="${VOICE_CONTROL_PATH}">${csrfField(csrf)}${guildField(guild.id)}
-        <label>Modalidad<select name="mode">${modeOptions(policy.mode)}</select></label>
-        <label>Roles autorizados<select name="role" multiple size="6">${optionList(options.roles, policy.roles)}</select></label>
-        <label>Canales de voz autorizados<select name="channel" multiple size="6">${optionList(options.channels, policy.channels)}</select></label>
-        <p>Selecciona uno o varios roles y canales por nombre e ID. Antes de participar, cada usuario debe aceptar en Discord.</p>
-        <label>Límite mensual de este servidor en USD<input type="number" name="limit" min="0" max="20" step="0.01" value="${escape(policy.limitUsd ?? '')}"></label>
+    const selectors = options ? `<form method="post" action="${VOICE_CONTROL_PATH}" class="tm-voice-policy">${csrfField(csrf)}${guildField(guild.id)}
+        <label class="tm-voice-input">Modalidad<select name="mode">${modeOptions(policy.mode)}</select></label>
+        ${checkboxGroup('Roles autorizados', 'role', options.roles, policy.roles)}
+        ${checkboxGroup('Canales de voz autorizados', 'channel', options.channels, policy.channels)}
+        <p>Marca los roles y canales que quieres autorizar. Antes de participar, cada usuario debe aceptar en Discord.</p>
+        <label class="tm-voice-input">Límite mensual de este servidor en USD<input type="number" name="limit" min="0" max="20" step="0.01" value="${escape(policy.limitUsd ?? '')}"></label>
         <p>Deja el campo de gasto vacío para aplicar el presupuesto global.</p>
         <label><input type="checkbox" name="wake" value="yes"${policy.wake ? ' checked' : ''}> Permitir «Oye, Timmy» de forma experimental</label>
         ${wakeAvailable === false ? '<p>El detector local aún no está configurado en esta instancia.</p>' : ''}
