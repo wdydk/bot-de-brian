@@ -680,7 +680,7 @@ function buildBot({ store, client, ai } = {}) {
     const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets, extraTickets });
     installAudit(client,store);
     installServerAudit(client,store,log);
-    installServerPro({add,store,log,privateReply,previewAdminPlan,analytics});
+    installServerPro({add,store,log,privateReply,previewAdminPlan,analytics,tickets,lookupCommand:name=>commands.get(aliases.get(name)||name)});
     installRewards({ add, optConfig, getChannel, rewards, store, studio, saveConfig: community.save, privateReply });
     add('ping', 'Comprueba conexión y latencia', '>ping', { guild: false }, async ctx => ctx.reply(`🏓 Pong • Gateway: ${client.ws.ping} ms`));
     add('avatar', 'Muestra un avatar', '>avatar [@usuario]', { aliases: ['av', 'pfp'], params: [userParam('usuario', false)] }, async (ctx, args) => {
