@@ -62,7 +62,7 @@ const {createLoveVideo}=require('./src/love-video');
 const { isMusicCandidateV2, routeLocal, safeProposal, MusicApprovals } = require('./src/ai-music-actions');
 const { Tickets } = require('./src/tickets');
 const { Studio } = require('./src/studio');
-const { installDesignCommands, sendGreeting } = require('./src/design-commands');
+const { installDesignCommands, sendGreeting, embedRequest } = require('./src/design-commands');
 
 const { openStore } = require('./src/persistence');
 const { rank, policyOf, savePolicy, installAudit, canConfigure, roleIds } = require('./src/staff-policy');
@@ -348,7 +348,13 @@ function buildBot({ store, client, ai } = {}) {
         await requireConfiguredAdmin(ctx,cfg);
         return working(ctx,async ctx=>{
             const rows=await emojiFinder.find(query,ctx.guild);
-            await ctx.reply(card(ctx.guild,'Emoji Finder','Emojis para tu servidor',rows.length?emojiFinderModule.describe(rows)+'\n\nDescarga desde el sitio original, sube los emojis a Discord y dime sus nombres si deseas utilizarlos en un diseño. Los que ya coinciden se muestran arriba. Revisa sus licencias antes de usarlos.':'No encontré coincidencias en el catálogo disponible. Prueba otro color o nombre en https://emoji.gg/.'));
+            const header=card(ctx.guild,'Emoji Finder','Emojis para tu servidor',rows.length?'Encontré '+rows.length+' coincidencias por nombre o etiquetas. Revisa las imágenes antes de descargar. Si no aparece un color o tema, no encontré una coincidencia verificable en el catálogo.\n\nDescarga desde el sitio original y sube los emojis a Discord. Después dime sus nombres para incorporarlos a un diseño.':'No encontré coincidencias para el color y tema solicitados. No te mostraré emojis que no encajen. Prueba otro término en https://emoji.gg/.');
+            for(const item of rows){
+                const preview=new EmbedBuilder().setColor(0x9575cd).setTitle(item.name).setURL(item.url).setDescription((item.local||'✦')+' [Ver y descargar]('+item.url+')'+(item.local?' · disponible en este servidor':''));
+                if(item.image)preview.setThumbnail(item.image);
+                header.embeds.push(preview);
+            }
+            await ctx.reply(header);
             return true;
         });
     }
@@ -555,7 +561,7 @@ function buildBot({ store, client, ai } = {}) {
             if (memory) return remember(ctx, memory);
             const rule = cfg && !ticket && matchingRule(cfg, text, true);
             if (rule) return applyRule(rule, ctx);
-            if (ctx.guild && /^(?:haz|crea|crear|diseña|genera|redacta)\b[\s\S]{0,100}\bembed\b/i.test(text.trim())) return draftAI(ctx,text);
+            if (ctx.guild && !ticket && !cfg.verificationTickets[ctx.channel.id] && !ctx.channel.isThread?.() && embedRequest(text)) return draftAI(ctx,embedRequest(text),{natural:true});
         }
         if (cfg && !cfg.ai) throw new UserError('La IA está desactivada en este servidor.');
         if (cfg && ctx.source) ctx.member = await ctx.guild.members.fetch({ user: ctx.user.id, force: true });
@@ -755,6 +761,7 @@ function buildBot({ store, client, ai } = {}) {
             if(await tryBulkPrivacy(ctx,text,options))return;
             if(await tryEmojiFinder(ctx,text,options))return;
             if(await tryXpDesign(ctx,text,options))return;
+            if(ctx.guild&&embedRequest(text,options)&&!tickets.get(ctx.channel.id)&&!store.guild(ctx.guild.id).verificationTickets[ctx.channel.id]&&!ctx.channel.isThread?.())return draftAI(ctx,embedRequest(text,options),{natural:true});
             if(await tryServerBuilder(ctx,text,options))return;
             if(await tryChannelDialogue(ctx,text,options))return;
             if(await guided.route(ctx,text))return;
@@ -938,7 +945,7 @@ function buildBot({ store, client, ai } = {}) {
     installAccess({ add, store, getRole, privateReply, log });
 
     const { GuidedCommunity } = require('./src/guided-community');
-    const { draftAI, openGreeting } = installDesignCommands({ add, store, studio, ai, tickets, getChannel, optConfig, openSetup:(ctx,kind,prompt)=>guided.start(ctx,kind,prompt) });
+    const { draftAI, openGreeting } = installDesignCommands({ add, store, studio, ai, tickets, getChannel, optConfig, emojiFinder, openSetup:(ctx,kind,prompt)=>guided.start(ctx,kind,prompt) });
     const guided = new GuidedCommunity(store,communityExpansion,openGreeting);
     add('reactionrole','Configura un panel de roles por reacción con vista previa','>reactionrole [#canal] [@rol]',{...optConfig(P.ManageRoles),params:[textParam('opciones','Canal y rol opcionales',false)]},async(ctx,args)=>guided.start(ctx,'reaction',ctx.rawArgs??args.join(' ')));
     async function setAutorole(ctx, input) {
@@ -1473,6 +1480,7 @@ function buildBot({ store, client, ai } = {}) {
                 if(message.guild&&channelPrivacy.request(message.content,options)&&await tryBulkPrivacy(await makeContext(message),message.content,options))return;
                 if(message.guild&&emojiFinderModule.request(message.content,options)&&await tryEmojiFinder(await makeContext(message),message.content,options))return;
                 if(message.guild&&xpDesigner.request(message.content,options)&&await tryXpDesign(await makeContext(message),message.content,options))return;
+                if(message.guild&&embedRequest(message.content,options)&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&!message.channel.isThread?.()){await draftAI(await makeContext(message),embedRequest(message.content,options),{natural:true});return;}
                 if(message.guild&&(serverBuilder.request(message.content,options)||supportPlan.request(message.content,options))&&await tryServerBuilder(await makeContext(message),message.content,options))return;
                 if(message.guild&&channelDialogue.parse(message.content,options)&&await tryChannelDialogue(await makeContext(message),message.content,options))return;
                 if(message.guild&&adminConversation.clean(message.content,client.user?.id,true)!==null&&await guided.route(await makeContext(message),message.content))return;
@@ -1558,6 +1566,7 @@ function buildBot({ store, client, ai } = {}) {
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryBulkPrivacy(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryEmojiFinder(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryXpDesign(ctx,text,{botId:client.user?.id}))return;
+                if(!attachments.length&&(directlyMentioned||replyToTimmy)&&ctx.guild&&embedRequest(text)&&!tickets.get(ctx.channel.id)&&!cfg.verificationTickets[ctx.channel.id]&&!ctx.channel.isThread?.())return draftAI(ctx,embedRequest(text),{natural:true});
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryServerBuilder(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryChannelDialogue(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await guided.route(ctx,text))return;

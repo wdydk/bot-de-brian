@@ -22,3 +22,12 @@ test('finder deduplicates external requests and reuses bounded cache',async()=>{
  const bad=new EmojiFinder(async()=>new Response('{}'));
  await assert.rejects(bad.find('star',guild),/No pude consultar/);
 });
+
+test('color and subject must both match, never star inside stare',()=>{
+ const data=[...items,{title:'falco_stare',slug:'123_falco_stare'},{title:'staregg',slug:'124_staregg',description:'star egg'},{title:'Purple_Crown',slug:'125_purple_crown',image:'https://cdn3.emoji.gg/emojis/125-purple-crown.png'},{title:'red_crown',slug:'126_red_crown'},{title:'Purple_Stare',slug:'127_purple_stare'}];
+ const found=select(data,'morados de estrellas y coronas');
+ assert.deepEqual(found.map(x=>x.name),['Purple_Star','Purple_Crown']);
+ assert.match(found[1].image,/cdn3\.emoji\.gg/);
+ assert.equal(select(data,'verdes estrellas').length,0);
+ assert.equal(require('../src/emoji-finder').imageURL('https://evil.invalid/emojis/a.png'),null);
+});

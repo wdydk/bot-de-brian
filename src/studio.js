@@ -17,15 +17,17 @@ class Studio {
     }
     preview(id, draft, member) {
         const p = renderTemplate(draft.model, member, { values: draft.values });
-        return { ...p, content: p.content || null, components: [...p.components, ...this.controls(id,draft)], allowedMentions: { parse: [], repliedUser: false } };
+        const notice=draft.singlePreview?'**Vista previa · sin publicar** para <#'+draft.channelId+'>. Edita o pulsa Publicar.'+(draft.previewNote||''):'';
+        const content=[notice,p.content].filter(Boolean).join('\n\n');
+        return { ...p, content: content.length<=2000?content||null:(p.content||null), components: [...p.components, ...this.controls(id,draft)], allowedMentions: { parse: [], repliedUser: false } };
     }
-    async create(ctx, source, { channelId = ctx.channel.id, save, values } = {}) {
+    async create(ctx, source, { channelId = ctx.channel.id, save, values, previewNote = '' } = {}) {
         if (!isAdmin(ctx.member, ctx.guild)) throw new UserError('Solo el dueño o un administrador puede crear diseños.');
         const model = validateTemplate(source, ctx.member, { values });
         const id = randomBytes(10).toString('hex');
-        const draft = { guildId: ctx.guild.id, userId: ctx.user.id, channelId, model, index: 0, everyone: false, save, values };
+        const draft = { guildId: ctx.guild.id, userId: ctx.user.id, channelId, model, index: 0, everyone: false, save, values, singlePreview:Boolean(ctx.working), previewNote };
         this.drafts.set(id, draft);
-        await ctx.reply(`Borrador para <#${channelId}>. ${save ? 'Pulsa Guardar diseño para aplicarlo a la configuración.' : 'Pulsa Publicar para enviarlo al canal.'} Puedes editarlo durante 15 minutos. La vista previa no envía menciones.`);
+        if(!ctx.working)await ctx.reply(`Borrador para <#${channelId}>. ${save ? 'Pulsa Guardar diseño para aplicarlo a la configuración.' : 'Pulsa Publicar para enviarlo al canal.'} Puedes editarlo durante 15 minutos. La vista previa no envía menciones.`);
         await ctx.reply(this.preview(id,draft,ctx.member));
         return id;
     }
