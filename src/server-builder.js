@@ -46,14 +46,26 @@ function build(spec,inventory={roles:[],channels:[]}){
  if(/\b(?:borra\w*|elimina\w*|reemplaza\w*|renombra\w*|mueve\w*)\b/u.test(f)&&!/\b(?:no|sin)\s+(?:borra\w*|elimina\w*|reemplaza\w*|renombra\w*|mueve\w*)\b/u.test(f))throw new UserError('El constructor solo añade elementos; no elimina ni modifica los existentes.');
  const {cat,ch}=names(spec.style),actions=[],usedRoles=new Set(inventory.roles.map(r=>fold(r.name))),usedChannels=new Set(inventory.channels.map(c=>fold(c.name)));
  const unique=(name,set)=>{let n=name,i=2;while(set.has(fold(n)))n=name+'-'+i++;set.add(fold(n));return n;};
+ function planRole(n,k,color){
+  const expected=rolePermissions(k);
+  const matches=inventory.roles.filter(r=>fold(r.name)===fold(n));
+  if(spec.reuse&&matches.length){
+   const bits=expected.reduce((value,key)=>value|P[key],0n);
+   const r=matches[0];
+   if(matches.length!==1||r.managed||r.permissions?.bitfield!==bits&&!(n==='Admin'&&r.permissions?.has(P.Administrator)))throw new UserError('El rol '+n+' coincide por nombre pero su autoridad es distinta o ambigua. Revisa los roles antes de aplicar.');
+   actions.push({type:'reuse_role',role:r.id,name:r.name,expectedBits:String(r.permissions.bitfield)});
+   return r.id;
+  }
+  const label=unique(n,usedRoles);actions.push(role(label,k,color));return label;
+ }
  const roleNames={};
  for(const [n,k] of [['Admin','label'],['Moderator','mod'],['Staff','staff'],['Member','member'],...(spec.theme==='competitive'?[['Referee','referee']]:[])]){
-  roleNames[n]=unique(n,usedRoles);actions.push(role(roleNames[n],k,palette[n]));
+  roleNames[n]=planRole(n,k,palette[n]);
  }
  if(spec.theme==='competitive'){
-  for(let i=1;i<=3;i++)actions.push(role(unique('Top '+i,usedRoles),'member',[0xfbbf24,0xcbd5e1,0xcd7f32][i-1]));
+  for(let i=1;i<=3;i++)planRole('Top '+i,'member',[0xfbbf24,0xcbd5e1,0xcd7f32][i-1]);
   const phases=/\bphase\s*1\s+hasta\s+phase\s*5\b/u.test(f)?[1,2,3,4,5]:[0,1,2,3,4];
-  for(const i of phases)actions.push(role(unique('Phase '+i,usedRoles),'member',[0xf59e0b,0xef4444,0x8b5cf6,0x3b82f6,0x22c55e,0x94a3b8][i]));
+  for(const i of phases)planRole('Phase '+i,'member',[0xf59e0b,0xef4444,0x8b5cf6,0x3b82f6,0x22c55e,0x94a3b8][i]);
  }
  const a=(n,p)=>access(roleNames[n],p),team=['Staff','Moderator','Admin'],staff=team.map(n=>a(n,write)),ref=spec.theme==='competitive'?[a('Referee',write),...team.map(n=>a(n,write))]:staff;
  const selected=new Set();

@@ -42,7 +42,7 @@ function harness(t, assistant) {
     const normal = member(ids.member, 2, []), bot = member(ids.bot, 20, [P.ManageNicknames, P.KickMembers]);
     mod.roles.cache.set(role.id, role);
     guild.members = { fetch: async arg => members.get(arg?.user || arg), fetchMe: async () => bot, me: bot };
-    const channel = { id: '414141414141414141', send: async data => seen.push(data), sendTyping: async () => {},
+    const channel = { id: '414141414141414141', send: async data => { const i=seen.push(data)-1; return {edit:async next=>{seen[i]=next;}}; }, sendTyping: async () => {},
         permissionsFor: m => m.permissions, isThread: () => false };
     async function send(who, text, extra = {}) {
         now += 9000; seen.length = 0; reactions.length = 0;

@@ -40,6 +40,10 @@ function validate(raw,{builder=false}={}){
     const actions=raw.actions.map(a=>{
         if(!a||typeof a!=='object')throw new UserError('Acción inválida.');
         if(a.type==='edit_role_permissions')return editor.validateEdit(a,selector);
+        if(a.type==='reuse_role'&&builder){
+            if(!/^\d{17,20}$/u.test(a.role)||!/^\d{1,22}$/u.test(a.expectedBits))throw new UserError('Referencia de rol inválida.');
+            return {type:a.type,role:a.role,name:name(a.name),expectedBits:a.expectedBits};
+        }
         if(a.type==='reuse_channel'&&builder){
             if(!/^\d{17,20}$/u.test(a.channel))throw new UserError('Selecciona un canal exacto.');
             if(![ChannelType.GuildText,ChannelType.GuildVoice,ChannelType.GuildCategory].includes(a.expectedType)||typeof a.expectedName!=='string'||(a.expectedParent!==null&&!/^\d{17,20}$/u.test(a.expectedParent)))throw new UserError('Referencia de canal existente inválida.');
@@ -99,7 +103,10 @@ async function inspect(ctx,plan,cfg){
     const roles=[...(await guild.roles.fetch()).values()],channels=[...(await guild.channels.fetch()).values()].filter(Boolean);
     const refs=new Map(),categories=new Map(),used=new Set();
     for(const a of plan.actions){
-        if(a.type==='reuse_channel'){
+        if(a.type==='reuse_role'){
+            const r=find(roles,a.role,'rol');
+            if(r.managed||r.id===guild.id||r.name!==a.name||String(r.permissions.bitfield)!==a.expectedBits)throw new UserError('El rol cambió desde la vista previa. Prepara un plan nuevo.');
+        }else if(a.type==='reuse_channel'){
             const ch=find(channels,a.channel,'canal');
             if(!ch.permissionsFor(actor)?.has(P.ViewChannel)||!ch.permissionsFor(me)?.has(P.ViewChannel))throw new UserError('No tengo acceso al canal existente.');
             if(ch.type!==a.expectedType||ch.name!==a.expectedName||(ch.parentId||null)!==a.expectedParent)throw new UserError('El canal existente cambió de nombre, tipo o categoría. Solicita una vista previa nueva.');
@@ -159,13 +166,15 @@ async function inspect(ctx,plan,cfg){
 }
 function description(plan){
     const fmt=v=>/^\d{17,20}$/u.test(v)?'<@&'+v+'>':v;
-    return plan.actions.map(a=>a.type==='reuse_channel'?'Reutilizar <#'+a.channel+'> · '+a.summary:a.type==='rename_channel'?'Renombrar <#'+a.channel+'>: **'+a.before+'** → **'+a.name+'** · conserva mensajes, ID, categoría y permisos':a.type==='channel_access'?'Conceder a '+fmt(a.role)+' en <#'+a.channel+'>: '+conversation.display(a.permissions)+' · sin modificar otros permisos':a.type==='edit_role_permissions'?editor.describeEdit(a):a.type==='create_role'?'Crear rol **'+a.name+'**: '+(conversation.display(a.permissions)||'sin permisos adicionales'):a.type==='move_role'?'Mover '+fmt(a.role)+' '+(a.direction==='above'?'encima de ':'debajo de ')+fmt(a.anchor):'Crear '+({text:'canal de texto',voice:'canal de voz',category:'categoría'}[a.channelType])+' **'+a.name+'** ('+a.visibility+(a.visibility==='public'?' · hereda permisos':a.visibility==='readonly'?' · solo lectura para @everyone (administradores y bot pueden escribir)':'')+')'+(a.category?' en '+a.category:'')+(a.topic?'\nTema: '+a.topic:'')+(a.access.length?'\nAcceso: '+a.access.map(r=>fmt(r.role)+': '+r.permissions.join(', ')).join('; '):'')).join('\n');
+    return plan.actions.map(a=>a.type==='reuse_role'?'Reutilizar '+fmt(a.role)+' · permisos actuales conservados':a.type==='reuse_channel'?'Reutilizar <#'+a.channel+'> · '+a.summary:a.type==='rename_channel'?'Renombrar <#'+a.channel+'>: **'+a.before+'** → **'+a.name+'** · conserva mensajes, ID, categoría y permisos':a.type==='channel_access'?'Conceder a '+fmt(a.role)+' en <#'+a.channel+'>: '+conversation.display(a.permissions)+' · sin modificar otros permisos':a.type==='edit_role_permissions'?editor.describeEdit(a):a.type==='create_role'?'Crear rol **'+a.name+'**: '+(conversation.display(a.permissions)||'sin permisos adicionales'):a.type==='move_role'?'Mover '+fmt(a.role)+' '+(a.direction==='above'?'encima de ':'debajo de ')+fmt(a.anchor):'Crear '+({text:'canal de texto',voice:'canal de voz',category:'categoría'}[a.channelType])+' **'+a.name+'** ('+a.visibility+(a.visibility==='public'?' · hereda permisos':a.visibility==='readonly'?' · solo lectura para @everyone (administradores y bot pueden escribir)':'')+')'+(a.category?' en '+a.category:'')+(a.topic?'\nTema: '+a.topic:'')+(a.access.length?'\nAcceso: '+a.access.map(r=>fmt(r.role)+': '+conversation.display(r.permissions)).join('; '):'')).join('\n');
 }
 async function execute(ctx,plan,cfg){
     const {actor,me}=await inspect(ctx,plan,cfg),{guild}=ctx,createdRoles=new Map(),createdCategories=new Map(),done=[],roleResults=[];
     for(const a of plan.actions){
         try{
-            if(a.type==='reuse_channel'){
+            if(a.type==='reuse_role'){
+                done.push('Rol <@&'+a.role+'> conservado');
+            }else if(a.type==='reuse_channel'){
                 done.push('Canal <#'+a.channel+'> conservado sin cambios');
             }else if(a.type==='rename_channel'){
                 const ch=await guild.channels.fetch(a.channel,{force:true});

@@ -20,7 +20,9 @@ const hidden = { flags: MessageFlags.Ephemeral };
 
 function panel(settings, nonce) {
     const card = new EmbedBuilder().setColor(settings.color || '#84B9A6')
-        .setTitle(settings.title).setDescription(settings.text);
+        .setAuthor({name:'Timmy Max  ·  Verificación'}).setTitle(settings.title).setDescription(settings.text)
+        .addFields({name:'Cómo continuar',value:'Abre tu solicitud con el botón. El equipo revisará tus respuestas en un canal privado.'})
+        .setFooter({text:'Solo tú y el equipo autorizado podrán leer tu solicitud.'});
     if (settings.banner) card.setImage(settings.banner);
     return { embeds: [card], components: [row(button('apply:' + nonce, 'Solicitar verificación', ButtonStyle.Primary))], allowedMentions: silent };
 }
