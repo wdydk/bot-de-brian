@@ -44,6 +44,13 @@ function daveIsReady(connection) {
         dave?.protocolVersion > 0 && dave.session?.ready === true;
 }
 
+function hasMicrophoneSignal(pcm) {
+    for (let offset = 0; offset + 1 < pcm.length; offset += 2) {
+        if (Math.abs(pcm.readInt16LE(offset)) >= 120) return true;
+    }
+    return false;
+}
+
 function makeTone() {
     const pcm = Buffer.alloc(48_000 * 4);
     for (let frame = 0; frame < 48_000; frame++) {
@@ -141,7 +148,7 @@ async function run(env = process.env, log = value => console.log(JSON.stringify(
             if (abort.signal.aborted || !ownership.isActive(lease) || !daveIsReady(connection)) return;
             try {
                 const pcm = codec.decode(opus);
-                if (pcm.length) {
+                if (hasMicrophoneSignal(pcm)) {
                     received++;
                     firstReceivedMs ??= audioElapsed();
                 }
@@ -191,4 +198,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { readConfig, roomIsAllowed, daveIsReady, makeTone, checkNativeDave };
+module.exports = { readConfig, roomIsAllowed, daveIsReady, hasMicrophoneSignal, makeTone, checkNativeDave };

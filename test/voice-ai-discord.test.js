@@ -6,7 +6,7 @@ const { ChannelType, Collection } = require('discord.js');
 const { VoiceConnectionStatus } = require('@discordjs/voice');
 const OpusScript = require('opusscript');
 const { CREATOR_ID } = require('../src/sensei');
-const { readConfig, roomIsAllowed, daveIsReady, makeTone } = require('../spike/voice-ai/discord');
+const { readConfig, roomIsAllowed, daveIsReady, hasMicrophoneSignal, makeTone } = require('../spike/voice-ai/discord');
 
 const bot = '200000000000000001';
 const other = '200000000000000002';
@@ -65,11 +65,19 @@ test('generated tone makes a complete in-memory PCM to Opus to PCM round trip', 
             const opus = codec.encode(pcm.subarray(offset, offset + frameSize), 960);
             const decoded = codec.decode(opus);
             samples += decoded.length / 4;
-            audible ||= decoded.some(byte => byte !== 0);
+            audible ||= hasMicrophoneSignal(decoded);
         }
         assert.equal(samples, 48_000);
         assert.equal(audible, true);
     } finally {
         codec.delete();
     }
+});
+
+test('Discord silence and low-level PCM do not count as microphone audio', () => {
+    const pcm = Buffer.alloc(8);
+    pcm.writeInt16LE(100, 2);
+    assert.equal(hasMicrophoneSignal(pcm), false);
+    pcm.writeInt16LE(-200, 4);
+    assert.equal(hasMicrophoneSignal(pcm), true);
 });
