@@ -172,7 +172,7 @@ async function run(env = process.env, log = value => console.log(JSON.stringify(
         while (!daveIsReady(connection)) await delay(50, undefined, { signal: handshake });
         log({ phase, readyMs: elapsed(), protocol: connection.state.networking.state.dave.protocolVersion });
         if (mode !== 'tone') {
-            phase = mode === 'compare' ? 'COMPARE' : 'DIALOGUE';
+            phase = mode === 'compare' ? 'COMPARE' : mode === 'wake-check' ? 'WAKE' : 'DIALOGUE';
             const { runLive } = require('./live-discord');
             outcome = await runLive({ mode, env, client, notice, connection, stop, signal: abort.signal,
                 canCapture: () => !abort.signal.aborted && ownership.isActive(lease) && daveIsReady(connection) &&
@@ -239,7 +239,7 @@ if (require.main === module) {
     const command = Promise.resolve().then(() => {
         const mode = process.env.VOICE_SPIKE_MODE;
         const modeArgs = new Map([['runtime-check', '--runtime-check'], ['init-ledger', '--init-ledger'],
-            ['budget-status', '--budget-status'], ['tone', ''], ['compare', '--compare'],
+            ['budget-status', '--budget-status'], ['tone', ''], ['compare', '--compare'], ['wake-check', '--wake-check'],
             ['conversation', '--conversation'], ['realtime-measure', '--realtime-measure']]);
         if (mode !== undefined && !modeArgs.has(mode)) throw fault('INVALID_PROBE_MODE');
         const arg = mode !== undefined ? modeArgs.get(mode) : process.argv[2];
@@ -259,8 +259,8 @@ if (require.main === module) {
             finally { ledger.close(); }
             return true;
         }
-        if (arg && arg !== '--compare' && arg !== '--conversation') throw fault('INVALID_PROBE_MODE');
-        return run(process.env, undefined, { '--compare': 'compare', '--conversation': 'conversation' }[arg]);
+        if (arg && !['--compare', '--conversation', '--wake-check'].includes(arg)) throw fault('INVALID_PROBE_MODE');
+        return run(process.env, undefined, { '--compare': 'compare', '--conversation': 'conversation', '--wake-check': 'wake-check' }[arg]);
     });
     command.then(passed => { process.exitCode = passed ? 0 : 1; }).catch(error => {
         console.error(JSON.stringify({ phase: 'CONFIG', code: /^[A-Z_]+$/.test(error?.code ?? '') ? error.code : 'PROBE_FAILED' }));

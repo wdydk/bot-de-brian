@@ -68,7 +68,7 @@ function startWakeWorker(config, onWake, log) {
                 clearTimeout(timeout);
                 log({ phase: 'WAKE', code: 'READY' });
             }
-            if (ready && event.event === 'wake') onWake();
+            if (ready && event.event === 'wake') onWake(event);
         } catch { finish('WAKE_WORKER_OUTPUT_INVALID'); }
     });
     function write(pcm) {
@@ -122,6 +122,10 @@ function createComparison({ connection, notice, log, stop, signal }) {
 }
 
 async function runLive({ mode, env, client, notice, connection, canCapture, hasSignal, log, stop, signal }) {
+    if (mode === 'wake-check') {
+        if (env.VOICE_SPIKE_WAKE_ENABLED !== 'true') throw fault('WAKE_DISABLED');
+        return runConversation({ env, client, notice, connection, canCapture, hasSignal, log, stop, signal, wakeOnly: true });
+    }
     if (!env.OPENAI_API_KEY?.trim()) throw fault('OPENAI_KEY_REQUIRED');
     const ledger = openProbeBudget(ledgerPath(env));
     try {
@@ -136,7 +140,7 @@ async function runLive({ mode, env, client, notice, connection, canCapture, hasS
     } finally { ledger.close(); }
 }
 
-async function runConversation({ env, client, notice, connection, canCapture, hasSignal, log, stop, signal, ledger }) {
+async function runConversation({ env, client, notice, connection, canCapture, hasSignal, log, stop, signal, ledger, wakeOnly = false }) {
     const player = createAudioPlayer({ behaviors: { maxMissedFrames: 50 } });
     let dialogue;
     const pcmOutput = createPlayback(player, item => dialogue?.playbackComplete(item));
@@ -148,6 +152,8 @@ async function runConversation({ env, client, notice, connection, canCapture, ha
     let turns = 0;
     let interruptions = 0;
     let ended;
+    let wakeDelayMs;
+    let wakeSignalPackets = 0;
     let resolveClosed;
     const closed = new Promise(resolve => { resolveClosed = resolve; });
     const stopListening = () => {
@@ -173,6 +179,12 @@ async function runConversation({ env, client, notice, connection, canCapture, ha
                 signal.throwIfAborted();
                 wake?.close();
                 activatedBy = source;
+                if (wakeOnly) {
+                    ended = 'WAKE_DETECTED';
+                    await notice.edit({ content: 'Timmy Voice AI · Detecté «Oye, Timmy». Prueba local terminada.', components: [] });
+                    resolveClosed();
+                    return;
+                }
                 await notice.edit({ content: 'Timmy Voice AI · Conectando con OpenAI. Espera el aviso para hablar.', components: [] });
                 signal.throwIfAborted();
                 dialogue = await openDialogue({ voice: env.VOICE_SPIKE_VOICE || 'cedar', key: env.OPENAI_API_KEY, ledger, signal,
@@ -194,19 +206,30 @@ async function runConversation({ env, client, notice, connection, canCapture, ha
             },
             onError(code) { stop(code); }
         });
-        await notice.edit({ content: env.VOICE_SPIKE_WAKE_ENABLED === 'true'
+        await notice.edit({ content: wakeOnly
+            ? 'Timmy Voice AI · Prueba local. Di «Oye, Timmy» y haz una pausa. No se conecta a OpenAI.'
+            : env.VOICE_SPIKE_WAKE_ENABLED === 'true'
             ? 'Timmy Voice AI · Pulsa el botón o di «Oye, Timmy». La frase se verifica localmente antes de conectar con OpenAI.'
-            : 'Timmy Voice AI · Pulsa «Activar» para conectar con OpenAI.', components: activation.components });
+            : 'Timmy Voice AI · Pulsa «Activar» para conectar con OpenAI.', components: wakeOnly ? [] : activation.components });
         signal.throwIfAborted();
         activation.bind(notice);
-        wake = startWakeWorker(env, () => { void activation.triggerWake(); }, log);
+        wake = startWakeWorker(env, event => {
+            if (Number.isFinite(event.elapsedMs) && Number.isFinite(event.wakeEndMs)) {
+                wakeDelayMs = Math.max(0, Math.round(event.elapsedMs - event.wakeEndMs));
+            }
+            void activation.triggerWake();
+        }, log);
+        if (wakeOnly && !wake) throw fault('WAKE_WORKER_UNAVAILABLE');
         receiver = connection.receiver.subscribe(CREATOR_ID, { end: { behavior: EndBehaviorType.Manual } });
         receiver.on('error', () => stop('RECEIVER_ERROR'));
         receiver.on('data', opus => {
             if (!canCapture() || signal.aborted) return;
             try {
                 const pcm = decoder.decode(opus);
-                if (!dialogue) return wake?.input(downsampleStereo48(pcm, 3));
+                if (!dialogue) {
+                    if (wakeOnly && hasSignal(pcm)) wakeSignalPackets++;
+                    return wake?.input(downsampleStereo48(pcm, 3));
+                }
                 if (!inputEnabled) return;
                 if (!speaking && !hasSignal(pcm)) return;
                 speaking = true;
@@ -215,7 +238,11 @@ async function runConversation({ env, client, notice, connection, canCapture, ha
         });
         connection.receiver.speaking.on('end', onEnd);
         const abort = once(signal, 'abort').then(() => { signal.throwIfAborted(); });
-        await Promise.race([closed, abort, delay(90_000, undefined, { signal, ref: false })]);
+        await Promise.race([closed, abort, delay(wakeOnly ? 55_000 : 90_000, undefined, { signal, ref: false })]);
+        if (wakeOnly) {
+            const code = ended || (wakeSignalPackets ? 'WAKE_NOT_DETECTED' : 'WAKE_NO_SIGNAL');
+            return { phase: 'WAKE', result: ended ? 'WAKE_PASS' : 'FAIL', code, wakeDelayMs, wakeSignalPackets };
+        }
         if (!ended) throw fault('CONVERSATION_WINDOW_ENDED');
         if (player.state.status !== AudioPlayerStatus.Idle) {
             await entersState(player, AudioPlayerStatus.Idle, AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
