@@ -72,9 +72,9 @@ function checkNativeDave() {
     return { phase: 'RUNTIME', nativeDave: 'KEY_PACKAGE_OK', node: process.version, arch: process.arch };
 }
 
-async function run(env = process.env, log = value => console.log(JSON.stringify(value))) {
+async function run(env = process.env, log = value => console.log(JSON.stringify(value)), mode = 'tone') {
     const config = readConfig(env);
-    const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates] });
+    const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildVoiceStates, GatewayIntentBits.GuildMessages] });
     const ownership = createVoiceOwnership();
     const abort = new AbortController();
     const stop = code => abort.abort(fault(code));
@@ -84,7 +84,7 @@ async function run(env = process.env, log = value => console.log(JSON.stringify(
     let firstReceivedMs;
     let firstPlayingMs;
     let phase = 'GATEWAY';
-    let onVoiceState;
+    let onVoiceState, onNoticeDelete;
     const started = performance.now();
     const elapsed = () => Math.round(performance.now() - started);
     process.once('SIGTERM', onTerm);
@@ -121,7 +121,12 @@ async function run(env = process.env, log = value => console.log(JSON.stringify(
             }
         };
         client.on('voiceStateUpdate', onVoiceState);
-        notice = await channel.send({ content: 'Timmy Voice AI · Prueba DAVE. Se probará el micrófono del creador en memoria y se oirá un tono. Esta prueba no envía voz a OpenAI.', allowedMentions: { parse: [] } });
+        const initialNotice = mode === 'tone'
+            ? 'Timmy Voice AI · Prueba DAVE. Se probará el micrófono del creador en memoria y se oirá un tono. Esta prueba no envía voz a OpenAI.'
+            : 'Timmy Voice AI · Preparando una prueba privada. El micrófono se habilitará cuando se indique.';
+        notice = await channel.send({ content: initialNotice, allowedMentions: { parse: [] } });
+        onNoticeDelete = message => { if (message.id === notice.id) stop('NOTICE_REMOVED'); };
+        client.on('messageDelete', onNoticeDelete);
         abort.signal.throwIfAborted();
         if (!roomIsAllowed(channel, client.user.id)) throw fault('ROOM_CHANGED');
         lease = ownership.acquire({ guildId: guild.id, channelId: channel.id, mode: 'voice-ai' });
@@ -135,6 +140,15 @@ async function run(env = process.env, log = value => console.log(JSON.stringify(
         await entersState(connection, VoiceConnectionStatus.Ready, handshake);
         while (!daveIsReady(connection)) await delay(50, undefined, { signal: handshake });
         log({ phase, readyMs: elapsed(), protocol: connection.state.networking.state.dave.protocolVersion });
+        if (mode !== 'tone') {
+            phase = mode === 'compare' ? 'COMPARE' : 'DIALOGUE';
+            const { runLive } = require('./live-discord');
+            outcome = await runLive({ mode, env, client, notice, connection, stop, signal: abort.signal,
+                canCapture: () => !abort.signal.aborted && ownership.isActive(lease) && daveIsReady(connection) &&
+                    roomIsAllowed(channel, client.user.id),
+                hasSignal: hasMicrophoneSignal, log });
+            return outcome.result !== 'FAIL';
+        }
         await notice.edit('Timmy Voice AI · Escuchando el micrófono del creador en memoria. Habla durante unos segundos y confirma si oyes el tono.');
         abort.signal.throwIfAborted();
         phase = 'AUDIO';
@@ -168,7 +182,8 @@ async function run(env = process.env, log = value => console.log(JSON.stringify(
         outcome = { phase, result: 'TRANSPORT_PASS_AUDIBILITY_REQUIRES_CONFIRMATION', packets: received, firstReceivedMs, firstPlayingMs };
     } catch (error) {
         outcome = { phase, result: 'FAIL', code: abort.signal.aborted ? abort.signal.reason.code :
-            /^[A-Z_]+$/.test(error?.code ?? '') ? error.code : 'PROBE_FAILED', packets: received, firstReceivedMs, firstPlayingMs };
+            /^[A-Z_]+$/.test(error?.code ?? '') ? error.code :
+            /^VOICE_PROBE_[A-Z0-9_]+$/.test(error?.message ?? '') ? error.message : 'PROBE_FAILED', packets: received, firstReceivedMs, firstPlayingMs };
     } finally {
         clearTimeout(timer);
         clearTimeout(loginTimeout);
@@ -179,19 +194,31 @@ async function run(env = process.env, log = value => console.log(JSON.stringify(
         subscription?.unsubscribe();
         if (connection && connection.state.status !== VoiceConnectionStatus.Destroyed) connection.destroy();
         if (onVoiceState) client.off('voiceStateUpdate', onVoiceState);
-        if (notice) await notice.edit('Timmy Voice AI · Prueba finalizada. El micrófono ya está desactivado.').catch(() => {});
+        if (onNoticeDelete) client.off('messageDelete', onNoticeDelete);
+        if (notice) await notice.edit({ content: 'Timmy Voice AI · Prueba finalizada. El micrófono ya está desactivado.', components: [] }).catch(() => {});
         await client.destroy();
         process.off('SIGINT', onTerm);
         process.off('SIGTERM', onTerm);
+        if (outcome) log(outcome);
     }
-    log(outcome);
     return outcome.result !== 'FAIL';
 }
 
 if (require.main === module) {
-    const command = process.argv.includes('--runtime-check')
-        ? Promise.resolve().then(() => { console.log(JSON.stringify(checkNativeDave())); return true; })
-        : run();
+    const command = Promise.resolve().then(() => {
+        const arg = process.argv[2];
+        if (arg === '--runtime-check') { console.log(JSON.stringify(checkNativeDave())); return true; }
+        if (arg === '--init-ledger') {
+            const { ledgerPath } = require('./live-discord');
+            const { openProbeBudget } = require('./realtime-budget');
+            const ledger = openProbeBudget(ledgerPath(process.env), { initialize: true });
+            try { console.log(JSON.stringify({ phase: 'BUDGET', ...ledger.totals() })); }
+            finally { ledger.close(); }
+            return true;
+        }
+        if (arg && arg !== '--compare' && arg !== '--conversation') throw fault('INVALID_PROBE_MODE');
+        return run(process.env, undefined, { '--compare': 'compare', '--conversation': 'conversation' }[arg]);
+    });
     command.then(passed => { process.exitCode = passed ? 0 : 1; }).catch(error => {
         console.error(JSON.stringify({ phase: 'CONFIG', code: /^[A-Z_]+$/.test(error?.code ?? '') ? error.code : 'PROBE_FAILED' }));
         process.exitCode = 1;

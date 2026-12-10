@@ -101,4 +101,4 @@ function openProbeBudget(directory, { initialize = false } = {}) {
     }
 }
 
-module.exports = { MODEL, VOICES, openProbeBudget };
+module.exports = { MODEL, VOICES, RESERVATION_USD: RESERVATION / USD_NANO, openProbeBudget };

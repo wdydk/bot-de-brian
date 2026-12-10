@@ -19,6 +19,61 @@ GRAMMARS = {
     ],
     'free': None,
 }
+VERIFICATION_GRAMMAR = [
+    'oye timmy', '[unk]', 'oye [unk]', 'hola [unk]', '[unk] timmy', 'timmy [unk]',
+    'oye jimmy', 'oye timothy', 'oye timoteo', 'oye dime', 'oye ti', 'oye tío',
+    'oye tito', 'oye tin', 'oye mini', 'oye mimi', 'oye nini', 'oye sí', 'oye mira',
+    'hola timmy', 'timmy ven aquí',
+]
+MIN_ALTERNATIVE_MARGIN = 1.5
+
+
+def confirmed_phrase(result):
+    """Return a wake end time only if the exact phrase wins the decoder's alternatives."""
+    alternatives = result.get('alternatives', [])
+    if not alternatives:
+        return None
+    best = alternatives[0]
+    words = best.get('result', [])
+    if tuple(word['word'] for word in words[:2]) != WAKE_PHRASE:
+        return None
+    first, second = words[:2]
+    if not (0.12 <= first['end'] - first['start'] <= 0.65 and
+            0.19 <= second['end'] - second['start'] <= 0.8 and
+            0 <= second['start'] - first['end'] <= 0.48):
+        return None
+    for candidate in alternatives[1:]:
+        # An inserted unknown token can be a boundary between otherwise equal words.
+        tokens = tuple(word for word in candidate['text'].split() if word != '[unk]')
+        if tokens[:2] != WAKE_PHRASE and best['confidence'] - candidate['confidence'] < MIN_ALTERNATIVE_MARGIN:
+            return None
+    return round(second['end'] * 1_000)
+
+
+class WakeStream:
+    """A single persistent recognizer for an authorized user's live microphone."""
+
+    def __init__(self, model):
+        from vosk import KaldiRecognizer
+
+        self.recognizer = KaldiRecognizer(model, RATE, json.dumps(VERIFICATION_GRAMMAR, ensure_ascii=False))
+        self.recognizer.SetWords(True)
+        self.recognizer.SetMaxAlternatives(5)
+        self.elapsed_ms = 0
+
+    def accept(self, frame):
+        self.elapsed_ms += len(frame) * 1_000 / (2 * RATE)
+        if not self.recognizer.AcceptWaveform(frame):
+            return None
+        return confirmed_phrase(json.loads(self.recognizer.Result()))
+
+
+def probe_verified(model, pcm):
+    stream = WakeStream(model)
+    for offset in range(0, len(pcm), FRAME_BYTES):
+        if stream.accept(pcm[offset:offset + FRAME_BYTES]) is not None:
+            return {'partial_ms': None, 'final_ms': stream.elapsed_ms}
+    return {'partial_ms': None, 'final_ms': None}
 
 
 def probe(model, pcm, grammar):
@@ -71,18 +126,38 @@ def serve(probe_pcm, metadata):
         del pcm
 
 
+def serve_stream(model):
+    stream = WakeStream(model)
+    print(json.dumps({'event': 'ready'}), flush=True)
+    source = sys.stdin.buffer
+    while frame := source.read(FRAME_BYTES):
+        if len(frame) != FRAME_BYTES:
+            raise ValueError('Incomplete wake stream frame')
+        wake_end_ms = stream.accept(frame)
+        if wake_end_ms is not None:
+            print(json.dumps({
+                'event': 'wake', 'elapsedMs': round(stream.elapsed_ms), 'wakeEndMs': wake_end_ms,
+            }), flush=True)
+
+
 def main():
     from vosk import Model, SetLogLevel
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('model', help='Path to the extracted Vosk Spanish model')
-    parser.add_argument('--grammar', choices=GRAMMARS, default='restricted')
+    parser.add_argument('--grammar', choices=(*GRAMMARS, 'verified'), default='restricted')
+    parser.add_argument('--stream', action='store_true', help='Read raw 16 kHz mono PCM16LE frames')
     args = parser.parse_args()
     SetLogLevel(-1)
     started = time.monotonic()
     model = Model(args.model)
+    if args.stream:
+        serve_stream(model)
+        return
+    probe_pcm = (lambda pcm: probe_verified(model, pcm)) if args.grammar == 'verified' else (
+        lambda pcm: probe(model, pcm, GRAMMARS[args.grammar]))
     serve(
-        lambda pcm: probe(model, pcm, GRAMMARS[args.grammar]),
+        probe_pcm,
         {'model_load_ms': (time.monotonic() - started) * 1_000},
     )
 

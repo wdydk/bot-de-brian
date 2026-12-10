@@ -35,10 +35,11 @@ function sessionUpdate(voice) {
     };
 }
 
-async function runRealtimeProbe({ voice, key, ledger, onAudio = () => {}, createSocket = openSocket, timeoutMs = 25_000 }) {
+async function runRealtimeProbe({ voice, key, ledger, onAudio = () => {}, createSocket = openSocket, timeoutMs = 25_000, signal }) {
     if (!VOICES.includes(voice)) throw new Error('VOICE_PROBE_INVALID_VOICE');
     if (typeof key !== 'string' || !key.trim()) throw new Error('VOICE_PROBE_KEY_REQUIRED');
     if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 25_000) throw new Error('VOICE_PROBE_INVALID_TIMEOUT');
+    signal?.throwIfAborted();
     const attempt = ledger.reserve(voice);
     const started = performance.now();
 
@@ -52,10 +53,13 @@ async function runRealtimeProbe({ voice, key, ledger, onAudio = () => {}, create
         let firstAudioMs;
         let audioBytes = 0;
         const timer = setTimeout(() => finish('VOICE_PROBE_TIMEOUT'), timeoutMs);
+        const cancel = () => finish('VOICE_PROBE_CANCELLED');
+        signal?.addEventListener('abort', cancel, { once: true });
         function finish(errorCode, result) {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
+            signal?.removeEventListener('abort', cancel);
             socket?.terminate();
             if (errorCode) reject(new Error(errorCode));
             else resolve(result);
