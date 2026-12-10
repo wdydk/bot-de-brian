@@ -704,6 +704,7 @@ test('verificación revisada publica un panel, aísla el ticket, entrega y retir
     assert.equal(h.rooms.length, 1);
     const room = h.rooms[0];
     assert.ok(room.opts.permissionOverwrites.find(p => p.id === h.guild.id).deny.includes(P.ViewChannel));
+    assert.match(room.name,/^verificar-[a-z0-9-]+-\d{4}$/u);
     assert.match((await h.verify(h.normal, room, 'tm:verify:approve')).text, /Solo el dueño/);
     assert.equal(h.normal.roles.cache.has(grant.id), false);
     assert.match((await h.verify(h.mod, room, 'tm:verify:approve')).text, /guardada/);
@@ -1043,4 +1044,24 @@ test('designated Admin manages staff whitelist directly in setup and cannot chan
     const revoked=(await pressSetup(h,h.mod,add,[ids.member])).payload;
     assert.match(revoked.content,/Solo el dueño/);
     assert.deepEqual(h.store.guild(ids.guild).staffPolicy.whitelist,[]);
+});
+
+test('verification channel names are short, readable, and retain an ID suffix',()=>{
+ const {verificationName}=require('../src/verification');
+ assert.equal(verificationName({displayName:'Ángel ✦'},'123456789012345678'),'verificar-angel-5678');
+ assert.ok(verificationName({displayName:'a'.repeat(300)},'123456789012345678').length<=100);
+ assert.equal(verificationName({displayName:'✨'},'123456789012345678'),'verificar-usuario-5678');
+});
+test('verification automatic closure only archives due approvals and preserves pending requests',async t=>{
+ const {Verification}=require('../src/verification');
+ const h=communityGuild(t);
+ const gid=h.guild.id,id='611111111111111111',pending='622222222222222222',now=Date.now();
+ const cfg=h.cfg;cfg.verification.enabled=true;cfg.verification.autoClose=true;
+ cfg.verificationTickets={[id]:{userId:h.normal.id,status:'aprobada',closeAt:now-1},[pending]:{userId:h.normal.id,status:'pendiente',closeAt:now-1}};
+ const deleted=[];const room={id,guild:h.guild,type:ChannelType.GuildText,delete:async()=>deleted.push(id)};
+ h.guild.channels.fetch=async key=>key===id?room:null;
+ const verify=new Verification(h.store,{directory:path.join(h.dir,'transcripts'),transcript:async()=> 'private transcript'},async()=>{});
+ await verify.sweep(h.guild,now);
+ assert.deepEqual(deleted,[id]);assert.equal(cfg.verificationTickets[id],undefined);assert.ok(cfg.verificationTickets[pending]);
+ assert.equal(fs.readFileSync(path.join(h.dir,'transcripts',id+'.txt'),'utf8'),'private transcript');
 });

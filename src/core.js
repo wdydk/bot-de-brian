@@ -45,7 +45,7 @@ function guildDefaults() {
         boosts: { enabled: false, channelId: null, template: '', perks: '', roleId: null, revision: 0 }, boostMembers: {}, personalRoles: {},
         birthday: { enabled: false, channelId: null, roleId: null, timezone: 'UTC', hour: '00:00', text: '🎂 ¡Feliz cumpleaños, {user}! Que tengas un gran día.', revision: 0 }, birthdays: {}, birthdayDeliveries: {},
         verification: { enabled: false, channelId: null, categoryId: null, roleId: null, removeRoleId: null,
-            applicantRole: null, questions: ['¿Por qué quieres entrar al servidor?'], denyReason: true,
+            applicantRole: null, questions: ['¿Por qué quieres entrar al servidor?'], denyReason: true, autoClose: false,
             title: 'Verifica tu cuenta', text: 'Abre una solicitud privada para presentarte al equipo.', color: '#84b9a6', banner: '',
             messageId: null, nonce: null, revision: 0 }, verificationTickets: {},
         protection: { enabled: false, gate: false, revision: 0 }, gateUntil: 0, pendingWelcomeRoles: {}, locks: {},

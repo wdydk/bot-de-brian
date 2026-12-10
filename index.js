@@ -1805,7 +1805,7 @@ function buildBot({ store, client, ai } = {}) {
     client.on('error', error => console.error('[CLIENT]', error.message));
     client.once('clientReady', async () => {
         console.log(`✅ Timmy Max v3.3 conectado como ${client.user.tag}`);
-        giveaways.start(); birthdays.start();
+        giveaways.start(); birthdays.start(); verification.start(client);
         emojis.refresh().catch(error => console.warn('[EMOJI] Usando los equivalentes de teclado:', error.code || error.name));
         for (const guild of client.guilds.cache.values()) {
             if(ownerControl.blocked(guild.id)){
