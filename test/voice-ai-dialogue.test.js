@@ -182,7 +182,7 @@ test('if speech arrives before response ID, it is cancelled as soon as the ID is
     assert.equal(state.audio.length, 0);
 });
 
-test('speech end pads silence once and the input byte ceiling disconnects a stuck turn', async t => {
+test('speech end pads silence once and caps long input without opening another turn', async t => {
     const state = setup(t);
     const dialogue = await state.open();
     assert.equal(dialogue.endUtterance(), false);
@@ -193,7 +193,14 @@ test('speech end pads silence once and the input byte ceiling disconnects a stuc
     const padding = Buffer.concat(appends.slice(1).map(frame => Buffer.from(frame.audio, 'base64')));
     assert.deepEqual(padding, Buffer.alloc(440 * 48));
     while (dialogue.append(Buffer.alloc(12_000))) {}
-    assert.equal(state.events.at(-1).code, 'VOICE_DIALOGUE_INPUT_LIMIT');
+    assert.equal(state.events.at(-1).type, 'input_capped');
+    assert.equal(state.peer.done, false);
+    assert.equal(state.ledger.totals().heldUsd, 0.1);
+    finishInput(state.peer, 1);
+    assert.equal(dialogue.append(PCM), false);
+    assert.equal(state.peer.matching('response.create').length, 0);
+    dialogue.endUtterance();
+    assert.equal(state.peer.matching('response.create').length, 1);
     assert.equal(state.ledger.totals().heldUsd, 0.1);
 });
 

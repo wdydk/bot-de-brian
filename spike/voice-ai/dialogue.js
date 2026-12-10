@@ -8,7 +8,7 @@ const PCM_RATE = 24_000;
 const BYTES_PER_MS = PCM_RATE * 2 / 1000;
 const MAX_TURNS = 3;
 const SESSION_MS = 45_000;
-const INPUT_BYTES = BYTES_PER_MS * 6_000;
+const INPUT_BYTES = BYTES_PER_MS * 8_000;
 const OUTPUT_BYTES = BYTES_PER_MS * 12_000;
 const CHUNK_BYTES = BYTES_PER_MS * 250;
 const MAX_OUTPUT_TOKENS = 240;
@@ -70,6 +70,7 @@ async function openDialogue({ voice, key, ledger, onAudio = () => {}, onEvent = 
         let attempts = 0;
         let recording;
         let sourceSpeaking = false;
+        let waitingForInputEnd = false;
         let active;
         let playback;
         let truncating;
@@ -109,14 +110,17 @@ async function openDialogue({ voice, key, ledger, onAudio = () => {}, onEvent = 
 
         function append(pcm, silence = false) {
             if (state !== 'ready' || !Buffer.isBuffer(pcm) || !pcm.length || pcm.length % 2 || pcm.length > CHUNK_BYTES) return false;
+            if (!silence && waitingForInputEnd) return false;
             if (!recording) {
                 if (attempts === MAX_TURNS) return false;
                 try { recording = { reservation: ledger.reserve(voice), bytes: 0, padded: false }; }
                 catch { close('VOICE_DIALOGUE_BUDGET_LIMIT'); return false; }
                 attempts++;
             }
-            if (recording.bytes + pcm.length > INPUT_BYTES) {
-                close('VOICE_DIALOGUE_INPUT_LIMIT');
+            if (!silence && recording.bytes + pcm.length > INPUT_BYTES) {
+                waitingForInputEnd = true;
+                report('input_capped');
+                padUtterance();
                 return false;
             }
             recording.bytes += pcm.length;
@@ -125,18 +129,27 @@ async function openDialogue({ voice, key, ledger, onAudio = () => {}, onEvent = 
             return state === 'ready';
         }
 
-        function endUtterance() {
+        function padUtterance() {
             if (!recording || recording.padded || state !== 'ready') return false;
             recording.padded = true;
-            const bytes = Math.min(SILENCE_MS * BYTES_PER_MS, INPUT_BYTES - recording.bytes);
+            const bytes = SILENCE_MS * BYTES_PER_MS;
             for (let offset = 0; offset < bytes; offset += CHUNK_BYTES) {
                 if (!append(Buffer.alloc(Math.min(CHUNK_BYTES, bytes - offset)), true)) return false;
             }
             return bytes > 0;
         }
 
+        function endUtterance() {
+            const padded = padUtterance();
+            if (waitingForInputEnd) {
+                waitingForInputEnd = false;
+                pump();
+            }
+            return padded;
+        }
+
         function pump() {
-            if (state !== 'ready' || active || sourceSpeaking || truncating || !items.has(queue[0]?.itemId)) return;
+            if (state !== 'ready' || active || sourceSpeaking || waitingForInputEnd || truncating || !items.has(queue[0]?.itemId)) return;
             active = { ...queue.shift(), requestedAt: performance.now(), outputBytes: 0 };
             send({ type: 'response.create', response: { max_output_tokens: MAX_OUTPUT_TOKENS } });
         }
