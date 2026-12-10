@@ -9,7 +9,7 @@ const { join } = require('node:path');
 const test = require('node:test');
 const WebSocket = require('ws');
 const { MODEL, openProbeBudget } = require('../spike/voice-ai/realtime-budget');
-const { runRealtimeProbe } = require('../spike/voice-ai/realtime');
+const { OUTPUT_LIMIT, runRealtimeProbe } = require('../spike/voice-ai/realtime');
 
 const KEY = 'test-key-only-valid-in-this-test';
 const TRANSCRIPT = 'fake-transcript-only-valid-in-this-test';
@@ -55,7 +55,7 @@ test('Realtime Cedar and Echo negotiate identical bounded prompts and leave only
             assert.equal(event.session.audio.output.format.rate, 24000);
             assert.equal(event.session.audio.input.turn_detection, null);
             assert.equal(event.session.audio.input.transcription, undefined);
-            assert.equal(event.session.max_output_tokens, 160);
+            assert.equal(event.session.max_output_tokens, OUTPUT_LIMIT);
             assert.equal(event.session.tracing, null);
             assert.deepEqual(event.session.tools, []);
             send({ type: 'session.updated', session: event.session });
@@ -67,7 +67,7 @@ test('Realtime Cedar and Echo negotiate identical bounded prompts and leave only
             send({ type: 'conversation.item.done', item: event.item });
         } else if (event.type === 'response.create') {
             responses++;
-            assert.equal(event.response.max_output_tokens, 160);
+            assert.equal(event.response.max_output_tokens, OUTPUT_LIMIT);
             send({ type: 'response.created', response: { id: 'response_under_test' } });
             send({ type: 'response.output_audio.delta', response_id: 'old_response', delta: AUDIO.toString('base64') });
             send({ type: 'response.output_audio.delta', response_id: 'response_under_test', delta: AUDIO.toString('base64') });

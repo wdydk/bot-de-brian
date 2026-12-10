@@ -3,11 +3,11 @@
 const WebSocket = require('ws');
 const { MODEL, VOICES } = require('./realtime-budget');
 
-const OUTPUT_LIMIT = 160;
+const OUTPUT_LIMIT = 320;
 const PCM_RATE = 24_000;
 const ITEM_ID = 'item_voice_probe';
 const PCM_MAX_BYTES = PCM_RATE * 2 * 12;
-const SAMPLE = 'Sistemas operativos, Brian. He revisado los datos. Adelante, te escucho.';
+const SAMPLE = 'Sistemas listos, Brian. Te escucho.';
 
 function openSocket(key) {
     return new WebSocket(`wss://api.openai.com/v1/realtime?model=${MODEL}`, {
@@ -61,7 +61,7 @@ async function runRealtimeProbe({ voice, key, ledger, onAudio = () => {}, create
             clearTimeout(timer);
             signal?.removeEventListener('abort', cancel);
             socket?.terminate();
-            if (errorCode) reject(new Error(errorCode));
+            if (errorCode) reject(Object.assign(new Error(errorCode), { metrics: result }));
             else resolve(result);
         }
         function send(payload) {
@@ -113,12 +113,15 @@ async function runRealtimeProbe({ voice, key, ledger, onAudio = () => {}, create
                 const { usage, status } = event.response;
                 const costUsd = ledger.settle(attempt, usage);
                 if (costUsd === null) return finish('VOICE_PROBE_USAGE_MISSING');
-                if (!audioBytes || status !== 'completed') return finish('VOICE_PROBE_RESPONSE_INCOMPLETE');
-                finish(null, {
-                    model: MODEL, voice, sessionMs: Math.round(sessionMs), firstAudioMs: Math.round(firstAudioMs),
+                const reason = event.response.status_details?.reason;
+                const metrics = {
+                    model: MODEL, voice, sessionMs: Math.round(sessionMs), firstAudioMs: firstAudioMs === undefined ? null : Math.round(firstAudioMs),
                     turnMs: Math.round(performance.now() - turnStarted), audioMs: Math.round(audioBytes / (PCM_RATE * 2) * 1000),
                     inputTokens: usage.input_tokens, outputTokens: usage.output_tokens, costUsd,
-                });
+                    responseStatus: ['completed', 'cancelled', 'incomplete', 'failed'].includes(status) ? status : 'unknown',
+                    reason: ['max_output_tokens', 'content_filter', 'turn_detected', 'client_cancelled'].includes(reason) ? reason : undefined
+                };
+                finish(!audioBytes || status !== 'completed' ? 'VOICE_PROBE_RESPONSE_INCOMPLETE' : null, metrics);
             }
         }
 
@@ -139,4 +142,4 @@ async function runRealtimeProbe({ voice, key, ledger, onAudio = () => {}, create
     });
 }
 
-module.exports = { PCM_RATE, runRealtimeProbe };
+module.exports = { PCM_RATE, OUTPUT_LIMIT, runRealtimeProbe };

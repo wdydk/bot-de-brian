@@ -10,7 +10,7 @@ const VOICES = Object.freeze(['cedar', 'echo']);
 const USD_NANO = 1_000_000_000;
 const LIMIT = USD_NANO;
 // One text-only turn. 128k uncached text input tokens at $0.60/M plus
-// 160 output tokens at the highest $20/M rate total at most $0.08.
+// 320 output tokens at the highest $20/M rate total at most $0.084.
 const RESERVATION = USD_NANO / 10;
 
 function charge(usage) {
