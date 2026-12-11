@@ -5,6 +5,19 @@ const {ExpiringCache}=require('./core');
 const {publicCatalog, validateAnswer}=require('./command-catalog');
 const {helpEntries, answerQuestion}=require('./command-help');
 
+const adminDocumentation = {
+    setup: 'Abre la configuración del servidor según tus permisos.',
+    staffconfig: 'La jerarquía interna la configura el dueño del servidor.',
+    panel: 'Abre el panel privado del servidor según tus permisos.',
+    ticketsetup: 'Requiere gestionar canales para configurar la categoría y el rol de soporte.',
+    ticketpanel: 'El dueño o un administrador puede publicar el panel una vez configurados los tickets.',
+    embed: 'El dueño o un administrador puede preparar un borrador y editar su vista previa antes de pulsar Publicar.',
+    embedai: 'El dueño o un administrador puede generar un borrador de anuncio si la IA está activa. Revisa la vista previa antes de pulsar Publicar.',
+    ticketdesign: 'El dueño o un administrador puede editar el diseño del panel antes de publicarlo.',
+    ticketstyle: 'El dueño o un administrador puede elegir entre menú y botones.',
+    ticketoption: 'El dueño o un administrador puede configurar las opciones del panel de tickets.'
+};
+
 class WebAIError extends Error {
     constructor(status,message){super(message);this.status=status;}
 }
@@ -12,11 +25,13 @@ function createWebAI({ai,definitions=[],slashDefinitions=[],publicIndex=publicCa
     const enabled=env.WEB_AI_ENABLED==='true'&&ai?.available&&ai.provider==='openai'&&Boolean(directory);
     const rate=new ExpiringCache(15000,5000);
     let active=0;
-    const entries = helpEntries(publicIndex);
     const catalogue = publicIndex.lines.join('\n');
-    const admin = definitions.filter(d => ['ticketsetup','ticketpanel','setup','staffconfig','panel'].includes(d.name));
+    const admin = definitions.filter(d => Object.hasOwn(adminDocumentation, d.name))
+        .map(d => ({...d, description: d.description+' · '+adminDocumentation[d.name]}));
     const documented = publicCatalog(definitions, slashDefinitions, admin);
-    const adminGuide = admin.map(d => d.usage+' — '+d.description).join('\n')+'\n'+
+    const entries = helpEntries(documented);
+    const adminGuide = admin.map(d => d.usage+' — '+d.description+
+        (d.aliases?.length ? ' · Alias: '+d.aliases.map(alias => '>'+alias).join(', ') : '')).join('\n')+'\n'+
         [...documented.slash.values()].filter(route => admin.some(d => d.name === route.key)).map(route => route.usage).join('\n');
     const sections=Object.entries(tabs).map(([key,title])=>key+': '+title).join('\n');
     const file=directory&&path.join(directory,'web-ai-quota.json');
