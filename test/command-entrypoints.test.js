@@ -203,6 +203,22 @@ test('a single shared link reaches the play handler once in the music channel', 
     assert.deepEqual(played,[audius,SPOTIFY]);
 });
 
+test('los diseños de /embed y >embed abren borradores en el canal elegido', async t => {
+    const {nativeCall,invoke}=fixture(t);
+    const slash=await nativeCall('embed',{canal:ANNOUNCEMENTS,diseno:'evento'});
+    assert.equal(slash.find(reply=>reply.embeds)?.embeds[0].title,'Nombre del evento');
+    assert.ok(slash.some(reply=>reply.content?.includes('<#'+ANNOUNCEMENTS+'>')));
+
+    const prefixed=await invoke('prefix','embed',null,[],'<#'+ANNOUNCEMENTS+'> --diseno reglas');
+    assert.equal(prefixed.find(reply=>reply.embeds)?.embeds[0].title,'Reglas de Servidor de prueba');
+    assert.ok(prefixed.some(reply=>reply.content?.includes('<#'+ANNOUNCEMENTS+'>')));
+
+    const invalid=await nativeCall('embed',{diseno:'evento',plantilla:'Mi texto'});
+    assert.match(invalid[0].content,/Elige un diseño o escribe tu propia plantilla/);
+    const literal=await nativeCall('embed',{plantilla:'--diseno evento'});
+    assert.ok(literal.some(reply=>reply.content==='--diseno evento'));
+});
+
 const eventStart = new Date(Date.now() + 86400000).toISOString().slice(0, 16) + 'Z';
 const eventEnd = new Date(Date.parse(eventStart) + 3600000).toISOString().slice(0, 16) + 'Z';
 const grouped=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole','evento']);

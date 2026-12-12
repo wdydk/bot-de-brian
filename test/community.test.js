@@ -470,6 +470,7 @@ test('el selector de registros valida el destino y persiste la misma opción que
     const saved = (await pressSetup(h, h.owner, choose, [log.id])).payload;
     assert.equal(new Store(h.dir).guild(ids.guild).logChannel, log.id);
     assert.match(saved.embeds[0].toJSON().description, new RegExp(log.id));
+    assert.deepEqual(setupControl(saved, 'Elegir canal de registros').default_values, [{ id: log.id, type: 'channel' }]);
     await pressSetup(h, h.owner, setupControl(saved, 'Activar antispam'));
     assert.equal(new Store(h.dir).guild(ids.guild).automod, true);
     assert.equal(h.store.guild('otro').logChannel, null);
@@ -510,20 +511,46 @@ test('/ban revalida el acceso aunque Discord permita abrir el comando y registra
     assert.deepEqual(records[0].allowedMentions,{parse:[],repliedUser:false});
 });
 
-test('el menú conserva bienvenidas antiguas y múltiples, los tickets y el ajuste de IA del servidor', async t => {
+test('setup resume el servidor y previsualiza mensajes guardados sin publicar ni notificar', async t => {
     const h = harness(t);
+    const panelChannel = '410000000000000005', panelMessage = '510000000000000001';
     h.store.patchGuild(ids.guild, {
         goodbye: { channelId: '410000000000000001', text: 'Hasta luego' },
-        welcomeMessages: [{ channelId: '410000000000000002', text: 'Hola' }, { channelId: '410000000000000003', text: 'Bienvenido' }],
-        ticketCategory: '410000000000000004', supportRole: ids.role, ai: false
+        welcomeMessages: [{ channelId: '410000000000000002', text: 'Hola' }, {
+            channelId: '410000000000000003',
+            text: '{message: @everyone {user.mention}}$v{embed}$v{description: Bienvenido a {guild.name}}$v{button: Reglas && https://example.com/reglas}'
+        }],
+        ticketCategory: '410000000000000004', supportRole: ids.role, ticketPanelChannel: panelChannel,
+        ticketPanelMessage: panelMessage, ai: false
     });
     const root = (await pressSetup(h, h.owner, null)).payload;
+    const overview = root.embeds[0].toJSON();
+    assert.equal(overview.title, h.guild.name);
+    assert.match(overview.fields[1].value, /Bienvenidas\*\* · 2 canales/);
+    assert.match(overview.fields[2].value, /Tickets\*\* · Panel publicado/);
     const menu = setupControl(root, 'Elige una función');
-    const greeting = (await pressSetup(h, h.owner, menu, ['greetings'])).payload.embeds[0].toJSON();
-    for (const id of ['410000000000000001', '410000000000000002', '410000000000000003']) assert.ok(greeting.description.includes(id));
-    const ticket = (await pressSetup(h, h.owner, menu, ['tickets'])).payload.embeds[0].toJSON();
-    assert.match(ticket.description, /410000000000000004/);
-    assert.match(ticket.description, new RegExp(ids.role));
+    const messages = (await pressSetup(h, h.owner, setupControl(root, 'Mensajes y embeds'))).payload;
+    const picker = setupControl(messages, 'Previsualizar un mensaje guardado');
+    assert.deepEqual(picker.options.map(option => option.value), [
+        'welcome:410000000000000002', 'welcome:410000000000000003', 'goodbye:410000000000000001'
+    ]);
+    const welcome = (await pressSetup(h, h.owner, picker, [picker.options[1].value])).payload;
+    assert.equal(welcome.content, '@everyone <@' + ids.owner + '>');
+    assert.equal(welcome.embeds[0].description, 'Bienvenido a ' + h.guild.name);
+    assert.deepEqual(welcome.allowedMentions, { parse: [], users: [], repliedUser: false });
+    assert.equal(setupControl(welcome, 'Reglas').url, 'https://example.com/reglas');
+    const back = (await pressSetup(h, h.owner, setupControl(welcome, 'Volver a mensajes'))).payload;
+    assert.ok(setupControl(back, 'Previsualizar un mensaje guardado'));
+    const goodbye = (await pressSetup(h, h.owner, picker, [picker.options[2].value])).payload;
+    assert.equal(goodbye.content, 'Hasta luego');
+    assert.deepEqual(h.seen, []);
+    const stolen = await pressSetup(h, h.normal, picker, [picker.options[1].value]);
+    assert.equal(stolen.flags, 64);
+    assert.match(stolen.payload.content, /otra persona/);
+    const ticket = (await pressSetup(h, h.owner, menu, ['tickets'])).payload;
+    assert.match(ticket.embeds[0].toJSON().description, /410000000000000004/);
+    assert.match(ticket.embeds[0].toJSON().description, new RegExp(ids.role));
+    assert.equal(setupControl(ticket, 'Ver panel publicado').url, `https://discord.com/channels/${ids.guild}/${panelChannel}/${panelMessage}`);
     const assistant = (await pressSetup(h, h.owner, menu, ['assistant'])).payload;
     await pressSetup(h, h.owner, setupControl(assistant, 'Activar IA'));
     assert.equal(new Store(h.dir).guild(ids.guild).ai, true);
@@ -595,11 +622,15 @@ test('niveles se preparan al guardar, crean una vez los cinco roles y conservan 
     page = await h.click(who, page, 'Activar Niveles');
     page = await h.click(who, page, 'Canal para anunciar el nivel (opcional)', [h.dest.id]);
     page = await h.click(who, page, 'Siguiente');
-    page = await h.form(who, page, 'Editar mensaje', { template: '{embed}$v{message: {user.mention}}$v{description: {level}/{xp}}$v{thumbnail: {user.avatar}}' });
+    page = await h.form(who, page, 'Editar mensaje', { template: '{embed}$v{message: {user.mention}}$v{description: {level}/{xp}}$v{thumbnail: {user.avatar}}$v{button: Ver niveles && https://example.com/niveles}' });
     assert.equal(page.embeds[1].description, '5/500');
+    assert.equal(setupControl(page, 'Ver niveles').url, 'https://example.com/niveles');
     page = await h.click(who, page, 'Siguiente');
     assert.equal(h.cfg.levels.enabled, false); assert.equal(h.created.length, 0);
-    assert.match((await h.click(who, page, 'Guardar')).content, /guardada/);
+    const saved = await h.click(who, page, 'Guardar');
+    assert.match(saved.content, /guardada/);
+    assert.match(saved.embeds[0].toJSON().fields[1].value, /Niveles\*\* · Activo/);
+    assert.ok(setupControl(saved, 'Elige una función'));
     const ranks = MILESTONES.map(m => h.guild.roles.cache.get(h.cfg.levelRoles[m.level]));
     assert.deepEqual(ranks.map(r => r.name), MILESTONES.map(m => roleName(m.level)));
     assert.deepEqual(ranks.map(r => r.colors.primaryColor), [0xe34c4c,0xf5c940,0x3ba765,0x010101,0x9359da]);
@@ -792,7 +823,10 @@ test('Snipe requiere guardar, limita el acceso y limpia los textos al apagarlo',
         page = await h.click(h.owner, page, 'Siguiente');
         return h.click(h.owner, page, finish);
     };
-    await toggle('Activar Snipe', 'Cerrar'); assert.equal(h.cfg.snipe, false);
+    const discarded = await toggle('Activar Snipe', 'Descartar');
+    assert.match(discarded.content, /descartó/);
+    assert.ok(setupControl(discarded, 'Elige una función'));
+    assert.equal(h.cfg.snipe, false);
     await toggle('Activar Snipe', 'Guardar');
     h.client.emit('messageDelete', { guild: h.guild, author: h.normal.user, channel: h.channel, content: 'Texto de prueba' });
     await h.send(h.normal, '>snipe'); assert.ok(!JSON.stringify(h.seen).includes('Texto de prueba'));

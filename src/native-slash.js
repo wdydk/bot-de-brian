@@ -1,5 +1,6 @@
 'use strict';
 const {UserError}=require('./core');
+const {embedPresets}=require('./embed-presets');
 const o=(type,name,description,required=false,extra={})=>({type,name,description,required,...extra});
 const t=(n,d,r=false,max=1800)=>o(3,n,d,r,{max_length:max});
 const r=(n='rol',req=false)=>o(8,n,'Selecciona un rol',req);
@@ -31,7 +32,11 @@ simple('rolebutton',[r('rol',true),t('etiqueta','Texto del botón',false,80)],['
 add('reactionrole',[c(),r()],v=>[m('#',v.canal),m('@&',v.rol)].filter(Boolean));
 add('welcome goodbye',[a([['Configurar','setup'],['Añadir','add'],['Editar','edit'],['Ver','view'],['Probar','test'],['Eliminar','remove'],['Listar','list'],['Desactivar','off']]),c(),t('plantilla','Texto, embed o instrucciones')],v=>{const x=v.accion;if(['list','off'].includes(x)){only(v,'accion');return [x];}if(x==='setup')return [x,m('#',v.canal),v.plantilla].filter(Boolean);if(x==='add')return [x,need(v.canal,'canal'),v.plantilla].filter(Boolean);only(v,'accion','canal');return [x,v.canal].filter(Boolean);});
 add('levelmessage boostmessage',[a(['add','test','edit','view']),c(),t('plantilla','Plantilla del anuncio')],v=>{if(v.accion==='add')return ['add',need(v.canal,'canal'),need(v.plantilla,'plantilla')];only(v,'accion');return [v.accion];});
-simple('embed',[c(),t('plantilla','Contenido o código de embed')],['canal','plantilla']);
+add('embed',[c(),t('plantilla','Contenido o código de embed'),q('diseno','Empieza con un diseño editable',embedPresets.map(p=>[p.name,p.value]),false)],v=>{
+    if(v.diseno&&v.plantilla)fail('Elige un diseño o escribe tu propia plantilla.');
+    const preset=embedPresets.find(p=>p.value===v.diseno);
+    return [v.canal||'',preset?.source||v.plantilla||''];
+});
 add('embedai',[t('instrucciones','Describe el anuncio',true),c()],v=>[m('#',v.canal),v.instrucciones].filter(Boolean));
 add('ticketdesign',[a([['Editar','edit'],['Restaurar','reset']],false),t('plantilla','Contenido o código del embed')],v=>{if(v.accion==='reset'){only(v,'accion');return ['reset'];}return v.plantilla?[v.plantilla]:[];});
 simple('ticketstyle',[q('estilo','Apertura de tickets',[['Menú desplegable','menu'],['Botones','buttons']])],['estilo']);

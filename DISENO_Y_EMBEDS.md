@@ -138,10 +138,12 @@ Trae a tus amigos y elige el juego.
 
 `ce` es un alias de `embed`. Si omites el canal, se elige el canal actual.
 
+Para empezar con un diseño editable, en `/embed` elige `diseno` y selecciona **Anuncio**, **Evento** o **Reglas**. También puedes escribir `>embed #anuncios --diseno anuncio` con una mención real al canal. La opción `plantilla` sirve para pegar tu propio contenido.
+
 1. El bot muestra el canal de destino y el borrador.
 2. Usa los botones para cambiar textos, color, autor, pie e imágenes.
 3. Con varios embeds, elige cuál editar en el menú.
-4. **Código** permite añadir campos, enlaces y otros embeds con el formato anterior.
+4. Usa **Campos** para editar las secciones del embed y **Enlaces** para editar los botones del mensaje. **Código** también permite editar la plantilla completa.
 5. **Publicar** envía el resultado al canal indicado; **Cancelar** descarta el borrador.
 
 La vista previa no notifica menciones. Para notificar a todos, activa **@everyone: sí** y después pulsa **Publicar**. Tú y el bot deben tener Mencionar a todos en el destino. Las menciones individuales y de roles no hacen ping en este editor.
