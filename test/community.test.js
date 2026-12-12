@@ -439,7 +439,7 @@ test('setup privado por prefijo o barra, selector de roles y pérdida de Adminis
     h.store.guild(ids.guild).staffPolicy={mode:'off',admin:ids.role};
     const slash = await pressSetup(h, h.mod, null);
     assert.equal(slash.flags, 64);
-    const adminView = (await pressSetup(h, h.mod, setupControl(slash.payload, 'Configurar moderación'))).payload;
+    const adminView = (await pressSetup(h, h.mod, setupControl(slash.payload, 'Elige una función'), ['moderation'])).payload;
     const disable = setupControl(adminView, 'Desactivar baneos');
     h.mod.permissions.remove(P.Administrator);
     const revoked = (await pressSetup(h, h.mod, disable)).payload;
@@ -459,7 +459,7 @@ test('el selector de registros valida el destino y persiste la misma opción que
     const log = { id: '414141414141414142', guildId: ids.guild, type: 0, permissionsFor: m => m.permissions };
     h.guild.channels = { fetch: async id => id === log.id ? log : null };
     const root = (await pressSetup(h, h.owner, null)).payload;
-    const step1 = (await pressSetup(h, h.owner, setupControl(root, 'Configurar moderación'))).payload;
+    const step1 = (await pressSetup(h, h.owner, setupControl(root, 'Elige una función'), ['moderation'])).payload;
     const step2 = (await pressSetup(h, h.owner, setupControl(step1, 'Siguiente'))).payload;
     const choose = setupControl(step2, 'Elegir canal de registros');
     assert.deepEqual(choose.channel_types, [0]);
@@ -579,10 +579,12 @@ test('setup resume el servidor y previsualiza mensajes guardados sin publicar ni
     const root = (await pressSetup(h, h.owner, null)).payload;
     const overview = root.embeds[0].toJSON();
     assert.equal(overview.title, h.guild.name);
+    assert.equal(overview.color, 0x5abfa9);
+    assert.ok(overview.fields.every(field => field.inline === false));
     assert.match(overview.fields[1].value, /Bienvenidas\*\* · 2 canales/);
     assert.match(overview.fields[2].value, /Tickets\*\* · Panel publicado/);
     const menu = setupControl(root, 'Elige una función');
-    const messages = (await pressSetup(h, h.owner, setupControl(root, 'Mensajes y embeds'))).payload;
+    const messages = (await pressSetup(h, h.owner, menu, ['greetings'])).payload;
     const picker = setupControl(messages, 'Previsualizar un mensaje guardado');
     assert.deepEqual(picker.options.map(option => option.value), [
         'welcome:410000000000000002', 'welcome:410000000000000003', 'goodbye:410000000000000001'
@@ -607,6 +609,36 @@ test('setup resume el servidor y previsualiza mensajes guardados sin publicar ni
     const assistant = (await pressSetup(h, h.owner, menu, ['assistant'])).payload;
     await pressSetup(h, h.owner, setupControl(assistant, 'Activar IA'));
     assert.equal(new Store(h.dir).guild(ids.guild).ai, true);
+});
+
+test('setup ofrece inicio rápido, estados verificables y cambio de prefijo desde el panel privado', async t => {
+    const h = harness(t);
+    const cfg = h.store.guild(ids.guild);
+    cfg.protection.enabled = true;
+    cfg.verification.enabled = true;
+    cfg.ticketCategory = '410000000000000004';
+    cfg.supportRole = ids.role;
+    cfg.ticketPanelMessage = '510000000000000001';
+    const home = (await pressSetup(h, h.owner, null)).payload;
+    const [security, community, tools] = home.embeds[0].toJSON().fields;
+    assert.match(security.value, /🟠 \*\*Protección\*\* · Requiere canal de registros/);
+    assert.match(community.value, /🟠 \*\*Verificación\*\* · Revisar panel, categoría y rol/);
+    assert.match(tools.value, /🟠 \*\*Tickets\*\* · Falta publicar/);
+    const quick = (await pressSetup(h, h.owner, setupControl(home, 'Inicio rápido'))).payload;
+    assert.match(quick.embeds[0].toJSON().title, /Inicio rápido/);
+    const tickets = (await pressSetup(h, h.owner, setupControl(quick, 'Tickets'))).payload;
+    assert.equal(tickets.embeds[0].toJSON().title, 'Tickets');
+    const prefix = setupControl(home, 'Prefijo');
+    const preview = await pressSetup(h, h.owner, prefix);
+    assert.equal(preview.modal.title, 'Cambiar prefijo');
+    assert.equal(preview.modal.components[0].components[0].value, cfg.prefix);
+    const invalid = await pressSetup(h, h.owner, preview.modal, [], h.guild, { prefix: '@' });
+    assert.match(invalid.payload.content, /1 a 3 caracteres/);
+    const denied = await pressSetup(h, h.normal, preview.modal, [], h.guild, { prefix: '!' });
+    assert.match(denied.payload.content, /pertenece a otra persona/);
+    const saved = await pressSetup(h, h.owner, preview.modal, [], h.guild, { prefix: '!' });
+    assert.match(saved.payload.embeds[0].toJSON().footer.text, /Prefijo: !/);
+    assert.equal(new Store(h.dir).guild(ids.guild).prefix, '!');
 });
 
 const { Rewards, MILESTONES, roleName } = require('../src/rewards');

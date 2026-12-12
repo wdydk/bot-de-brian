@@ -26,8 +26,8 @@ El comando usa el acceso público de TikTok, sin iniciar sesión ni importar coo
 
 ## Primeros pasos con la comunidad
 
-1. Como dueño o administrador, escribe `/setup` para abrir el resumen privado de ajustes. Elige **Niveles** para configurar el aviso y preparar los cinco roles al guardar. Los miembros pueden consultar su progreso con `/level`.
-2. En **Boosts**, elige el canal, escribe los beneficios y, si quieres, selecciona un rol temporal. En **Verificación** puedes publicar un panel que abre solicitudes en tickets privados.
+1. Como dueño o administrador autorizado, escribe `/setup` para consultar el estado de cada módulo. En **Inicio rápido** puedes preparar los registros, tickets y bienvenida. El botón **Prefijo** abre el formulario para cambiar cómo empiezan los comandos escritos en el chat.
+2. En **Niveles**, configura el aviso y guarda para preparar los cinco roles de recompensa. Los miembros consultan su XP con `/level`. En **Boosts**, elige un canal, escribe los beneficios y selecciona un rol temporal si quieres entregarlo. En **Verificación**, puedes publicar un panel que abre solicitudes en tickets privados.
 3. Pulsa **Siguiente** hasta llegar a **Revisión**. Usa **Atrás** para corregir los ajustes y **Guardar** para aplicarlos. Puedes practicar con `>levelmessage test` y `>boostmessage test`.
 
 En **Diseños de embeds** puedes comparar estilos para los registros, tickets, bienvenidas, despedidas, niveles, boosts, verificación, sorteos y avisos de eventos. Guarda el diseño después de revisarlo en privado. Para un anuncio puntual, usa `/embed` y elige un `diseno` como punto de partida.

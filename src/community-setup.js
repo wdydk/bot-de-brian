@@ -99,7 +99,7 @@ function render(id, draft, member, rewards) {
     const review = step === steps.length - 1;
     const designStep = canStyle(kind) && step === steps.length - 2;
     const lines = [], rows = [], embeds = [];
-    const card = new EmbedBuilder().setColor(0x7188ef).setAuthor({ name: 'Timmy Max · Configuración' }).setTitle(steps[step])
+    const card = new EmbedBuilder().setColor(0x5abfa9).setAuthor({ name: 'Timmy Max · Configuración' }).setTitle(steps[step])
         .setFooter({ text: label + ' · Paso ' + (step + 1) + ' de ' + steps.length });
     if (review) {
         lines.push('Revisa lo que se aplicará al guardar.', ...summary(kind, s));
