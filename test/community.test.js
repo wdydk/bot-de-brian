@@ -1109,23 +1109,24 @@ test('Ask comprueba el boost personal independientemente del módulo de anuncios
     assert.equal(h.questions.length, 0);
 });
 
-test('expansion commands are registered in prefix and slash catalogues; social requires owner activation',async t=>{
+test('las interacciones de anime funcionan de entrada y el dueño habilita las solicitudes de familia',async t=>{
  const h=harness(t);
- const names=['hug','kiss','slap','ship','marry','divorce','roblox','robloxlink','translate','support','socialconfig','vc','socialreply'];
+ t.mock.method(globalThis,'fetch',async()=>new Response(null,{status:503}));
+ const names=['hug','kiss','slap','ship','marry','divorce','adopt','unadopt','familia','roblox','robloxlink','translate','support','socialconfig','vc','socialreply'];
  const slash=new Set(h.app.slashDefinitions().map(x=>x.name));
  for(const name of names){assert.ok(h.app.commands.has(name),name);assert.ok(slash.has(name),name);}
- assert.match(await h.send(h.normal,'>hug <@'+ids.mod+'>'),/desactivado/);
- assert.match(await h.send(h.normal,'>socialconfig on'),/permiso|administrador|Administrador|dueño/i);
- assert.match(await h.send(h.owner,'>socialconfig on'),/activado/);
  await h.send(h.normal,'>hug <@'+ids.mod+'>');
  assert.equal(h.seen.length,1);assert.match(h.seen[0].embeds[0].toJSON().title,/Abrazo virtual/);assert.deepEqual(h.seen[0].allowedMentions,{parse:[]});
+ assert.match(await h.send(h.normal,'>marry <@'+ids.mod+'>'),/desactivado/);
+ assert.match(await h.send(h.normal,'>socialconfig on'),/permiso|administrador|Administrador|dueño/i);
+ assert.match(await h.send(h.owner,'>socialconfig on'),/activado/);
  assert.match(await h.send(h.mod,'>socialprivacy off'),/DM/);
  h.advance(30000);assert.match(await h.send(h.normal,'>kiss <@'+ids.mod+'>'),/no está disponible/);
  await h.send(h.mod,'>socialprivacy on');
  assert.match(await h.send(h.normal,'>marry <@'+ids.mod+'>'),/Solicitud privada enviada/);
  assert.equal(h.store.guild(h.guild.id).socialEnabled,true);
  const visible=require('../src/official-community').publicDefinitions(h.app.definitions).map(x=>x.name);
- for(const name of ['robloxlink','translate','support','divorce'])assert.ok(visible.includes(name),name);
+ for(const name of ['robloxlink','translate','support','divorce','unadopt'])assert.ok(visible.includes(name),name);
  assert.ok(!visible.includes('socialconfig'));
 });
 

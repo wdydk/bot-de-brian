@@ -169,7 +169,8 @@ function buildBot({ store, client, ai } = {}) {
     const mediaCenter=new mediaTools.MediaCenter();
     const tiktokDownloads = new TikTokDownloads();
     const voiceMaster=new (require('./src/voice-master').VoiceMaster)(store);
-    const socialCenter=new (require('./src/social-center').SocialCenter)(store);
+    const { SocialCenter, ANIME_INTERACTIONS } = require('./src/social-center');
+    const socialCenter = new SocialCenter(store);
     client.on('voiceStateUpdate',(old,next)=>voiceMaster.update(old,next).catch(e=>console.warn('[VOICE MASTER]',e.code||e.name)));
     const communityExpansion=new (require('./src/community-expansion').CommunityExpansion)(store);
     client.on('messageReactionAdd',(reaction,user)=>communityExpansion.reaction(reaction,user).catch(e=>console.warn('[COMMUNITY REACTION]',e.code||e.name)));
@@ -844,32 +845,81 @@ function buildBot({ store, client, ai } = {}) {
         await ctx.reply('🎱 '+answers[randomInt(answers.length)]);
     });
     add('vc','Administra tu sala temporal','>vc name|limit|lock|unlock|hide|show|transfer [valor]',{category:'Comunidad',params:[textParam('opciones','Acción y valor')]},async(ctx,args)=>ctx.reply(await voiceMaster.command(ctx,args)));
-    add('socialconfig','Activa o desactiva las solicitudes sociales','>socialconfig on|off|status',{adminOnly:true,private:true,category:'Configuración',params:[textParam('opciones','on, off o status')]},async(ctx,args)=>{
+    add('socialconfig','Configura matrimonios, adopciones y otras interacciones del servidor','>socialconfig on|off|status',{adminOnly:true,private:true,category:'Configuración',params:[textParam('opciones','on, off o status')]},async(ctx,args)=>{
         const guild=await ctx.guild.fetch();
         if(ctx.user.id!==guild.ownerId)throw new UserError('Solo el dueño del servidor configura Social Center.');
-        if(args[0]==='status')return ctx.reply('Social Center: '+(store.guild(guild.id).socialEnabled?'activado':'desactivado'));
+        if(args[0]==='status')return ctx.reply('Solicitudes de familia y juegos del servidor: '+(store.guild(guild.id).socialEnabled?'activados':'desactivados')+'. Hug, kiss y slap están disponibles.');
         if(!['on','off'].includes(args[0]))throw new UserError('Usa on, off o status.');
         store.patchGuild(guild.id,{socialEnabled:args[0]==='on'});
-        return ctx.reply('Social Center '+(args[0]==='on'?'activado. Las interacciones de juego son instantáneas; marry requiere aceptación.':'desactivado.'));
+        return ctx.reply('Solicitudes de familia y juegos del servidor '+(args[0]==='on'?'activados. Matrimonio y adopción requieren aceptación.':'desactivados.'));
     });
-    for(const verb of ['hug','kiss','slap','ship','marry'])add(verb,verb==='marry'?'Solicita un matrimonio virtual':'Envía una interacción ficticia instantánea','>'+verb+' @usuario',{category:'Diversión',params:[userParam()]},async(ctx,args)=>{
-       const target=await getMember(ctx,args[0],true);if(target.user.bot)throw new UserError('Elige un miembro humano.');
-       if(verb!=='marry'){
-          if(!ctx.channel.permissionsFor?.(target)?.has(P.ViewChannel))throw new UserError('Elige un miembro con acceso a este canal.');
-          return ctx.reply(socialCenter.instant(ctx.guild.id,ctx.user.id,target.id,verb));
-       }
-       const id=socialCenter.request(ctx.guild.id,ctx.user.id,target.id,verb,ctx.channel.id);
-       try{await target.user.send(socialCenter.invitation(ctx.guild.id,id,verb,ctx.user.username,ctx.guild.name));}catch{socialCenter.cancel(ctx.guild.id,id);throw new UserError('No pude enviar la solicitud privada. La otra persona debe permitir mensajes del servidor.');}
-       return ctx.reply('Solicitud privada enviada. La otra persona puede aceptar o rechazar con los botones del mensaje privado.');
+    function socialGuildId(ctx) {
+        if (!ctx.guild && ctx.source?.guildId) throw new UserError('El servidor no está disponible. Inténtalo desde un canal del servidor.');
+        return ctx.guild?.id ?? null;
+    }
+    function socialUserId(input) {
+        if (!/^(?:\d{17,20}|<@!?\d{17,20}>)$/u.test(input || '')) throw new UserError('Elige un usuario o escribe su ID de Discord.');
+        return idOf(input);
+    }
+    async function socialMember(ctx, input) {
+        const target = await getMember(ctx, socialUserId(input), true);
+        if (!target || target.user.bot) throw new UserError('Elige un miembro humano.');
+        return target;
+    }
+    const animeVerbs = { hug: 'Da un abrazo virtual', kiss: 'Da un beso virtual', slap: 'Da una bofetada de broma' };
+    for (const verb of ANIME_INTERACTIONS) add(verb, animeVerbs[verb] + ' con un GIF de anime', `>${verb} [@usuario o ID]`, {
+        category: 'Diversión', guild: false,
+        params: [{ ...userParam('usuario', false), description: 'Persona a la que va dirigida la interacción' },
+            { ...textParam('id', 'ID o mención, si el selector de usuarios no lo muestra', false), max_length: 24 }]
+    }, async (ctx, args) => {
+        const guildId = socialGuildId(ctx);
+        if (args.length > 1) throw new UserError('Elige un usuario o escribe un ID.');
+        let targetId;
+        if (guildId) {
+            const member = await socialMember(ctx, args[0]);
+            if (!ctx.channel.permissionsFor?.(member)?.has(P.ViewChannel)) throw new UserError('Elige un miembro con acceso a este canal.');
+            targetId = member.id;
+        } else {
+            targetId = args.length ? socialUserId(args[0]) : client.user?.id;
+            if (!targetId) throw new UserError('Elige la persona con la que quieres interactuar.');
+            if (targetId !== client.user?.id) {
+                const selected = ctx.isSlash ? ctx.source?.options?.getUser?.('usuario') : null;
+                const target = selected?.id === targetId ? selected : await client.users.fetch(targetId).catch(() => null);
+                if (!target || target.bot) throw new UserError('Elige una persona o usa el comando sin usuario para interactuar con Timmy.');
+            }
+        }
+        return ctx.reply(await socialCenter.animeInteraction(guildId, ctx.user.id, targetId, verb));
     });
-    add('socialprivacy','Elige si recibes interacciones sociales','>socialprivacy on|off|status',{category:'Diversión',private:true,params:[textParam('opciones','on, off o status',false)]},async(ctx,args)=>privateReply(ctx,socialCenter.preference(ctx.guild.id,ctx.user.id,args[0]||'status')));
+    add('ship','Imagina una pareja ficticia','>ship @usuario',{category:'Diversión',params:[userParam()]},async(ctx,args)=>{
+        const target = await socialMember(ctx,args[0]);
+        if (!ctx.channel.permissionsFor?.(target)?.has(P.ViewChannel)) throw new UserError('Elige un miembro con acceso a este canal.');
+        return ctx.reply(socialCenter.instant(ctx.guild.id,ctx.user.id,target.id,'ship'));
+    });
+    async function inviteFamily(ctx, args, verb) {
+        const target = await socialMember(ctx, args[0]);
+        const id = socialCenter.request(ctx.guild.id, ctx.user.id, target.id, verb, ctx.channel.id);
+        try { await target.user.send(socialCenter.invitation(ctx.guild.id, id, verb, ctx.user.username, ctx.guild.name)); }
+        catch {
+            socialCenter.cancel(ctx.guild.id, id);
+            throw new UserError('No pude enviar la solicitud privada. La otra persona debe permitir mensajes del servidor.');
+        }
+        return ctx.reply('Solicitud privada enviada. La otra persona puede aceptar o rechazar con los botones del mensaje privado.');
+    }
+    add('marry','Solicita un matrimonio virtual','>marry @usuario',{category:'Diversión',params:[userParam()]},(ctx,args)=>inviteFamily(ctx,args,'marry'));
+    add('adopt','Invita a un miembro a ser tu hijo virtual','>adopt @usuario',{category:'Diversión',aliases:['adoptar'],params:[userParam()]},(ctx,args)=>inviteFamily(ctx,args,'adopt'));
+    add('familia','Consulta un perfil con pareja, padres e hijos virtuales','>familia [@usuario]',{category:'Diversión',aliases:['perfilfamilia'],params:[userParam('usuario',false)]},async(ctx,args)=>{
+        const target = args.length ? await socialMember(ctx,args[0]) : ctx.member;
+        return ctx.reply(socialCenter.family.profile(ctx.guild,target));
+    });
+    add('unadopt','Retira un vínculo con tu padre o hijo virtual','>unadopt <@usuario o ID>',{category:'Diversión',private:true,params:[textParam('usuario','Mención o ID de un familiar')]},async(ctx,args)=>{
+        socialCenter.family.remove(ctx.guild.id,ctx.user.id,socialUserId(args[0]));
+        return privateReply(ctx,'Vínculo de adopción retirado.');
+    });
+    add('socialprivacy','Elige si participas en interacciones sociales','>socialprivacy on|off|status',{category:'Diversión',guild:false,private:true,params:[textParam('opciones','on, off o status',false)]},async(ctx,args)=>privateReply(ctx,socialCenter.preference(socialGuildId(ctx),ctx.user.id,args[0]||'status')));
     add('socialreply','Acepta o rechaza una solicitud social','>socialreply aceptar|rechazar ID',{category:'Diversión',private:true,params:[textParam('opciones','aceptar o rechazar e ID')]},async(ctx,args)=>{
       if(!['aceptar','rechazar'].includes(args[0]))throw new UserError('Elige aceptar o rechazar.');
-      const p=socialCenter.lookup(ctx.guild.id,ctx.user.id,args[1]);
-      // Legacy text acceptance remains private; the explicit DM button authorizes public display.
-      const result=socialCenter.respond(ctx.guild.id,ctx.user.id,args[1],args[0]==='aceptar');
-      if(result){const sender=await ctx.guild.members.fetch(p.from).catch(()=>null);await sender?.user.send({content:'Tu solicitud virtual '+p.verb+' fue aceptada en privado.',allowedMentions:{parse:[]}}).catch(()=>{});}
-      return privateReply(ctx,result?'Interacción virtual aceptada en privado.':'Solicitud rechazada.');
+      const result=await socialCenter.complete(ctx.guild,ctx.user.id,args[1],args[0]==='aceptar',{publish:false});
+      return privateReply(ctx,result);
     });
     add('divorce','Termina tu matrimonio virtual','>divorce',{category:'Diversión',private:true},async ctx=>{socialCenter.divorce(ctx.guild.id,ctx.user.id);return privateReply(ctx,'Matrimonio virtual disuelto.');});
     add('roblox','Consulta un perfil público por ID','>roblox ID',{guild:false,category:'Utilidades',params:[textParam('id','ID numérico de Roblox')]},async(ctx,args)=>{

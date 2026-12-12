@@ -3,34 +3,63 @@ const {randomUUID}=require('node:crypto');
 const {ActionRowBuilder,ButtonBuilder,ButtonStyle,EmbedBuilder}=require('discord.js');
 const {UserError,ExpiringCache}=require('./core');
 const {P}=require('./permissions');
-const labels={hug:['🤗','abrazo virtual','se dieron un abrazo virtual'],kiss:['💜','beso virtual','compartieron un beso virtual'],slap:['✋','bofetada de broma','aceptaron una bofetada de broma'],ship:['💞','pareja ficticia','aceptaron aparecer como pareja ficticia'],marry:['💍','matrimonio virtual','celebraron un matrimonio virtual']};
+const {createSocialFamily}=require('./social-family');
+const {attachment,animeGif}=require('./social-gifs');
+const labels={hug:['🤗','abrazo virtual','se dieron un abrazo virtual'],kiss:['💜','beso virtual','compartieron un beso virtual'],slap:['✋','bofetada de broma','aceptaron una bofetada de broma'],ship:['💞','pareja ficticia','aceptaron aparecer como pareja ficticia'],marry:['💍','matrimonio virtual','celebraron un matrimonio virtual'],adopt:['🧸','adopción virtual']};
 const verbs=new Set(Object.keys(labels));
+const ANIME_INTERACTIONS=Object.freeze(['hug','kiss','slap']);
 const instantLabels={kill:['💀','KO ficticio','derrota de broma a'],hug:['🤗','Abrazo virtual','envía un abrazo virtual a'],kiss:['💜','Beso virtual','envía un beso virtual a'],slap:['✋','Bofetada de broma','lanza una bofetada ficticia a'],ship:['💞','Ship ficticio','imagina una pareja ficticia con']};
 class SocialCenter{
- constructor(store,clock=Date.now){this.store=store;this.clock=clock;this.pending=new ExpiringCache(10*60000,3000);this.limit=new ExpiringCache(15000,3000);this.incoming=new ExpiringCache(60000,5000);this.pairs=new ExpiringCache(10*60000,5000);this.instantSender=new ExpiringCache(10000,5000);this.instantTarget=new ExpiringCache(20000,5000);}
+ constructor(store,clock=Date.now){this.store=store;this.family=createSocialFamily(store);this.clock=clock;this.pending=new ExpiringCache(10*60000,3000);this.limit=new ExpiringCache(15000,3000);this.incoming=new ExpiringCache(60000,5000);this.pairs=new ExpiringCache(10*60000,5000);this.instantSender=new ExpiringCache(10000,5000);this.instantTarget=new ExpiringCache(20000,5000);}
  enabled(g){if(!this.store.guild(g).socialEnabled)throw new UserError('Social Center está desactivado en este servidor. El dueño puede activarlo con >socialconfig on o desde el panel.');}
- optedOut(g,u){return this.store.guild(g).socialOptOut?.[u]===true;}
+ preferences(g){return g ? this.store.guild(g).socialOptOut : this.store.data?.socialDmOptOut;}
+ optedOut(g,u){return this.preferences(g)?.[u]===true;}
  preference(g,u,mode){
-  if(mode==='status')return this.optedOut(g,u)?'No recibes interacciones sociales.':'Puedes recibir interacciones sociales.';
+  const scope=g?'en este servidor':'en el chat privado con Timmy';
+  if(mode==='status')return this.optedOut(g,u)?`Tus interacciones sociales están desactivadas ${scope}.`:`Tus interacciones sociales están activas ${scope}.`;
   if(!['off','on'].includes(mode))throw new UserError('Usa on, off o status.');
-  const preferences={...this.store.guild(g).socialOptOut};
+  const previous=this.preferences(g),preferences={...previous};
   if(mode==='off')preferences[u]=true;else delete preferences[u];
-  this.store.patchGuild(g,{socialOptOut:preferences});
-  return mode==='off'?'Interacciones sociales desactivadas para ti.':'Interacciones sociales activadas para ti.';
+  if(g)this.store.patchGuild(g,{socialOptOut:preferences});
+  else{
+   this.store.data.socialDmOptOut=preferences;
+   try{this.store.save();}
+   catch(error){
+    if(previous===undefined)delete this.store.data.socialDmOptOut;
+    else this.store.data.socialDmOptOut=previous;
+    throw error;
+   }
+  }
+  return mode==='off'?`Interacciones sociales desactivadas ${scope}.`:`Interacciones sociales activadas ${scope}.`;
  }
  instant(g,from,to,verb){
-  this.enabled(g);
   if(!Object.hasOwn(instantLabels,verb))throw new UserError('Esta interacción requiere una solicitud.');
+  if(!ANIME_INTERACTIONS.includes(verb)){
+   if(!g)throw new UserError('Usa esta interacción en un servidor.');
+   this.enabled(g);
+  }
   if(from===to)throw new UserError('No puedes mencionarte a ti mismo.');
   if(this.optedOut(g,from)||this.optedOut(g,to))throw new UserError('Esta interacción no está disponible con esos miembros.');
-  if(this.instantSender.get(g+':'+from))throw new UserError('Espera 10 segundos entre interacciones.');
-  if(this.instantTarget.get(g+':'+to))throw new UserError('Espera antes de interactuar con esa persona nuevamente.');
+  const senderKey=(g||'dm')+':'+from;
+  const targetKey=g ? g+':'+to : senderKey+':'+to;
+  if(this.instantSender.get(senderKey))throw new UserError('Espera 10 segundos entre interacciones.');
+  if(this.instantTarget.get(targetKey))throw new UserError('Espera antes de interactuar con esa persona nuevamente.');
   const [emoji,title,action]=instantLabels[verb];
-  const card=new EmbedBuilder().setColor(0xb8a5ff).setTitle(emoji+' '+title).setDescription('<@'+from+'> '+action+' <@'+to+'>.').setFooter({text:'Timmy Max · Interacción ficticia · /socialprivacy off'});
-  this.instantSender.set(g+':'+from,true);this.instantTarget.set(g+':'+to,true);
-  const gif=require('./social-gifs').attachment(verb);
+  const card=new EmbedBuilder().setColor(0xb8a5ff).setTitle(emoji+' '+title).setDescription('<@'+from+'> '+action+' <@'+to+'>.').setFooter({text:'Timmy Max · Interacción ficticia · /socialprivacy'});
+  this.instantSender.set(senderKey,true);this.instantTarget.set(targetKey,true);
+  const gif=attachment(verb);
   if(gif)card.setImage('attachment://'+gif.name);
   return {embeds:[card],...(gif?{files:[gif]}:{}),allowedMentions:{parse:[]}};
+ }
+ async animeInteraction(g,from,to,verb){
+  const payload=this.instant(g,from,to,verb);
+  const media=await animeGif(verb);
+  if(this.optedOut(g,from)||this.optedOut(g,to))throw new UserError('Esta interacción no está disponible con esos miembros.');
+  if(media){
+   payload.embeds[0].setImage('attachment://'+media.attachment.name).setFooter({text:media.credit+' · /socialprivacy'});
+   payload.files=[media.attachment];
+  }
+  return payload;
  }
  pair(g,u){return this.store.guild(g).socialMarriages?.[u]||null;}
  request(g,from,to,verb,channel=null){
@@ -44,6 +73,7 @@ class SocialCenter{
   if(until&&until>this.clock())throw new UserError('Espera '+Math.ceil((until-this.clock())/1000)+' segundos antes de otra solicitud.');
   if(this.incoming.get(g+':'+to))throw new UserError('Esta persona recibió una solicitud recientemente. Intenta más tarde.');
   if(verb==='marry'&&(this.pair(g,from)||this.pair(g,to)))throw new UserError('Ya existe un matrimonio virtual.');
+  if(verb==='adopt')this.family.validateAdoption(g,from,to);
   const id=randomUUID().slice(0,12);this.pending.set(g+':'+id,{from,to,verb,channel});this.pairs.set(pair,id);this.limit.set(g+':'+from,this.clock()+15000);this.incoming.set(g+':'+to,true);return id;
  }
  lookup(g,u,id){
@@ -55,14 +85,16 @@ class SocialCenter{
  respond(g,u,id,accept){
   const p=this.lookup(g,u,id);
   if(accept&&p.verb==='marry'){if(this.pair(g,p.from)||this.pair(g,p.to))throw new UserError('Uno ya tiene matrimonio virtual.');const pairs={...this.store.guild(g).socialMarriages,[p.from]:p.to,[p.to]:p.from};this.store.patchGuild(g,{socialMarriages:pairs});}
+  if(accept&&p.verb==='adopt')this.family.adopt(g,p.from,p.to);
   this.cancel(g,id);return accept?p:null;
  }
  invitation(g,id,verb,sender,server){
   const [emoji,label]=labels[verb];
   const row=new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:social:'+g+':'+id+':yes').setLabel('Aceptar y mostrar').setStyle(ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:social:'+g+':'+id+':no').setLabel('Rechazar').setStyle(ButtonStyle.Secondary));
-  return {content:'Solicitud privada de '+sender+' en '+server+'. Si aceptas, Timmy podrá mostrar el resultado en el canal original. Rechazar es privado. Caduca en 10 minutos.',embeds:[new EmbedBuilder().setColor(0xb8a5ff).setTitle(emoji+' '+label).setDescription('Tú decides si quieres participar.')],components:[row],allowedMentions:{parse:[]}};
+  const description=verb==='marry'||verb==='adopt'?'Al aceptar, el vínculo aparecerá en `/familia` en ese servidor.':'Tú decides si quieres participar.';
+  return {content:'Solicitud privada de '+sender+' en '+server+'. Si aceptas, Timmy podrá mostrar el resultado en el canal original. Rechazar es privado. Caduca en 10 minutos.',embeds:[new EmbedBuilder().setColor(0xb8a5ff).setTitle(emoji+' '+label).setDescription(description)],components:[row],allowedMentions:{parse:[]}};
  }
- async complete(guild,user,id,accept){
+ async complete(guild,user,id,accept,{publish=true}={}){
   const p=this.lookup(guild.id,user,id);
   // Revalidate both members before accepting. No publication to another guild/channel.
   const target=await guild.members.fetch({user,force:true}).catch(()=>null);
@@ -72,17 +104,20 @@ class SocialCenter{
   if(!result)return 'Solicitud rechazada en privado.';
   const [emoji,label,description]=labels[result.verb];
   let published=false;
-  if(result.channel&&guild.channels?.fetch){
+  if(publish&&result.channel&&guild.channels?.fetch){
     try{
       const ch=await guild.channels.fetch(result.channel),me=await guild.members.fetchMe({force:true});
       if(ch?.guild?.id===guild.id&&ch.isTextBased()&&ch.permissionsFor(target)?.has(P.ViewChannel)&&ch.permissionsFor(sender)?.has(P.ViewChannel)&&ch.permissionsFor(me)?.has([P.ViewChannel,P.SendMessages,P.EmbedLinks])){
-        const embed=new EmbedBuilder().setColor(0xb8a5ff).setTitle(emoji+' '+label).setDescription('<@'+result.from+'> y <@'+result.to+'> '+description+'.').setFooter({text:'Timmy Max · Social Center'});
+        const message=result.verb==='adopt'?`<@${result.to}> se unió a la familia virtual de <@${result.from}>.`:
+          `<@${result.from}> y <@${result.to}> ${description}.`;
+        const embed=new EmbedBuilder().setColor(0xb8a5ff).setTitle(emoji+' '+label).setDescription(message).setFooter({text:'Timmy Max · Social Center'});
         await ch.send({embeds:[embed],allowedMentions:{parse:[]}});published=true;
       }
     }catch{}
   }
-  await sender.user.send({content:'Tu solicitud de '+label+' fue aceptada.'+(published?'':' El resultado quedó en privado.'),allowedMentions:{parse:[]}}).catch(()=>{});
-  return published?'Interacción aceptada. Timmy mostró el resultado en el canal original.':'Interacción aceptada en privado. No se pudo publicar en el canal original.';
+  const familyNote=result.verb==='marry'||result.verb==='adopt'?' El vínculo aparece en `/familia`.':'';
+  await sender.user.send({content:'Tu solicitud de '+label+' fue aceptada.'+familyNote,allowedMentions:{parse:[]}}).catch(()=>{});
+  return published?'Interacción aceptada. Timmy mostró el resultado en el canal original.':'Interacción aceptada en privado.'+familyNote;
  }
  async handle(i,client){
   if(!i.isButton()||!i.customId?.startsWith('tm:social:'))return false;
@@ -97,4 +132,4 @@ class SocialCenter{
  }
  divorce(g,u){const p=this.pair(g,u);if(!p)throw new UserError('No tienes matrimonio virtual.');const pairs={...this.store.guild(g).socialMarriages};delete pairs[u];if(pairs[p]===u)delete pairs[p];this.store.patchGuild(g,{socialMarriages:pairs});}
 }
-module.exports={SocialCenter};
+module.exports={SocialCenter,ANIME_INTERACTIONS};
