@@ -2,6 +2,8 @@
 
 Timmy recibe a tus miembros, celebra sus niveles y agradece cada boost. También responde preguntas con las reglas y los permisos de tu servidor. Incluye música, tickets y un editor de embeds.
 
+Con Timmy Voice AI puedes hablar con el bot usando la voz **Echo** en canales autorizados. Entra al canal, usa `/voice join` y pulsa **Activar Timmy** en el aviso. El creador habilita los servidores y canales en **Timmy Voice Control**. [Configuración, consentimiento y límites](docs/VOICE_AI.md)
+
 ## Sorteos y eventos con Timmy
 
 Un dueño o administrador puede escribir `@Timmy Max créame un giveaway en #giveaway de 5 horas, premio: 5k Robux, ganadores: 2 y anúncialo en #evento`. Selecciona los canales reales al escribir. Timmy muestra ambos destinos antes de **Publicar**. También entiende minutos y días.
