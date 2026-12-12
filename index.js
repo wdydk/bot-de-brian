@@ -41,6 +41,7 @@ const { Protection } = require('./src/protection');
 const { communitySetup } = require('./src/community-setup');
 const { topicOf, communityAnswer, accessLabel } = require('./src/community-help');
 const { installSetup } = require('./src/setup');
+const { validatePrefix } = require('./src/setup-prefix');
 const {nativeParams,nativeArgs}=require('./src/native-slash');
 const mediaTools=require('./src/media-center');
 const { TikTokDownloads } = require('./src/tiktok');
@@ -965,8 +966,7 @@ function buildBot({ store, client, ai } = {}) {
         store.patchGuild(ctx.guild.id, { djRole }); await ctx.reply('Configuración guardada.');
     });
     add('prefix', 'Cambia el prefijo del servidor', '>prefix <prefijo>', optConfig(), async (ctx, args) => {
-        const p = args[0];
-        if (!p || args.length !== 1 || p.length > 3 || (p !== '>' && /[\s<>@/]/.test(p))) throw new UserError('Usa un prefijo de 1 a 3 caracteres sin espacios, /, <, > o @. Para restaurar el prefijo predeterminado, usa >prefix >.');
+        const p = validatePrefix(args.length === 1 ? args[0] : undefined);
         store.patchGuild(ctx.guild.id, { prefix:p }); await ctx.reply(`Prefijo guardado: ${p}`);
     });
     for (const [name, key] of [['snipeconfig', 'snipe'], ['automod', 'automod'], ['aiconfig', 'ai']]) {
