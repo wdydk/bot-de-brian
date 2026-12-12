@@ -24,6 +24,15 @@ const hints = {
     greroll:'elegir otro ganador sorteo repetir', gend:'terminar finalizar cerrar sorteo',
     robloxlink:'vincular vinculo enlazar cuenta roblox verificar',
     translate:'traducir traduzco traduccion idioma', profile:'perfil competitivo tsb roblox',
+    hug:'abrazo abrazar abrazame virtual privado dm',
+    kiss:'beso besar besame virtual privado dm',
+    slap:'bofetada cachetada palmada golpecito broma anime privado dm',
+    familia:'familia familiar relacion padres padre madre hijos hijo hija pareja adopcion veo consultar mostrar',
+    adopt:'adoptar adopcion invitar hijo hija familia',
+    unadopt:'desadoptar quitar terminar retirar cancelar eliminar elimino adopcion hijo hija padre madre familia',
+    marry:'casar caso casarme matrimonio boda pareja',
+    divorce:'divorcio divorciarme divorciar terminar matrimonio pareja',
+    socialprivacy:'privacidad interacciones sociales desactivar desactivo activar bloquear dejo recibir abrazos besos bofetadas',
     'tsb torneo':'torneos torneo copa bracket eliminacion inscripcion inscribir crear iniciar campeonato competitivo',
     'tsb top':'veo consultar tabla ranking clasificacion puestos posiciones top tsb',
     'tsb swap':'cambio cambiar intercambio intercambiar mover puesto puestos posicion posiciones top ganar gano 10 0 marcador',
@@ -36,6 +45,10 @@ const examples = {
     ask:'>ask ¿Cómo uso gif?', support:'>support ¿Qué comando convierte un video a GIF?',
     cumple:'>cumple 17/05', gif:'>gif normal 3', color:'>color #b8a5ff', dado:'>dado 20'
 };
+const instantSocialSteps = [
+    'En un servidor, elige usuario o pega una mención o ID en id. En un mensaje directo con Timmy, puedes omitir el destinatario para interactuar con él.',
+    'El resultado ficticio se muestra de inmediato en el chat donde usaste el comando.'
+];
 const steps = {
     help: ['Escribe el nombre de un comando o una categoría para ver sus opciones.'],
     play: ['Entra a un canal de voz. Escribe el título y el artista, o pega un enlace de Audius o Spotify.'],
@@ -54,7 +67,16 @@ const steps = {
     ticketdesign: ['Edita el borrador y guárdalo. Después, vuelve a publicar el panel desde su canal para aplicar el diseño.'],
     welcome: ['Elige la acción Configurar y un canal. Compara los diseños y guarda el mensaje desde la vista previa.'],
     goodbye: ['Elige la acción Configurar y un canal. Compara los diseños y guarda el mensaje desde la vista previa.'],
-    giveaway: ['Indica el canal, el premio, la duración y cuántas personas ganarán. Revisa el borrador antes de publicarlo.']
+    giveaway: ['Indica el canal, el premio, la duración y cuántas personas ganarán. Revisa el borrador antes de publicarlo.'],
+    hug: instantSocialSteps,
+    kiss: instantSocialSteps,
+    slap: instantSocialSteps,
+    socialprivacy: ['Elige Desactivar o Activar. El ajuste se guarda por separado para cada servidor y para tu chat directo con Timmy.'],
+    familia: ['Consulta tu pareja, padres e hijos virtuales del servidor. Elige usuario para ver la familia de otro miembro.'],
+    marry: ['Elige a una persona del servidor. Podrá aceptar o rechazar la invitación en un mensaje directo.'],
+    adopt: ['Elige a una persona del servidor. La adopción virtual se registra cuando acepta la invitación privada.'],
+    unadopt: ['Pega una mención o ID en usuario. Cualquiera de las dos personas puede retirar esa adopción.'],
+    divorce: ['Úsalo en el servidor donde estás casado virtualmente para terminar el matrimonio.']
 };
 const tsbDescriptions = {
     torneo:'Tablero PNG de 2 a 15 jugadores con avatar Discord, premio y eliminación directa. Necesitas perfil Roblox verificado. El equipo autorizado registra partidas con match y ganador; marcador opcional.',

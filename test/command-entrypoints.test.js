@@ -14,6 +14,7 @@ const { toneBuffer } = require('../src/music');
 const { TikTokDownloads } = require('../src/tiktok');
 
 const G='110000000000000001', OWNER='210000000000000001', OTHER='210000000000000002', BOT='210000000000000003';
+const CHILD='210000000000000004', DM='310000000000000005';
 const CHANNEL='310000000000000001', CATEGORY='310000000000000002', VOICE='310000000000000003', ROLE='410000000000000001';
 const SPOTIFY='https://open.spotify.com/intl-es/track/5DdWTn9Snp801vg4bm0EXP?si=prueba';
 const TIKTOK='https://www.tiktok.com/@timmy/video/7234567890123456789';
@@ -53,7 +54,7 @@ function fixture(t) {
         if(url==='https://friends.roblox.com/v1/users/42/friends/count')return Response.json({count:3});
         throw Error('Unexpected HTTP request in command test');
     });
-    const guild={id:G,ownerId:OWNER,name:'Servidor de prueba',memberCount:3,iconURL:()=>null,fetch:async()=>guild};
+    const guild={id:G,ownerId:OWNER,name:'Servidor de prueba',memberCount:4,iconURL:()=>null,fetch:async()=>guild};
     const client=Object.assign(new EventEmitter(),{
         user:{id:BOT}, ws:{ping:12}, guilds:{cache:new Collection([[G,guild]]),fetch:async()=>guild},
         application:{fetch:async()=>({owner:{id:OWNER}})},fetchInvite:async()=>({guild}),destroy:noop
@@ -77,6 +78,7 @@ function fixture(t) {
     }
     const owner=member(OWNER,100,true), bot=member(BOT,90,true);
     member(OTHER,1,false);
+    member(CHILD,2,false);
     client.users={fetch:async id=>members.get(id).user};
     guild.members={me:bot,fetchMe:async()=>bot,fetch:async value=>members.get(value?.user||value),ban:noop};
     guild.presences={cache:new Collection([[OWNER,{activities:[{name:'Spotify',type:ActivityType.Listening,details:'Tono',state:'Prueba'}]}]])};
@@ -182,8 +184,69 @@ function fixture(t) {
         return [...replies];
     }
     async function mediaMessage(content,{reference=false}={}){now+=45000;replies.length=0;const files=new Collection([[attachment.id,attachment]]);await client.listeners('messageCreate')[0]({guild,channel:text,member:owner,author:owner.user,content,attachments:reference?new Collection():files,...(reference?{reference:{messageId:'510000000000000009'},fetchReference:async()=>({channelId:CHANNEL,attachments:files})}:{})});return [...replies];}
-    return {app,store,invoke,publishDraw,deletedAndEditedMessages,nativeCall,member,messages,mediaMessage};
+    const dm={guild:null,guildId:null,channel:{id:DM,type:ChannelType.DM,send},channelId:DM,member:null};
+    async function dmMessage(content,who=OWNER){
+        now+=45000;replies.length=0;
+        await client.listeners('messageCreate')[0]({...dm,author:members.get(who).user,content,attachments:new Collection()});
+        return [...replies];
+    }
+    return {app,store,invoke,publishDraw,deletedAndEditedMessages,nativeCall,member,messages,mediaMessage,dm,dmMessage};
 }
+
+test('hug, kiss y slap funcionan sin activar Social Center y conservan las preferencias del DM', async t => {
+    const {app,store,nativeCall,dm,dmMessage}=fixture(t);
+    const contexts=new Map(app.slashDefinitions().map(definition=>[definition.name,definition.contexts]));
+    for (const name of ['hug','kiss','slap','socialprivacy']) assert.deepEqual(contexts.get(name),[0,1]);
+    assert.deepEqual(contexts.get('familia'),[0]);
+    assert.equal(Boolean(store.guild(G).socialEnabled),false);
+    const card = (replies, name, target) => {
+        assert.equal(replies.length,1);
+        const [reply]=replies;
+        assert.match(reply.embeds[0].description,new RegExp(`<@${target}>`));
+        assert.equal(reply.embeds[0].image.url,`attachment://timmy-${name}.gif`);
+        assert.equal(reply.files[0].name,`timmy-${name}.gif`);
+        assert.deepEqual(reply.allowedMentions.parse,[]);
+    };
+    const callDm=(name,values,who=OWNER)=>nativeCall(name,values,who,null,null,null,dm);
+    card(await nativeCall('hug',{usuario:OTHER}),'hug',OTHER);
+    card(await callDm('kiss',{id:OTHER}),'kiss',OTHER);
+    card(await callDm('slap',{}),'slap',BOT);
+    card(await dmMessage('>hug'),'hug',BOT);
+    const [ambiguous]=await callDm('kiss',{usuario:OTHER,id:CHILD});
+    assert.match(ambiguous.content,/Elige un usuario o escribe un ID/);
+    await callDm('socialprivacy',{estado:'off'},OTHER);
+    const [blocked]=await callDm('kiss',{usuario:OTHER});
+    assert.match(blocked.content,/no está disponible/);
+    card(await nativeCall('kiss',{usuario:OTHER}),'kiss',OTHER);
+});
+
+test('las invitaciones de matrimonio y adopción actualizan el perfil tras la aceptación', async t => {
+    const {store,nativeCall,dm}=fixture(t);
+    store.guild(G).socialEnabled=true;
+    const invite = async (name, user) => (await nativeCall(name,{usuario:user}))
+        .find(reply=>reply.components?.length).components[0].components[0].custom_id;
+    const accept = (customId, who) => nativeCall(null,{},who,null,null,null,{
+        ...dm,customId,message:{author:{id:BOT}},isButton:()=>true,isChatInputCommand:()=>false,
+        async deferUpdate(){this.deferred=true;}
+    });
+    await accept(await invite('marry',OTHER),OTHER);
+    const adoption=await invite('adopt',CHILD);
+    const [wrongRecipient]=await accept(adoption,OTHER);
+    assert.match(wrongRecipient.content,/❌/);
+    const fields = async (usuario, who=OWNER) => {
+        const [reply]=await nativeCall('familia',usuario?{usuario}:{},who);
+        assert.deepEqual(reply.allowedMentions.parse,[]);
+        return Object.fromEntries(reply.embeds[0].fields.map(field=>[field.name,field.value]));
+    };
+    assert.deepEqual(await fields(),{'Pareja virtual':`<@${OTHER}>`,'Padres virtuales':'—','Hijos virtuales':'—'});
+    const accepted=await accept(adoption,CHILD);
+    assert.ok(accepted.some(reply=>reply.embeds?.[0].description.includes('se unió a la familia virtual')));
+    assert.equal((await fields(OWNER,OTHER))['Hijos virtuales'],`<@${CHILD}>`);
+    assert.equal((await fields(CHILD))['Padres virtuales'],`<@${OWNER}>`);
+    const [removed]=await nativeCall('unadopt',{usuario:OWNER},CHILD);
+    assert.match(removed.content,/Vínculo de adopción retirado/);
+    assert.equal((await fields())['Hijos virtuales'],'—');
+});
 
 test('a single shared link reaches the play handler once in the music channel', async t => {
     const {app,invoke,store}=fixture(t);
@@ -282,7 +345,7 @@ const inputs={
     cumple:['31/12'],giveaway:[CHANNEL,'5 horas','premio','1'],staffconfig:['list'],
     evento:['Copa de prueba',eventStart,eventEnd,'Roblox TSB'],
     customcmd:['text saludo Hola'],dado:['6'],'8ball':['¿Jugamos?'],vc:['limit 3'],socialconfig:['on'],
-    hug:[OTHER],kiss:[OTHER],slap:[OTHER],ship:[OTHER],marry:[OTHER],socialprivacy:['status'],
+    hug:[OTHER],kiss:[OTHER],slap:[OTHER],ship:[OTHER],marry:[OTHER],adopt:[CHILD],unadopt:[CHILD],socialprivacy:['status'],
     roblox:['42'],translate:['es','hello'],support:['Cómo uso play'],recuerda:['lista'],
     welcome:['list'],goodbye:['list'],embed:['{embed}$v{title: Prueba}'],embedai:[CHANNEL+' Haz un anuncio'],ticketdesign:['reset'],
     ticketstyle:['buttons'],ticketoption:['list'],reactionrole:[],autorole:['off'],logs:['off'],djrole:['off'],prefix:['>'],
@@ -330,6 +393,11 @@ for(const surface of ['prefix','slash']){
                 if(name==='marry'){
                     const invitation=out.find(p=>p.components?.length);
                     values.socialreply=['aceptar '+invitation.components[0].components[0].custom_id.split(':')[3]];
+                }
+                if(name==='adopt'){
+                    const invitation=out.find(p=>p.components?.length);
+                    const id=invitation.components[0].components[0].custom_id.split(':')[3];
+                    await invoke('prefix','socialreply',app.commands.get('socialreply'),['aceptar '+id],undefined,CHILD);
                 }
                 if(name==='reactionrole'){
                     assert.ok(out.at(-1).components.length>=2);

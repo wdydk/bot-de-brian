@@ -68,14 +68,14 @@ test('Bri extreme spelling matches requested example and changes every ordinary 
  assert.equal(transform('123 😂 .'), '123 😂 .');
 });
 test('social GIFs are locally bundled and have valid headers and trailer',()=>{
- for(const verb of ['kiss','slap','kill']){
+ for(const verb of ['hug','kiss','slap','kill']){
   const gif=attachment(verb);
   assert.equal(gif.name,'timmy-'+verb+'.gif');
   assert.match(gif.attachment.subarray(0,6).toString(),/^GIF8[79]a$/);
   assert.equal(gif.attachment.at(-1),0x3b);
   assert.ok(gif.attachment.includes(Buffer.from('NETSCAPE2.0')));
  }
- assert.equal(attachment('hug'),null);
+ assert.equal(attachment('ship'),null);
 });
 
 test('Bri chooses explicit member before reply, otherwise reply author or self',async()=>{
