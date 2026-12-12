@@ -40,10 +40,8 @@ const button = (ctx, action, label, style = ButtonStyle.Secondary) =>
 const channelName = id => id ? '<#' + id + '>' : 'sin configurar';
 const roleName = id => id ? '<@&' + id + '>' : 'sin configurar';
 const greetingChannels = (cfg, kind) => greetings(cfg, kind).map(entry => channelName(entry.channelId)).join(', ') || 'sin configurar';
-const markers = { ready: '🟢', pending: '🟠', off: '⚪', info: '🔹' };
-const line = (label, detail, state) => `${markers[state]} **${label}** · ${detail}`;
-const toggleLine = (label, enabled, detail = 'Activo') => line(label, enabled ? detail : 'Desactivado', enabled ? 'ready' : 'off');
-const group = (name, lines) => ({ name, value: lines.join('\n'), inline: false });
+const line = (label, detail, state) => `${state === 'ready' ? '✅' : '○'} **${label}** ${detail}`;
+const toggleLine = (label, enabled, on = 'activo', off = 'desactivado') => line(label, enabled ? on : off, enabled ? 'ready' : 'off');
 const countChannels = count => count === 1 ? '1 canal' : `${count} canales`;
 
 function ticketStatus(cfg) {
@@ -57,41 +55,37 @@ function verificationStatus(cfg) {
     const v = cfg.verification;
     if (!v.enabled) return ['Desactivada', 'off'];
     return v.channelId && v.categoryId && v.roleId && v.messageId && v.nonce
-        ? ['Panel publicado', 'ready'] : ['Revisar panel, categoría y rol', 'pending'];
+        ? ['Panel publicado', 'ready'] : ['Incompleta', 'pending'];
 }
 
 function setupOverview(cfg) {
     const greetingLine = (label, kind) => {
         const count = greetings(cfg, kind).length;
-        return count ? line(label, countChannels(count), 'ready') : line(label, 'Sin configurar', 'pending');
+        return count ? line(label, countChannels(count), 'ready') : line(label, 'sin configurar', 'pending');
     };
     const locked = Object.keys(cfg.locks).length;
     const staffMode = policyOf(cfg).mode;
-    const staff = { audit: 'Solo avisos', enforce: 'Sanciones activas' };
+    const staff = { audit: 'solo avisos', enforce: 'sanciones activas' };
+    const [ticketDetail, ticketState] = ticketStatus(cfg);
+    const [verificationDetail, verificationState] = verificationStatus(cfg);
     return [
-        group('Seguridad y registros', [
-            line('Moderación', cfg.bansEnabled ? 'Baneos habilitados' : 'Baneos desactivados', cfg.bansEnabled ? 'ready' : 'off'),
-            toggleLine('Antispam', cfg.automod),
-            line('Registros', cfg.logChannel ? channelName(cfg.logChannel) : 'Falta elegir canal', cfg.logChannel ? 'ready' : 'pending'),
-            cfg.protection.enabled && !cfg.logChannel ? line('Protección', 'Requiere canal de registros', 'pending') : toggleLine('Protección', cfg.protection.enabled),
-            toggleLine('Snipe', cfg.snipe),
-            line('Lockdown', locked ? countChannels(locked) + (locked === 1 ? ' bloqueado' : ' bloqueados') : 'Sin bloqueos', locked ? 'ready' : 'info'),
-            line('Jerarquía de staff', staff[staffMode] || 'Desactivada', staff[staffMode] ? 'ready' : 'off')
-        ]),
-        group('Comunidad', [
-            greetingLine('Bienvenidas', 'welcome'),
-            greetingLine('Despedidas', 'goodbye'),
-            line('Autorrol', cfg.autorole ? roleName(cfg.autorole) : 'Sin rol asignado', cfg.autorole ? 'ready' : 'pending'),
-            toggleLine('Niveles', cfg.levels.enabled),
-            cfg.boosts.enabled && !cfg.boosts.channelId ? line('Boosts', 'Falta elegir canal', 'pending') : toggleLine('Boosts', cfg.boosts.enabled),
-            line('Verificación', ...verificationStatus(cfg))
-        ]),
-        group('Soporte y herramientas', [
-            line('Tickets', ...ticketStatus(cfg)),
-            toggleLine('Asistente', cfg.ai, 'Habilitado'),
-            toggleLine('TSB Competitive', tsbState(cfg).enabled),
-            line('Server Pro', `${(cfg.serverBackups || []).length}/3 copias guardadas`, 'info')
-        ])
+        toggleLine('TSB Competitive', tsbState(cfg).enabled),
+        line('Moderación', cfg.bansEnabled ? 'baneos habilitados' : 'baneos desactivados', cfg.bansEnabled ? 'ready' : 'off'),
+        line('Verificación', verificationDetail.toLowerCase(), verificationState),
+        toggleLine('Snipe', cfg.snipe),
+        line('Lockdown', locked ? countChannels(locked) + (locked === 1 ? ' bloqueado' : ' bloqueados') : 'sin bloqueos', locked ? 'ready' : 'info'),
+        cfg.protection.enabled && !cfg.logChannel ? line('Protección', 'faltan registros', 'pending') : toggleLine('Protección', cfg.protection.enabled, 'activa', 'desactivada'),
+        line('Registros', cfg.logChannel ? 'configurados' : 'sin configurar', cfg.logChannel ? 'ready' : 'pending'),
+        line('Tickets', ticketDetail.toLowerCase(), ticketState),
+        line('Jerarquía de staff', staff[staffMode] || 'desactivada', staff[staffMode] ? 'ready' : 'off'),
+        toggleLine('Asistente', cfg.ai, 'habilitado'),
+        toggleLine('Antispam', cfg.automod),
+        line('Autorrol', cfg.autorole ? 'configurado' : 'sin asignar', cfg.autorole ? 'ready' : 'pending'),
+        toggleLine('Niveles', cfg.levels.enabled),
+        greetingLine('Bienvenidas', 'welcome'),
+        greetingLine('Despedidas', 'goodbye'),
+        cfg.boosts.enabled && !cfg.boosts.channelId ? line('Boosts', 'falta canal', 'pending') : toggleLine('Boosts', cfg.boosts.enabled),
+        line('Server Pro', 'disponible', 'ready')
     ];
 }
 
@@ -125,18 +119,18 @@ function switchButton(ctx, cfg, name) {
 }
 
 function setupPage(ctx, cfg, page = 'home', notice = '') {
-    const card = new EmbedBuilder().setColor(0x5abfa9).setAuthor({ name: 'Timmy Max · Configuración' });
+    const card = new EmbedBuilder().setColor(0x7188ef);
+    if (page !== 'home') card.setAuthor({ name: 'Timmy Max · Configuración' });
     const rows = [];
     const close = button(ctx, 'close', 'Cerrar');
     if (page === 'home') {
-        card.setTitle(ctx.guild.name)
-            .setDescription('Selecciona un módulo para revisar su estado y editar sus ajustes.')
-            .addFields(setupOverview(cfg))
-            .setFooter({ text: 'Prefijo: ' + cfg.prefix + ' · Panel privado' });
+        card.setTitle('Ajustes de Timmy')
+            .setDescription(['────────────────────', ...setupOverview(cfg)].join('\n'))
+            .setFooter({ text: 'Prefijo ' + cfg.prefix + ' · Español' });
         rows.push(row(new StringSelectMenuBuilder().setCustomId(idFor(ctx, 'section'))
             .setPlaceholder('Elige una función').addOptions(sections)));
-        rows.push(row(button(ctx, 'quick-start', 'Inicio rápido', ButtonStyle.Primary), button(ctx, 'designs', 'Diseños de embeds'),
-            button(ctx, 'prefix', 'Prefijo'), close));
+        rows.push(row(button(ctx, 'quick-start', 'Inicio rápido', ButtonStyle.Primary), button(ctx, 'designs', 'Embeds'),
+            button(ctx, 'prefix', 'Prefijo')));
     } else if (page === 'quick-start') {
         const welcomeCount = greetings(cfg, 'welcome').length;
         card.setTitle('Inicio rápido').setDescription('Prepara los registros, el soporte y el mensaje que reciben los nuevos miembros.').addFields(
