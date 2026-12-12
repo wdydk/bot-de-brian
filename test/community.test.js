@@ -485,7 +485,7 @@ test('setup muestra distintas familias de embeds y guarda solo después de confi
     const h = harness(t);
     const cfg = h.store.guild(ids.guild);
     const root = (await pressSetup(h, h.owner, null)).payload;
-    const hub = (await pressSetup(h, h.owner, setupControl(root, 'Diseños de embeds'))).payload;
+    const hub = (await pressSetup(h, h.owner, setupControl(root, 'Embeds'))).payload;
     const types = setupControl(hub, 'Tipo de mensaje');
     assert.equal(types.options.length, 10);
     const open = async type => (await pressSetup(h, h.owner, types, ['design:' + type])).payload;
@@ -578,11 +578,13 @@ test('setup resume el servidor y previsualiza mensajes guardados sin publicar ni
     });
     const root = (await pressSetup(h, h.owner, null)).payload;
     const overview = root.embeds[0].toJSON();
-    assert.equal(overview.title, h.guild.name);
-    assert.equal(overview.color, 0x5abfa9);
-    assert.ok(overview.fields.every(field => field.inline === false));
-    assert.match(overview.fields[1].value, /Bienvenidas\*\* · 2 canales/);
-    assert.match(overview.fields[2].value, /Tickets\*\* · Panel publicado/);
+    assert.equal(overview.title, 'Ajustes de Timmy');
+    assert.equal(overview.color, 0x7188ef);
+    assert.equal(overview.author, undefined);
+    assert.equal(overview.fields, undefined);
+    assert.match(overview.description, /^─+\n[✅○] /u);
+    assert.match(overview.description, /^✅ \*\*Bienvenidas\*\* 2 canales$/mu);
+    assert.match(overview.description, /^✅ \*\*Tickets\*\* panel publicado$/mu);
     const menu = setupControl(root, 'Elige una función');
     const messages = (await pressSetup(h, h.owner, menu, ['greetings'])).payload;
     const picker = setupControl(messages, 'Previsualizar un mensaje guardado');
@@ -620,10 +622,12 @@ test('setup ofrece inicio rápido, estados verificables y cambio de prefijo desd
     cfg.supportRole = ids.role;
     cfg.ticketPanelMessage = '510000000000000001';
     const home = (await pressSetup(h, h.owner, null)).payload;
-    const [security, community, tools] = home.embeds[0].toJSON().fields;
-    assert.match(security.value, /🟠 \*\*Protección\*\* · Requiere canal de registros/);
-    assert.match(community.value, /🟠 \*\*Verificación\*\* · Revisar panel, categoría y rol/);
-    assert.match(tools.value, /🟠 \*\*Tickets\*\* · Falta publicar/);
+    const { description } = home.embeds[0].toJSON();
+    assert.match(description, /^○ \*\*Protección\*\* faltan registros$/mu);
+    assert.match(description, /^○ \*\*Verificación\*\* incompleta$/mu);
+    assert.match(description, /^○ \*\*Tickets\*\* falta publicar$/mu);
+    assert.equal(home.components.length, 2);
+    assert.deepEqual(home.components[1].toJSON().components.map(control => control.label), ['Inicio rápido', 'Embeds', 'Prefijo']);
     const quick = (await pressSetup(h, h.owner, setupControl(home, 'Inicio rápido'))).payload;
     assert.match(quick.embeds[0].toJSON().title, /Inicio rápido/);
     const tickets = (await pressSetup(h, h.owner, setupControl(quick, 'Tickets'))).payload;
@@ -637,7 +641,7 @@ test('setup ofrece inicio rápido, estados verificables y cambio de prefijo desd
     const denied = await pressSetup(h, h.normal, preview.modal, [], h.guild, { prefix: '!' });
     assert.match(denied.payload.content, /pertenece a otra persona/);
     const saved = await pressSetup(h, h.owner, preview.modal, [], h.guild, { prefix: '!' });
-    assert.match(saved.payload.embeds[0].toJSON().footer.text, /Prefijo: !/);
+    assert.match(saved.payload.embeds[0].toJSON().footer.text, /Prefijo ! · Español/);
     assert.equal(new Store(h.dir).guild(ids.guild).prefix, '!');
 });
 
@@ -721,7 +725,7 @@ test('niveles se preparan al guardar, crean una vez los cinco roles y conservan 
     assert.equal(h.cfg.levels.enabled, false); assert.equal(h.created.length, 0);
     const saved = await h.click(who, page, 'Guardar');
     assert.match(saved.content, /guardada/);
-    assert.match(saved.embeds[0].toJSON().fields[1].value, /Niveles\*\* · Activo/);
+    assert.match(saved.embeds[0].toJSON().description, /^✅ \*\*Niveles\*\* activo$/mu);
     assert.ok(setupControl(saved, 'Elige una función'));
     const ranks = MILESTONES.map(m => h.guild.roles.cache.get(h.cfg.levelRoles[m.level]));
     assert.deepEqual(ranks.map(r => r.name), MILESTONES.map(m => roleName(m.level)));
