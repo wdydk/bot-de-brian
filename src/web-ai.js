@@ -6,12 +6,12 @@ const {publicCatalog, validateAnswer}=require('./command-catalog');
 const {helpEntries, answerQuestion}=require('./command-help');
 
 const adminDocumentation = {
-    setup: 'Abre la configuración del servidor según tus permisos.',
+    setup: 'Consulta el estado de los módulos y abre la sección que quieres configurar. En Mensajes y embeds puedes previsualizar bienvenidas y despedidas guardadas de forma privada.',
     staffconfig: 'La jerarquía interna la configura el dueño del servidor.',
     panel: 'Abre el panel privado del servidor según tus permisos.',
     ticketsetup: 'Requiere gestionar canales para configurar la categoría y el rol de soporte.',
     ticketpanel: 'El dueño o un administrador puede publicar el panel una vez configurados los tickets.',
-    embed: 'El dueño o un administrador puede preparar un borrador y editar su vista previa antes de pulsar Publicar.',
+    embed: 'El dueño o un administrador puede elegir un canal y un diseño de Anuncio, Evento o Reglas en la opción diseno de /embed. Campos y Enlaces permiten editar la vista previa antes de pulsar Publicar.',
     embedai: 'El dueño o un administrador puede generar un borrador de anuncio si la IA está activa. Revisa la vista previa antes de pulsar Publicar.',
     ticketdesign: 'El dueño o un administrador puede editar el diseño del panel antes de publicarlo.',
     ticketstyle: 'El dueño o un administrador puede elegir entre menú y botones.',

@@ -16,8 +16,9 @@ const hints = {
     nowplaying:'suena sonando actualmente escuchando cancion',
     ticket:'abrir abro ticket soporte ayuda privada', sorteos:'sorteos activos abiertos participar',
     ticketpanel:'publicar publico panel tickets', giveaway:'crear sorteo sortear premio',
-    embed:'crear editar mensaje enriquecido tarjeta embed embeds borrador vista previa publicar',
+    embed:'crear editar mensaje enriquecido tarjeta embed embeds borrador vista previa publicar diseño plantilla campos botones enlace',
     embedai:'generar redactar diseñar anuncio embed embeds inteligencia artificial ia borrador',
+    setup:'configurar configuración ajustes estado módulos vista previa comunidad servidor',
     ticketdesign:'personalizar editar diseño aspecto embed plantilla panel tickets',
     evento:'programar agenda agendar crear evento calendario discord aviso horario interesado',
     greroll:'elegir otro ganador sorteo repetir', gend:'terminar finalizar cerrar sorteo',
@@ -30,7 +31,8 @@ const hints = {
 };
 const examples = {
     play:'>play Blinding Lights The Weeknd', volume:'>volume 35', loop:'>loop song',
-    translate:'>translate en Hola, equipo', roblox:'>roblox 1', 'tsb swap':'>tsb swap 10-0'
+    translate:'>translate en Hola, equipo', roblox:'>roblox 1', 'tsb swap':'>tsb swap 10-0',
+    embed:'>embed #anuncios --diseno anuncio'
 };
 const tsbDescriptions = {
     torneo:'Tablero PNG de 2 a 15 jugadores con avatar Discord, premio y eliminación directa. Necesitas perfil Roblox verificado. El equipo autorizado registra partidas con match y ganador; marcador opcional.',

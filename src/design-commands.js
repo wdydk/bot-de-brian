@@ -7,6 +7,7 @@ const {working}=require('./work-cards');
 const {clean}=require('./admin-conversation');
 const finderTools=require('./emoji-finder');
 const { parseTemplate, validateTemplate, renderTemplate, greetings, saveGreetings, DEFAULT_TEMPLATE } = require('./templates');
+const { embedPresets } = require('./embed-presets');
 function take(text) { const m = /^\s*(\S+)(?:\s+([\s\S]*))?$/.exec(text || ''); return [m?.[1] || '', m?.[2] || '']; }
 function raw(ctx,args) { return ctx.rawArgs ?? args.join(' '); }
 function embedRequest(text,options={}){
@@ -67,10 +68,21 @@ function installDesignCommands({add,store,studio,ai,tickets,getChannel,optConfig
         return openGreeting(ctx,kind,ch.id,'',text);
     });
     const opts={...optConfig(),category:'Diseño',adminOnly:true,raw:true};
-    add('embed','Crea un borrador con editor y publicación','>embed [#canal] [plantilla]',{...opts,aliases:['ce'],params:[{type:3,name:'opciones',description:'Canal opcional y plantilla {embed}$v{description: texto}',required:false}]},async(ctx,args)=>{
+    add('embed','Crea un borrador con editor visual y publicación','>embed [#canal] [plantilla | --diseno anuncio|evento|reglas]',{...opts,aliases:['ce'],params:[{type:3,name:'opciones',description:'Canal opcional y plantilla {embed}$v{description: texto}',required:false}]},async(ctx,args)=>{
+        if (ctx.isSlash) {
+            const [channel, source] = args;
+            const channelId = channel ? (await getChannel(ctx,channel)).id : ctx.channel.id;
+            return studio.create(ctx,source || DEFAULT_TEMPLATE,{channelId});
+        }
         let source=raw(ctx,args), channelId=ctx.channel.id;
         const [first,rest]=take(source);
         if (/^(?:<#\d{17,20}>|\d{17,20})$/.test(first)) { channelId=(await getChannel(ctx,first)).id; source=rest; }
+        const [option, presetId] = take(source);
+        if (option === '--diseno') {
+            const preset = embedPresets.find(p => p.value === presetId.trim().toLowerCase());
+            if (!preset) throw new UserError('Elige un diseño: --diseno anuncio, --diseno evento o --diseno reglas.');
+            source = preset.source;
+        }
         await studio.create(ctx,source || DEFAULT_TEMPLATE,{channelId});
     });
     async function draftAI(ctx,text,{natural=false}={}) {

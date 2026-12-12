@@ -81,7 +81,7 @@ function render(id, draft, member, rewards) {
     };
     const review = step === steps.length - 1;
     const lines = [], rows = [], embeds = [];
-    const card = new EmbedBuilder().setColor(0x8194ec).setTitle(steps[step])
+    const card = new EmbedBuilder().setColor(0x7188ef).setAuthor({ name: 'Timmy Max · Configuración' }).setTitle(steps[step])
         .setFooter({ text: label + ' · Paso ' + (step + 1) + ' de ' + steps.length });
     if (review) {
         lines.push('Revisa lo que se aplicará al guardar.', ...summary(kind, s));
@@ -130,12 +130,13 @@ function render(id, draft, member, rewards) {
             + (e.footer?.text?.length || 0) + (e.fields || []).reduce((n, f) => n + f.name.length + f.value.length, 0);
         if ([card.toJSON(), ...preview.embeds].reduce((n, e) => n + chars(e), 0) <= 6000) {
             example = preview.content || ''; embeds.push(...preview.embeds);
+            rows.push(...preview.components);
         } else example = 'El diseño completo se puede previsualizar con >' + (kind === 'levels' ? 'levelmessage' : 'boostmessage') + ' test después de guardar.';
     }
     const nav = [];
     if (step > 0) nav.push(button('back', 'Atrás'));
     nav.push(review ? button('save', 'Guardar', ButtonStyle.Success) : button('next', 'Siguiente', ButtonStyle.Primary));
-    nav.push(button('cancel', 'Cerrar')); rows.push(row(...nav));
+    nav.push(button('cancel', 'Descartar')); rows.push(row(...nav));
     return { content: example || null, embeds, components: rows, allowedMentions: { parse: [], repliedUser: false } };
 }
 
@@ -195,9 +196,9 @@ function communitySetup({ store, rewards, verification, protection, getChannel, 
             }
         });
     }
-    function open(ctx, kind) {
+    function open(ctx, kind, returnToSetup) {
         const id = randomBytes(8).toString('hex');
-        const draft = { kind, guildId: ctx.guild.id, userId: ctx.user.id, settings: settings(ctx.guild.id, kind), step: 0 };
+        const draft = { kind, guildId: ctx.guild.id, userId: ctx.user.id, settings: settings(ctx.guild.id, kind), step: 0, returnToSetup };
         drafts.set(id, draft); return render(id, draft, ctx.member, rewards);
     }
     async function handle(i) {
@@ -216,14 +217,16 @@ function communitySetup({ store, rewards, verification, protection, getChannel, 
             const s = draft.settings, kind = draft.kind, last = features[kind][2].length - 1;
             if (modal) { await i.showModal(editForm(id, action, draft)); return true; }
             if (action === 'cancel' || action === 'save') {
-                let content = 'Asistente cerrado. Se descartó el borrador.';
+                let content = 'Se descartó el borrador de ' + features[kind][0] + '.';
                 if (action === 'save') {
                     if (draft.step !== last) throw new UserError('Revisa el resumen antes de guardar.');
                     const result = await save(ctx, kind, s, s.revision,{fromSetup:true});
                     content = result || features[kind][0] + ' · Configuración guardada.';
                     if (kind === 'verification' && s.enabled) content += ' Panel listo en ' + channelLabel(s.channelId) + '.';
                 }
-                drafts.delete(id); await i.editReply({ content, embeds: [], components: [], allowedMentions: { parse: [] } }); return true;
+                drafts.delete(id);
+                await i.editReply(draft.returnToSetup(ctx, content));
+                return true;
             }
             if (action === 'next') draft.step = Math.min(last, draft.step + 1);
             else if (action === 'back') draft.step = Math.max(0, draft.step - 1);

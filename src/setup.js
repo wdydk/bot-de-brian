@@ -4,24 +4,24 @@ const {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, ChannelType,
     EmbedBuilder, MessageFlags, RoleSelectMenuBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder
 } = require('discord.js');
-const { canConfigure,roleIds } = require('./staff-policy');
+const { canConfigure, roleIds, policyOf, savePolicy } = require('./staff-policy');
 const { UserError } = require('./core');
 const { P } = require('./permissions');
-const { policyOf, savePolicy } = require('./staff-policy');
 const { botRoleInfo, autoModInfo } = require('./moderation');
-const { greetings } = require('./templates');
+const { greetings, renderTemplate, validateTemplate } = require('./templates');
 const { sections: communitySections } = require('./community-setup');
 const { state:tsbState } = require('./competitive');
 
 const sections = [
     { value: 'moderation', label: 'Moderación', description: 'Baneos, roles, antispam y canal de registros' },
+    { value: 'logs', label: 'Registros y antispam', description: 'Canal de auditoría y protección contra spam' },
+    { value: 'greetings', label: 'Mensajes y embeds', description: 'Vista previa de bienvenidas y despedidas, editor y anuncios' },
+    { value: 'tickets', label: 'Tickets', description: 'Categoría, equipo de soporte y panel publicado' },
     ...communitySections,
     {value:'tsb',label:'TSB Competitive',description:'Fases, árbitros, clasificación y combates'},
     { value: 'autorole', label: 'Autorrol de bienvenida', description: 'Entrega un rol automáticamente al entrar' },
     {value:'staffpolicy',label:'Jerarquía de Staff',description:'Staff, Mod, Admin, avisos y protección'},
     {value:'serverpro',label:'Server Pro',description:'Copias, auditoría, historial y diagnóstico'},
-    { value: 'tickets', label: 'Tickets', description: 'Categoría, equipo de soporte y panel publicado' },
-    { value: 'greetings', label: 'Bienvenidas y despedidas', description: 'Revisa los canales y edita el diseño' },
     { value: 'assistant', label: 'Asistente', description: 'Activa la IA y revisa las fichas del servidor' }
 ];
 const switches = {
@@ -37,6 +37,62 @@ const button = (ctx, action, label, style = ButtonStyle.Secondary) =>
 const channelName = id => id ? '<#' + id + '>' : 'sin configurar';
 const roleName = id => id ? '<@&' + id + '>' : 'sin configurar';
 const greetingChannels = (cfg, kind) => greetings(cfg, kind).map(entry => channelName(entry.channelId)).join(', ') || 'sin configurar';
+const status = enabled => enabled ? 'Activo' : 'Desactivado';
+
+function setupOverview(cfg) {
+    const welcomeCount = greetings(cfg, 'welcome').length;
+    const goodbyeCount = greetings(cfg, 'goodbye').length;
+    const tickets = cfg.ticketPanelMessage ? 'Panel publicado' : cfg.ticketCategory && cfg.supportRole ? 'Listo para publicar' : 'Pendiente de configurar';
+    const locked = Object.keys(cfg.locks).length;
+    const staff = { audit: 'Solo avisos', enforce: 'Sanciones activas', off: 'Desactivada' };
+    return [
+        { name: '🛡️ Seguridad y moderación', value: [
+            '**Baneos** · ' + status(cfg.bansEnabled),
+            '**Antispam** · ' + status(cfg.automod),
+            '**Registros** · ' + channelName(cfg.logChannel),
+            '**Protección** · ' + status(cfg.protection.enabled),
+            '**Snipe** · ' + status(cfg.snipe),
+            '**Lockdown** · ' + locked + (locked === 1 ? ' canal bloqueado' : ' canales bloqueados'),
+            '**Jerarquía** · ' + staff[policyOf(cfg).mode]
+        ].join('\n'), inline: true },
+        { name: '👋 Comunidad y mensajes', value: [
+            '**Bienvenidas** · ' + welcomeCount + (welcomeCount === 1 ? ' canal' : ' canales'),
+            '**Despedidas** · ' + goodbyeCount + (goodbyeCount === 1 ? ' canal' : ' canales'),
+            '**Autorrol** · ' + (cfg.autorole ? roleName(cfg.autorole) : 'Desactivado'),
+            '**Niveles** · ' + status(cfg.levels.enabled),
+            '**Boosts** · ' + status(cfg.boosts.enabled),
+            '**Verificación** · ' + status(cfg.verification.enabled)
+        ].join('\n'), inline: true },
+        { name: '🎫 Soporte y herramientas', value: [
+            '**Tickets** · ' + tickets,
+            '**Asistente** · ' + status(cfg.ai),
+            '**TSB Competitive** · ' + status(tsbState(cfg).enabled),
+            '**Server Pro** · ' + (cfg.serverBackups || []).length + ' / 3 copias'
+        ].join('\n'), inline: true }
+    ];
+}
+
+function greetingOptions(ctx, cfg) {
+    return ['welcome', 'goodbye'].flatMap(kind => greetings(cfg, kind).map(({ channelId }) => {
+        const channel = ctx.guild.channels?.cache?.get(channelId);
+        return {
+            label: (kind === 'welcome' ? 'Bienvenida' : 'Despedida') + ' · ' + (channel ? '#' + channel.name : channelId),
+            value: kind + ':' + channelId
+        };
+    })).map(option => ({ ...option, label: option.label.slice(0, 100) }));
+}
+
+function greetingPreview(ctx, cfg, value) {
+    const selection = /^(welcome|goodbye):(\d{17,20})$/u.exec(value || '');
+    const entry = selection && greetings(cfg, selection[1]).find(item => item.channelId === selection[2]);
+    if (!entry) throw new UserError('Ese diseño ya no está disponible. Vuelve a elegir una vista previa.');
+    const payload = renderTemplate(validateTemplate(entry.text, ctx.member), ctx.member);
+    return {
+        ...payload,
+        content: payload.content || null,
+        components: [...payload.components, row(button(ctx, 'greetings', 'Volver a mensajes'), button(ctx, 'home', 'Inicio'), button(ctx, 'close', 'Cerrar'))]
+    };
+}
 
 function switchButton(ctx, cfg, name) {
     const { key, label } = switches[name];
@@ -46,24 +102,18 @@ function switchButton(ctx, cfg, name) {
 }
 
 function setupPage(ctx, cfg, page = 'home', notice = '') {
-    const card = new EmbedBuilder().setColor(0x7188ef);
+    const card = new EmbedBuilder().setColor(0x7188ef).setAuthor({ name: 'Timmy Max · Configuración' });
     const rows = [];
     const close = button(ctx, 'close', 'Cerrar');
     if (page === 'home') {
-        card.setTitle('Configuración de ' + ctx.guild.name).setDescription([
-            '**Moderación** · Baneos ' + (cfg.bansEnabled ? 'activados' : 'desactivados'),
-            '**Antispam** · ' + (cfg.automod ? 'Activo' : 'Apagado'),
-            '**Registros** · ' + channelName(cfg.logChannel),
-            '**Tickets** · ' + (cfg.ticketPanelMessage ? 'Panel publicado' : cfg.ticketCategory && cfg.supportRole ? 'Falta publicar el panel' : 'Pendiente de configurar'),
-            '**Autorrol** · ' + (cfg.autorole ? roleName(cfg.autorole) : 'Desactivado'),
-            '**Bienvenida** · ' + greetingChannels(cfg, 'welcome'),
-            '**Despedida** · ' + greetingChannels(cfg, 'goodbye'),
-            '**Asistente** · ' + (cfg.ai ? 'Habilitado' : 'Apagado'),
-            ...communitySections.map(s => '**' + s.label + '** · ' + (s.value === 'lockdown' ? Object.keys(cfg.locks).length + ' canales bloqueados' : (s.value === 'snipe' ? cfg.snipe : cfg[s.value].enabled) ? 'Activo' : 'Apagado'))
-        ].join('\n')).setFooter({ text: 'Prefijo de este servidor · ' + cfg.prefix });
+        card.setTitle(ctx.guild.name)
+            .setDescription('Consulta los ajustes del servidor y elige la función que quieres configurar.')
+            .addFields(setupOverview(cfg))
+            .setFooter({ text: 'Panel privado · Prefijo ' + cfg.prefix });
         rows.push(row(new StringSelectMenuBuilder().setCustomId(idFor(ctx, 'section'))
             .setPlaceholder('Elige una función').addOptions(sections)));
-        rows.push(row(button(ctx, 'moderation', 'Configurar moderación', ButtonStyle.Primary), close));
+        rows.push(row(button(ctx, 'moderation', 'Configurar moderación', ButtonStyle.Primary),
+            button(ctx, 'logs', 'Registros'), button(ctx, 'greetings', 'Mensajes y embeds'), close));
     } else if (page === 'moderation') {
         card.setTitle('Quién puede banear').setFooter({ text: 'Moderación · Paso 1 de 2' });
         const me = ctx.guild.members.me;
@@ -86,7 +136,9 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
             'No se permiten roles administrativos, de staff o de recompensas. La protección antiraid puede retrasar la entrega.',
             'Cambiar o desactivar el autorrol no retira roles ya entregados.'
         ].join('\n'));
-        rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx, 'set-autorole')).setPlaceholder('Elegir rol automático')));
+        const rolePicker = new RoleSelectMenuBuilder().setCustomId(idFor(ctx, 'set-autorole')).setPlaceholder('Elegir rol automático');
+        if (cfg.autorole) rolePicker.setDefaultRoles(cfg.autorole);
+        rows.push(row(rolePicker));
         if (cfg.autorole) rows.push(row(button(ctx, 'remove-autorole', 'Desactivar autorrol', ButtonStyle.Danger)));
         rows.push(row(button(ctx, 'home', 'Inicio'), close));
     } else if (page === 'tsb') {
@@ -144,8 +196,10 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
     } else if (page === 'logs') {
         card.setTitle('Registros y antispam').setFooter({ text: 'Moderación · Paso 2 de 2' })
             .setDescription('Canal de registros: ' + channelName(cfg.logChannel) + '\n\n' + autoModInfo(cfg));
-        rows.push(row(new ChannelSelectMenuBuilder().setCustomId(idFor(ctx, 'set-log'))
-            .setPlaceholder('Elegir canal de registros').addChannelTypes(ChannelType.GuildText)));
+        const logPicker = new ChannelSelectMenuBuilder().setCustomId(idFor(ctx, 'set-log'))
+            .setPlaceholder('Elegir canal de registros').addChannelTypes(ChannelType.GuildText);
+        if (cfg.logChannel) logPicker.setDefaultChannels(cfg.logChannel);
+        rows.push(row(logPicker));
         const controls = [switchButton(ctx, cfg, 'spam')];
         if (cfg.logChannel) controls.push(button(ctx, 'remove-log', 'Desactivar registros'));
         rows.push(row(...controls), row(button(ctx, 'moderation', 'Atrás'), button(ctx, 'home', 'Inicio'), close));
@@ -154,17 +208,27 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
             card.setTitle('Tickets').setDescription([
                 'Categoría: ' + channelName(cfg.ticketCategory), 'Equipo: ' + roleName(cfg.supportRole),
                 'Panel: ' + (cfg.ticketPanelMessage ? channelName(cfg.ticketPanelChannel) : 'pendiente de publicar'),
-                '', '1. Configura la categoría y el rol con `>ticketsetup ID_CATEGORIA @Soporte`.',
-                '2. Escribe `>ticketpanel` en el canal donde se abrirán los tickets.',
+                '', `1. Configura la categoría y el rol con \`${cfg.prefix}ticketsetup ID_CATEGORIA @Soporte\`.`,
+                '2. Personaliza el diseño con `/ticketdesign`.',
+                `3. Ejecuta \`${cfg.prefix}ticketpanel\` en el canal donde quieres mostrar el panel.`,
                 '', 'Paneles extra: ' + Object.keys(cfg.extraTicketPanels||{}).length + ' · Crea otro sin cambiar el normal.'
             ].join('\n'));
-            if(extraTicketsAvailable(cfg))rows.push(row(button(ctx,'extra-ticket','Crear ticket extra',ButtonStyle.Primary)));
+            const controls = [];
+            if (cfg.ticketPanelChannel && cfg.ticketPanelMessage) controls.push(new ButtonBuilder().setStyle(ButtonStyle.Link)
+                .setLabel('Ver panel publicado').setURL(`https://discord.com/channels/${ctx.guild.id}/${cfg.ticketPanelChannel}/${cfg.ticketPanelMessage}`));
+            if (extraTicketsAvailable(cfg)) controls.push(button(ctx, 'extra-ticket', 'Crear ticket extra', ButtonStyle.Primary));
+            if (controls.length) rows.push(row(...controls));
         } else if (page === 'greetings') {
-            card.setTitle('Bienvenidas y despedidas').setDescription([
-                'Bienvenida: ' + greetingChannels(cfg, 'welcome'), 'Despedida: ' + greetingChannels(cfg, 'goodbye'),
-                '', 'Guarda un mensaje con `>welcome add #canal ¡Hola {user.mention}!`.',
-                'Usa `>goodbye add #canal Hasta pronto, {user.name}` para las salidas.'
-            ].join('\n'));
+            const options = greetingOptions(ctx, cfg);
+            card.setTitle('Mensajes y embeds').setDescription(options.length
+                ? 'Elige un mensaje guardado para verlo aquí en privado.'
+                : 'Configura un mensaje automático para ver aquí cómo quedará.').addFields(
+                { name: 'Bienvenidas', value: greetingChannels(cfg, 'welcome'), inline: true },
+                { name: 'Despedidas', value: greetingChannels(cfg, 'goodbye'), inline: true },
+                { name: 'Editar diseños', value: '`/welcome` y `/goodbye` abren los ajustes de mensajes automáticos.\nCrea anuncios con `/embed` o `/embedai`.' }
+            );
+            if (options.length) rows.push(row(new StringSelectMenuBuilder().setCustomId(idFor(ctx, 'greeting-preview'))
+                .setPlaceholder('Previsualizar un mensaje guardado').addOptions(options)));
         } else if (page === 'assistant') {
             card.setTitle('Asistente').setDescription('IA ' + (cfg.ai ? 'habilitada' : 'apagada') +
                 '. Fichas guardadas: ' + (Object.keys(cfg.knowledgePages).length + Number(Boolean(cfg.knowledge))) +
@@ -179,9 +243,10 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
 function extraTicketsAvailable(cfg){return Object.keys(cfg.extraTicketPanels||{}).length<25;}
 
 function installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets, extraTickets }) {
-    add('setup', 'Configura la moderación y consulta los módulos del servidor', '>setup',
+    const home = (ctx, notice) => setupPage(ctx, store.guild(ctx.guild.id), 'home', notice);
+    add('setup', 'Abre el panel privado de configuración del servidor', '>setup',
         { adminOnly: true, private: true, category: 'Configuración' }, async ctx => {
-            if (ctx.isSlash) return ctx.reply(setupPage(ctx, store.guild(ctx.guild.id)));
+            if (ctx.isSlash) return ctx.reply(home(ctx));
             return ctx.reply({ content: 'Abre tu panel privado de Timmy Max.',
                 components: [row(button(ctx, 'open', 'Abrir configuración', ButtonStyle.Primary))] });
         });
@@ -203,6 +268,10 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
             return true;
         }
         const ctx = { guild: i.guild, user: i.user, member };
+        if (action === 'greeting-preview' && i.isStringSelectMenu()) {
+            await i.editReply(greetingPreview(ctx, store.guild(guildId), i.values[0]));
+            return true;
+        }
         if(action==='extra-ticket'&&i.isButton()){
             await extraTickets.start({...ctx,channel:i.channel,reply:payload=>i.followUp({...payload,flags:MessageFlags.Ephemeral})});
             return true;
@@ -269,7 +338,7 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
             notice = 'Ajuste guardado.';
         }
         const screen = communitySections.some(section => section.value === page)
-            ? community.open(ctx, page) : setupPage(ctx, store.guild(guildId), page, notice);
+            ? community.open(ctx, page, home) : setupPage(ctx, store.guild(guildId), page, notice);
         await i.editReply(screen);
         return true;
     };
