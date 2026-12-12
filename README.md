@@ -148,7 +148,7 @@ Ejecuta los siguientes en Discord, reemplazando las menciones/IDs por los tuyos.
 - Snipe está apagado inicialmente. `>snipe` y `>editsnipe` requieren Gestionar mensajes, solo recuperan texto observado mientras el bot estaba en línea y caducan a los 5 minutos. No recuperan archivos borrados ni mensajes previos al arranque. La respuesta llega por DM al usar prefijo, o de forma privada al usar slash.
 - El antispam es una regla simple y opcional: 6 mensajes en 5 segundos en el mismo canal. Intenta eliminar el exceso y aplicar 1 minuto de timeout. Omite bots y moderadores. No es un sistema antiraid completo ni una garantía contra ataques.
 - Los comandos de configuración slash usan un campo `opciones`. Ej.: `/welcome opciones:#bienvenidas Hola {user}`. No pongas el prefijo dentro de `opciones`.
-- `>help` muestra una selección breve; `>help Música` filtra esa categoría por permisos. La ayuda sensible se envía por DM o slash privado. `>panel` envía al administrador la página. COMMANDS.md es la referencia del código, no una página pública del servicio web.
+- Abre `/help` para elegir una tarea o explorar los comandos por categoría. En `categoria` puedes escribir `Música`, un comando como `/musica play` o una pregunta como `¿Cómo pongo música?`. También puedes usar `>ayuda`. La ayuda de administración por prefijo se envía por DM. `>panel` abre el panel web privado del servidor.
 
 ## IA y mensajes privados
 

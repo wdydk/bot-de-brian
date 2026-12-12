@@ -64,6 +64,7 @@ test('live command search, copy and shared links work at phone and desktop width
         await send('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:width===390},sessionId);
         assert.equal(await evaluate('innerWidth'),width);
         assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth+1'));
+        assert.equal(await evaluate("document.querySelector('.tm-dir-examples a').getAttribute('href')"),'/commands?cmd=play#cmd-play');
         assert.deepEqual(await evaluate("(()=>{const f=document.querySelector('.tm-dir-form');f.elements.q.value='¿Cómo pongo música?';f.elements.q.dispatchEvent(new Event('input',{bubbles:true}));return [document.querySelector('.tm-dir-answer code').textContent,document.querySelectorAll('.tm-dir-card:not([hidden])').length,new URL(location).searchParams.get('q')];})()"),
             ['>play <título>',1,'¿Cómo pongo música?']);
         assert.equal(await evaluate("(()=>{const f=document.querySelector('.tm-dir-form');f.elements.categoria.value='Tickets';f.elements.categoria.dispatchEvent(new Event('change'));return !document.querySelector('.tm-dir-empty').hidden;})()"),true);
@@ -72,7 +73,11 @@ test('live command search, copy and shared links work at phone and desktop width
         const copied=await evaluate("(async()=>{let copied;Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async value=>{copied=value;}}});document.querySelector('#cmd-play [data-copy]').click();await Promise.resolve();return [copied,document.getElementById('toast').hidden];})()");
         assert.deepEqual(copied,['>play <título>',false]);
         assert.equal(await evaluate("document.querySelector('.tm-dir-answer [data-copy]').dataset.copy"),'>play <título>');
+        assert.equal(await evaluate("document.querySelector('.tm-dir-answer [data-answer-details]').href"),base+'?cmd=play#cmd-play');
         assert.equal(await evaluate("(()=>{const f=document.querySelector('.tm-dir-form');f.elements.q.value='desconocido';f.elements.q.dispatchEvent(new Event('input',{bubbles:true}));return document.querySelector('.tm-dir-answer [data-copy]').hidden;})()"),true);
+        await open(base+'?cmd=play#cmd-play');
+        assert.deepEqual(await evaluate("(()=>{const card=document.querySelector('#cmd-play');const details=card.querySelector('details');return [details.open,details.querySelector('code').textContent, details.querySelector('[data-copy]').dataset.copy,document.querySelectorAll('.tm-dir-card:not([hidden])').length];})()"),
+            [true,'/play','>play Blinding Lights The Weeknd',1]);
         await open(base);
     }
 });

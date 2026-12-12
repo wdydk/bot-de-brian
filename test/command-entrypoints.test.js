@@ -219,6 +219,59 @@ test('los diseños de /embed y >embed abren borradores en el canal elegido', asy
     assert.ok(literal.some(reply=>reply.content==='--diseno evento'));
 });
 
+test('/help guía por tarea y categoría, usa el prefijo actual y vuelve a comprobar los permisos', async t => {
+    const {app,store,nativeCall,invoke}=fixture(t);
+    const guild=app.client.guilds.cache.get(G), channel=guild.channels.cache.get(CHANNEL);
+    const control=(panel,label)=>panel.components.flatMap(row=>row.components).find(component=>(component.label||component.placeholder)===label);
+    async function press(component, value, who=OTHER) {
+        assert.ok(component);
+        const actor=await guild.members.fetch(who);
+        const interaction={customId:component.custom_id,values:value?[value]:[],guild,guildId:G,channel,channelId:CHANNEL,user:actor.user,
+            isButton:()=>component.type===2,isStringSelectMenu:()=>component.type===3,isModalSubmit:()=>false,
+            isChatInputCommand:()=>false,async deferUpdate(){ this.deferred=true; },
+            async editReply(payload){ this.payload=JSON.parse(JSON.stringify(payload)); },
+            async reply(payload){ this.payload=JSON.parse(JSON.stringify(payload)); }};
+        await app.client.listeners('interactionCreate')[0](interaction);
+        return interaction.payload;
+    }
+
+    const [start]=await nativeCall('help',{},OTHER);
+    assert.match(start.embeds[0].title,/Qué quieres hacer/);
+    assert.ok(start.embeds[0].fields.some(field=>field.value.includes('!help')));
+    const tasks=control(start,'Elige una tarea');
+    assert.ok(tasks.options.some(option=>option.label==='Poner música'));
+    assert.ok(!tasks.options.some(option=>option.value==='setup'));
+    const stolen=await press(tasks,'play',OWNER);
+    assert.equal(stolen.flags,MessageFlags.Ephemeral);
+    assert.match(stolen.content,/pertenece a otra persona/);
+    const play=await press(tasks,'play');
+    assert.match(play.embeds[0].description,/\/musica play/);
+    assert.match(play.embeds[0].description,/!play Blinding Lights/);
+    assert.equal((await press(control(play,'Volver'))).embeds[0].title,start.embeds[0].title);
+
+    const categories=control(start,'Explorar por categoría');
+    const page1=await press(categories,'Música');
+    assert.match(page1.embeds[0].footer.text,/1 de 2/);
+    const page2=await press(control(page1,'Siguiente'));
+    assert.match(page2.embeds[0].footer.text,/2 de 2/);
+    const [direct]=await nativeCall('help',{categoria:'/musica play'},OTHER);
+    assert.equal(direct.embeds[0].title,play.embeds[0].title);
+
+    const [publicMenu]=await invoke('prefix','ayuda',null,[],undefined,OTHER);
+    store.guild(G).delegatedRoles[ROLE]=['manage_nicknames'];
+    const actor=await guild.members.fetch(OTHER);
+    actor.roles.cache.set(ROLE,guild.roles.cache.get(ROLE));
+    const publicRestricted=await press(control(publicMenu,'Explorar por categoría'),'Moderación');
+    assert.match(publicRestricted.embeds[0].description,/no está disponible/);
+    assert.ok(!control(publicRestricted,'Explorar por categoría').options.some(option=>option.value==='Moderación'));
+    const [restricted]=await nativeCall('help',{categoria:'Moderación'},OTHER);
+    assert.match(restricted.embeds[0].description,/!nick/);
+    assert.doesNotMatch(restricted.embeds[0].description,/!ban/);
+    actor.roles.cache.delete(ROLE);
+    const revoked=await press(control(restricted,'Ver cómo se usa un comando'),'nick');
+    assert.match(revoked.embeds[0].description,/ya no está disponible/);
+});
+
 const eventStart = new Date(Date.now() + 86400000).toISOString().slice(0, 16) + 'Z';
 const eventEnd = new Date(Date.parse(eventStart) + 3600000).toISOString().slice(0, 16) + 'Z';
 const grouped=new Set(['official','staffconfig','stealemoji','stealsticker','serverpro','reactionrole','evento']);

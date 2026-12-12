@@ -15,12 +15,12 @@ test('web assistant documents the real embed options without spending provider q
    directory,env:{WEB_AI_ENABLED:'true'},
    ai:{available:true,provider:'openai',generate:async()=>{throw Error('unexpected provider call');}},
    definitions:[{name:'embed',usage:'>embed [#canal] [plantilla]',description:'Crea un borrador',adminOnly:true,aliases:['ce']}],
-   slashDefinitions:[{name:'embed',options:[{name:'canal',type:7},{name:'plantilla',type:3}]}]
+   slashDefinitions:[{name:'embed',options:[{name:'canal',type:7},{name:'plantilla',type:3},{name:'diseno',type:3}]}]
   });
   const reply=await web.ask('embed','¿Cómo uso /embed?');
   assert.match(reply,/dueño o un administrador/);
   assert.match(reply,/>embed \[#canal\] \[plantilla\]/);
-  assert.match(reply,/\/embed · Opciones: \[canal\], \[plantilla\]/);
+  assert.match(reply,/\/embed\. Opcional · canal, plantilla, diseno\./);
   assert.match(reply,/>ce/);
   assert.equal(fs.existsSync(path.join(directory,'web-ai-quota.json')),false);
  }finally{fs.rmSync(directory,{recursive:true,force:true});}

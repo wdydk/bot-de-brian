@@ -39,9 +39,18 @@ const TimmyCommandSearch = (() => {
                 if(target)return {items:[target],best:target,explicit:true};
                 if(sub==='accion'||['score','torneo'].includes(sub))return {items:[],best:null,explicit:true};
             }
-            const strict = scope.filter(e => matches(e, phrase, marker === '/'));
-            // A known prefix spelling typed after "/" can still lead to the correct documented form.
-            const found = strict.length ? strict : marker === '/' ? scope.filter(e => matches(e, phrase, false)) : [];
+            let found = scope.filter(e => matches(e, phrase, marker === '/'));
+            if (!found.length && marker === '/') {
+                const path = [root];
+                for (const part of [sub, third]) {
+                    if (!part || stop.has(part)) break;
+                    path.push(part);
+                }
+                const parent = path.join(' ')+' ';
+                found = scope.filter(e => e.slash.some(route => route.name.startsWith(parent)));
+                // A known prefix spelling typed after "/" can still lead to the correct documented form.
+                if (!found.length) found = scope.filter(e => matches(e, phrase, false));
+            }
             return {items:found, best:found.length === 1 ? found[0] : null, explicit:true};
         }
         const tokens = [...new Set(words(q).filter(word => !stop.has(word)))];
@@ -95,6 +104,7 @@ if (typeof document !== 'undefined') {
         const cards = new Map([...list.children].map(card => [JSON.parse(card.dataset.entry),card]));
         const entries = [...cards.keys()].sort((a,b) => a.name.localeCompare(b.name,'es'));
         const answer = directory.querySelector('.tm-dir-answer');
+        const answerDetails = answer.querySelector('[data-answer-details]');
         const count = directory.querySelector('[data-directory-count]');
         const empty = directory.querySelector('.tm-dir-empty');
         function filter(updateUrl) {
@@ -112,6 +122,12 @@ if (typeof document !== 'undefined') {
             const copy = answer.querySelector('[data-copy]');
             copy.hidden = !result.best;
             copy.dataset.copy = result.best?.usage || '';
+            answerDetails.hidden = !result.best;
+            if (result.best) {
+                const card = cards.get(result.best);
+                answerDetails.href = '/commands?cmd=' + encodeURIComponent(result.best.name) + '#' + encodeURIComponent(card.id);
+                card.querySelector('details').open = true;
+            }
             if (updateUrl) {
                 const url = new URL(location.href);
                 url.searchParams.delete('cmd');url.hash='';

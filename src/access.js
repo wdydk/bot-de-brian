@@ -28,5 +28,4 @@ function canShow(definition, ctx, ticket) {
     }
     return true;
 }
-const BASIC = ['help', 'ping', 'avatar', 'sf', 'ask', 'ticket', 'play', 'queue', 'nowplaying'];
-module.exports = { isAdmin, canUse, canShow, BASIC };
+module.exports = { isAdmin, canUse, canShow };

@@ -7,7 +7,7 @@ const {
 } = require('discord.js');
 const { UserError, cut, idOf, integer, duration, tokenize, render, ExpiringCache, Serial, knowledgeText, updateKnowledge } = require('./src/core');
 const { P, requirePermission, requireHierarchy, safeRole } = require('./src/permissions');
-const { isAdmin, canUse, canShow, BASIC } = require('./src/access');
+const { isAdmin, canUse, canShow } = require('./src/access');
 const { parsePrivateChannel, createPrivateChannel } = require('./src/private-channels');
 const { parseAdminBuild, executeAdminBuild } = require('./src/admin-build');
 const {parseStaffBundle,parseStaffPreset,inspect:inspectStaffBundle,executeStaffBundle}=require('./src/admin-staff-bundle');
@@ -638,37 +638,25 @@ function buildBot({ store, client, ai } = {}) {
         return ctx.reply('Te envié la información por DM.');
     }
     const normalise = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    add('help', 'Ayuda breve según tus permisos', '>help [categoría o comando]', { guild: false, private: true, aliases: ['ayuda'], params: [textParam('categoria', 'Una categoría o un comando', false)] }, async (ctx, args) => {
-        const category = normalise(args.join(' '));
+    let publicHelpEntries;
+    const helpPanel = require('./src/help-panel').createHelpPanel({ privateReply, getHelp(ctx, publicView = false) {
         const cfg = ctx.guild ? store.guild(ctx.guild.id) : null;
-        const context = { ...ctx, supportRole: cfg?.supportRole, delegatedRoles: cfg?.delegatedRoles, staffPolicy:cfg?.staffPolicy };
-        const allowed = definitions.filter(d => canShow(d, context, tickets.get(ctx.channel.id)));
-        const available = [...new Set(allowed.map(d => d.category))];
-        const selected = category ? allowed.filter(d => normalise(d.category) === category || d.name === category || d.aliases.includes(category))
-            : allowed.filter(d => BASIC.includes(d.name));
-        if (!selected.length) {
-            const candidate = ctx.guild && tickets.get(ctx.channel.id);
-            const verified = aiCommands(ctx,cfg,candidate?.guildId === ctx.guild?.id ? candidate : null);
-            const availableEntries = commandHelp.helpEntries(verified);
-            const prefixes = verified.prefixes;
-            const entry = availableEntries.find(e => e.name === category || e.slash.some(route => '/'+route.name === category)
-                || prefixes.some(p => [e.name,...e.aliases].some(name => p+name === category)));
-            if (!entry) throw new UserError('No hay ayuda disponible para esa opción con tus permisos. Usa >help.');
-            return privateReply(ctx,commandHelp.formatAnswer(entry,cfg?.prefix || '>'));
-        }
-        let body = selected.map(d => `\`${d.usage}\` — ${d.description}`).join('\n');
-        if (!category) {
-            body += `\n\n**Ver una categoría:** ${available.map(c => `\`>help ${c}\``).join(' · ')}`;
-            const origin = process.env.WEB_ENABLED === 'true' && require('./src/web').publicOrigin();
-            if (origin) body += '\n\nBusca por nombre o pregunta cómo se usa un comando: '+origin+'/commands';
-            if (isAdmin(ctx.member, ctx.guild)) body += '\n\n**Administración:** >setup muestra los pasos de este servidor. >panel te envía la página privada de comandos.';
-        }
-        const data = { embeds: [embed(category ? `Timmy Max • ${selected[0].category}` : 'Timmy Max • Tu ayuda', body)
-            .setFooter({ text: 'Solo aparecen comandos disponibles para ti. Los tickets se abren desde el panel de soporte.' })] };
-        // Nunca publica catálogos de administración/moderación en un canal público.
-        if (isAdmin(ctx.member, ctx.guild) || selected.some(d => d.permission || d.adminOnly)) return privateReply(ctx, data);
-        await ctx.reply(data);
-    });
+        const candidate = ctx.guild && tickets.get(ctx.channel.id);
+        const verified = aiCommands(ctx, cfg, candidate?.guildId === ctx.guild?.id ? candidate : null);
+        const entries = commandHelp.helpEntries(verified);
+        publicHelpEntries ||= new Map(commandHelp.helpEntries(commandCatalog.publicCatalog(definitions, slashDefinitions())).map(entry => [entry.name, entry]));
+        const isPublic = entry => publicHelpEntries.get(entry.name)?.usage === entry.usage;
+        return { entries: publicView ? entries.flatMap(entry => {
+            const publicEntry = publicHelpEntries.get(entry.name);
+            return publicEntry ? [publicEntry] : [];
+        }) : entries, prefix: cfg?.prefix || process.env.PREFIX || '>', guild: ctx.guild,
+            levelsEnabled: cfg?.levels.enabled, aiEnabled: cfg ? cfg.ai : process.env.AI_DM_ENABLED !== 'false',
+            origin: process.env.WEB_ENABLED === 'true' && require('./src/web').publicOrigin(),
+            needsPrivateReply: isAdmin(ctx.member, ctx.guild) || entries.some(entry => !isPublic(entry)) };
+    }});
+    add('help', 'Explora tareas y aprende a usar los comandos disponibles para ti', '>help [categoría, comando o pregunta]',
+        { guild: false, private: true, aliases: ['ayuda'], params: [textParam('categoria', 'Categoría, comando o tarea, como «poner música»', false)] },
+        (ctx, args) => helpPanel.open(ctx, args.join(' ').trim()));
     add('panel', 'Editor web de los módulos del servidor', '>panel', { adminOnly: true, private: true, category: 'Configuración', aliases: ['web', 'dashboard'] }, async ctx => {
         const { publicOrigin } = require('./src/web');
         const origin = publicOrigin(process.env);
@@ -1700,6 +1688,7 @@ function buildBot({ store, client, ai } = {}) {
             if (await giveaways.handle(interaction) || await boosterRoles.handle(interaction)) return;
             if (await scheduledEvents.handle(interaction)) return;
             if (await community.handle(interaction) || await verification.handle(interaction)) return;
+            if (await helpPanel.handle(interaction)) return;
             if (await handleSetup(interaction)) return;
             if (await studio.handle(interaction)) return;
             if (interaction.isButton() && /^tm:tsbtournament:[a-f0-9-]{36}$/u.test(interaction.customId)) {

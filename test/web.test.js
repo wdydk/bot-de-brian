@@ -177,6 +177,12 @@ test('la portada y guía públicas muestran ejemplos y conservan privados los aj
         assert.ok(home.includes('href="/guia#' + id + '"')); assert.ok(guide.includes('id="' + id + '"'));
     }
     for (const text of ['{boost.perks}', '{level}', '{xp}', '𝑙𝑒𝑣𝑒𝑙 100', 'Guía rápida']) assert.ok(guide.includes(text));
+    for (const id of ['miembros', 'administracion', 'inicio', 'errores']) {
+        assert.ok(guide.includes('href="#' + id + '"'));
+        assert.ok(guide.includes('id="' + id + '"'));
+    }
+    assert.match(guide, /<code>\/musica play<\/code>/);
+    assert.match(guide, /<details><summary>No encuentro el comando<\/summary>/);
     for (const page of [home, guide]) {
         assert.doesNotMatch(page, /INFORMACION_A|solo-a|discord\.gg\/|oauth2\/authorize/i);
         assert.match(page, /name="viewport"/);

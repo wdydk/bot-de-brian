@@ -1,5 +1,5 @@
 'use strict';
-const {rank, question} = require('../web/command-search');
+const {rank, question: asksAboutCommand} = require('../web/command-search');
 const {tsbActions,tournamentUsage} = require('./command-catalog');
 
 const hints = {
@@ -32,7 +32,29 @@ const hints = {
 const examples = {
     play:'>play Blinding Lights The Weeknd', volume:'>volume 35', loop:'>loop song',
     translate:'>translate en Hola, equipo', roblox:'>roblox 1', 'tsb swap':'>tsb swap 10-0',
-    embed:'>embed #anuncios --diseno anuncio'
+    embed:'>embed #anuncios --diseno anuncio', help:'>help gif',
+    ask:'>ask ¿Cómo uso gif?', support:'>support ¿Qué comando convierte un video a GIF?',
+    cumple:'>cumple 17/05', gif:'>gif normal 3', color:'>color #b8a5ff', dado:'>dado 20'
+};
+const steps = {
+    help: ['Escribe el nombre de un comando o una categoría para ver sus opciones.'],
+    play: ['Entra a un canal de voz. Escribe el título y el artista, o pega un enlace de Audius o Spotify.'],
+    volume: ['Entra al mismo canal de voz que Timmy. Indica un número de 0 a 100.'],
+    loop: ['Elige song para repetir la canción, queue para repetir la cola u off para desactivar la repetición.'],
+    ticket: ['Abre el panel que Timmy te indique, elige un motivo y completa el formulario. Si el servidor aún no tiene panel, contacta con su equipo.'],
+    sorteos: ['Abre uno de los sorteos visibles y pulsa Entrar en el mensaje del sorteo.'],
+    level: ['Úsalo dentro de un servidor para consultar tu progreso. El equipo del servidor puede activar los niveles desde la configuración.'],
+    cumple: ['Introduce tu día y mes. Si quieres retirar la fecha guardada, escribe borrar.'],
+    rc: ['Si estás dando un boost al servidor, abre el diseñador y elige el nombre y el color de tu rol.'],
+    robloxlink: ['Escribe tu usuario de Roblox para obtener un código. Sigue las instrucciones y vuelve con verify para comprobarlo.'],
+    gif: ['Adjunta un archivo en la opción archivo si usas la barra. Con el prefijo, adjunta el archivo o responde al mensaje que lo contiene.'],
+    mt: ['Responde al mensaje original con el comando de prefijo. En el menú de Discord, introduce el ID de ese mensaje.'],
+    setup: ['Abre la sección que quieras configurar. En Diseños de embeds, elige un tipo de mensaje y revisa la muestra privada antes de guardar.'],
+    embed: ['Elige un canal y un diseño, o pega tu propia plantilla. Edita el borrador y comprueba la vista previa antes de pulsar Publicar.'],
+    ticketdesign: ['Edita el borrador y guárdalo. Después, vuelve a publicar el panel desde su canal para aplicar el diseño.'],
+    welcome: ['Elige la acción Configurar y un canal. Compara los diseños y guarda el mensaje desde la vista previa.'],
+    goodbye: ['Elige la acción Configurar y un canal. Compara los diseños y guarda el mensaje desde la vista previa.'],
+    giveaway: ['Indica el canal, el premio, la duración y cuántas personas ganarán. Revisa el borrador antes de publicarlo.']
 };
 const tsbDescriptions = {
     torneo:'Tablero PNG de 2 a 15 jugadores con avatar Discord, premio y eliminación directa. Necesitas perfil Roblox verificado. El equipo autorizado registra partidas con match y ganador; marcador opcional.',
@@ -49,6 +71,7 @@ const tsbDescriptions = {
 
 function helpEntries(catalog) {
     const byCommand = new Map();
+    const flatTsbActions = catalog.slash.get('tsb')?.options.find(o => o.name === 'accion')?.choices || [];
     for (const route of catalog.slash.values()) {
         const list = byCommand.get(route.key) || [];
         list.push({name:route.name, options:route.options.map(p => ({name:p.name, required:!!p.required}))});
@@ -56,9 +79,14 @@ function helpEntries(catalog) {
     }
     const entries = [];
     function add(d) {
+        const guidance = Object.hasOwn(steps,d.name) ? steps[d.name] : [];
+        const flatTsbScore = d.name === 'tsb score' && flatTsbActions.some(c => c.value === 'score');
         entries.push({name:d.name, usage:d.usage, description:d.description, category:d.category || 'Servidor',
             aliases:d.aliases || [], slash:byCommand.get(d.name) || [], hints:Object.hasOwn(hints,d.name) ? hints[d.name] : '',
-            example:Object.hasOwn(examples,d.name) ? examples[d.name] : ''});
+            example:Object.hasOwn(examples,d.name) ? examples[d.name] : '',
+            steps:d.name === 'tsb torneo' && flatTsbActions.some(c => c.value === 'torneo')
+                ? ['En /tsb, elige Torneo y la operación que quieres hacer. Timmy abrirá el formulario correspondiente.'] : guidance,
+            ...(flatTsbScore ? {flatTsbScore} : {})});
     }
     for (const d of new Set(catalog.prefix.values())) {
         if (d.name !== 'tsb') { add(d); continue; }
@@ -71,28 +99,62 @@ function helpEntries(catalog) {
 
 function formatAnswer(entry, prefix = '>') {
     const usage = entry.usage.replace(/(^|[\s|])>(?=[a-z0-9])/g, (_,before) => before+prefix);
-    const lines = [entry.description, 'En Discord: '+usage];
-    if (entry.example) lines.push('Por ejemplo: '+prefix+entry.example.slice(1));
+    const lines = [entry.description, ...(entry.steps || []), 'Con prefijo · '+usage];
+    if (entry.example) lines.push('Prueba con '+prefix+entry.example.slice(1));
     for (const route of entry.slash) {
-        const args = route.options.map(o => o.required ? o.name : '['+o.name+']').join(', ');
-        lines.push('En el menú /: /'+route.name+(args ? ' · Opciones: '+args : ''));
+        const required = route.options.filter(o => o.required).map(o => o.name);
+        const optional = route.options.filter(o => !o.required).map(o => o.name);
+        const fields = [
+            required.length ? 'Completa '+required.join(', ')+'.' : '',
+            optional.length ? 'Opcional · '+optional.join(', ')+'.' : ''
+        ].filter(Boolean);
+        lines.push('En el menú de Discord, elige /'+route.name+'.'+(fields.length ? ' '+fields.join(' ') : ''));
     }
-    if (entry.aliases.length) lines.push('Alias: '+entry.aliases.map(a => prefix+a).join(', '));
-    if(entry.name==='tsb score')lines.push('En el menú /: /tsb accion:score. Se abrirá el formulario de jugadores y resultado.');
-    if(entry.name==='tsb torneo'&&entry.slash.some(s=>s.name==='tsb'))lines.push('Selecciona accion:torneo y la operación. Timmy mostrará solo sus campos.');
+    if (entry.aliases.length) lines.push('También funciona con '+entry.aliases.map(a => prefix+a).join(', ')+'.');
+    if(entry.flatTsbScore)lines.push('En el menú de Discord, elige /tsb con la acción Score (1v1). Se abrirá el formulario de jugadores y resultado.');
     if (entry.category === 'TSB' && !['tsb help','tsb leave'].includes(entry.name)) lines.push('Se usa en un servidor con TSB Competitive activo.');
     return lines.join('\n');
 }
 
+function asksForOverview(text) {
+    const prompt = String(text || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
+        .replace(/^(?:(?:oye|hola|hey)[,\s]+)?(?:timmy(?: max)?[,\s:]+)?[¿¡\s]*/u, '')
+        .replace(/[?!.\s]+$/u, '');
+    return /^(?:que puedes hacer|que puedo hacer con timmy(?: max)?|que (?:puede hacer|hace) (?:timmy(?: max)?|el bot|este bot)|para que sirve (?:timmy(?: max)?|el bot|este bot)|como funciona timmy(?: max)?|(?:como|por donde) empiezo(?:(?: a usar| con)? timmy(?: max)?)?)$/u.test(prompt);
+}
+
+function question(text) {
+    return asksAboutCommand(text) || asksForOverview(text);
+}
+
+const starters = [
+    ['play', 'Escuchar música en voz'], ['ticket', 'Pedir ayuda al equipo del servidor'],
+    ['level', 'Ver tu progreso en el servidor'], ['gif', 'Convertir un archivo en GIF'],
+    ['ask', 'Hacer una pregunta o consultar una imagen']
+];
+
+function commandReference(entry, prefix) {
+    return entry.slash.length ? '/'+entry.slash[0].name : prefix+entry.name;
+}
+
 function answerQuestion(entries, text, {prefix='>', support=false} = {}) {
-    if (!support && !question(text)) return null;
+    const overview = asksForOverview(text);
+    if (!support && !overview && !asksAboutCommand(text)) return null;
+    if (overview) {
+        const options = starters.flatMap(([name, label]) => {
+            const entry = entries.find(e => e.name === name);
+            return entry ? ['• '+label+' · '+commandReference(entry, prefix)] : [];
+        });
+        return ['Puedo ayudarte a usar estas funciones de Discord.', ...options, 'Abre /help para ver los comandos disponibles aquí o dime qué quieres hacer.'].join('\n');
+    }
     const result = rank(entries, text, '', prefix);
     if (result.advice) return result.advice;
     if (result.best) return formatAnswer(result.best, prefix);
-    if (result.explicit) return 'No encuentro ese comando entre los disponibles aquí. Consulta '+prefix+'help para ver tus opciones.';
-    if (result.items.length && (support || /\b(?:cmd|comandos?)\b/i.test(text))) {
-        return 'Encontré varias opciones. ¿Cuál necesitas?\n'+result.items.slice(0,3).map(e => prefix+e.name+' — '+e.description).join('\n');
+    if (result.items.length) {
+        return ['Estas opciones pueden servirte.', ...result.items.slice(0,3).map(e => '• '+commandReference(e,prefix)+' · '+e.description),
+            'Dime cuál quieres usar o consulta '+prefix+'help.'].join('\n');
     }
+    if (result.explicit) return 'No encuentro ese comando entre los disponibles aquí. Consulta '+prefix+'help o dime qué quieres hacer y busco el comando para esa tarea.';
     return null;
 }
 module.exports = {helpEntries, formatAnswer, answerQuestion, question, rank};
