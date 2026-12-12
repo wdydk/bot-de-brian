@@ -132,11 +132,11 @@ function buildBot({ store, client, ai } = {}) {
                 catch(e){console.warn('[ACTIVITY]',e.code||e.name);}
             }
         }
-        const id = store.guild(guild.id).logChannel;
-        if (!id) return;
+        const cfg = store.guild(guild.id);
+        if (!cfg.logChannel) return;
         try {
-            const channel = await guild.channels.fetch(id);
-            if (channel?.isTextBased()) await channel.send({ embeds: [require('./src/audit-logs').buildAuditLog(guild,title,text)], allowedMentions:{parse:[],repliedUser:false} });
+            const channel = await guild.channels.fetch(cfg.logChannel);
+            if (channel?.isTextBased()) await channel.send({ embeds: [require('./src/audit-logs').buildAuditLog(guild,title,text,undefined,cfg.logStyle)], allowedMentions:{parse:[],repliedUser:false} });
         } catch (error) { console.error('[LOG]', error.code || error.name); }
     }
     const tickets = new Tickets(client, store, log);
@@ -683,7 +683,8 @@ function buildBot({ store, client, ai } = {}) {
         const result=await require('./src/official-community').run({client,store,ctx,defs:definitions,origin:publicOrigin(process.env),args,runtime:officialRuntime});
         return privateReply(ctx,result);
     });
-    const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets, extraTickets });
+    const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets, extraTickets,
+        tickets, openGreeting: (...args) => guided.start(...args) });
     installAudit(client,store);
     installServerAudit(client,store,log);
     installServerPro({add,store,log,privateReply,previewAdminPlan,analytics,tickets,lookupCommand:name=>commands.get(aliases.get(name)||name)});
@@ -946,7 +947,7 @@ function buildBot({ store, client, ai } = {}) {
 
     const { GuidedCommunity } = require('./src/guided-community');
     const { draftAI, openGreeting } = installDesignCommands({ add, store, studio, ai, tickets, getChannel, optConfig, emojiFinder, openSetup:(ctx,kind,prompt)=>guided.start(ctx,kind,prompt) });
-    const guided = new GuidedCommunity(store,communityExpansion,openGreeting);
+    const guided = new GuidedCommunity(store,communityExpansion,openGreeting,guildId=>ai.available&&store.guild(guildId).ai);
     add('reactionrole','Configura un panel de roles por reacción con vista previa','>reactionrole [#canal] [@rol]',{...optConfig(P.ManageRoles),params:[textParam('opciones','Canal y rol opcionales',false)]},async(ctx,args)=>guided.start(ctx,'reaction',ctx.rawArgs??args.join(' ')));
     async function setAutorole(ctx, input) {
         const member = await ctx.guild.members.fetch({ user: ctx.user.id, force: true });

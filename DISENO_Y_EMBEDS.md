@@ -2,6 +2,8 @@
 
 Esta actualización añade plantillas de bienvenida/despedida, un editor de embeds en Discord, borradores con IA, diseños de tickets y apariencia personalizable de la web. Los ajustes pertenecen a cada servidor. La memoria sigue en `timmy-v3.json`.
 
+En `/setup` → **Diseños de embeds**, elige un tipo de mensaje y compara los estilos en privado antes de guardarlos. Puedes personalizar registros, el panel y la apertura de tickets, bienvenidas, despedidas, niveles, boosts, verificación, sorteos y avisos de eventos. Cambiar de estilo en el panel de tickets conserva el diseño de `/ticketdesign` como opción **Personalizado**. Usa `/ticketpanel` para actualizar el mensaje ya publicado.
+
 ## 1. Aplicar la actualización que ya está preparada
 
 Si Railway ya está conectado a este repositorio y tu web funciona:

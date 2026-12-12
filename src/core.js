@@ -37,10 +37,11 @@ function render(text, member) {
 function guildDefaults() {
     return {
         prefix: process.env.PREFIX || '>', welcome: null, goodbye: null,
-        autorole: null, logChannel: null, djRole: null, snipe: false,
+        autorole: null, logChannel: null, logStyle: 'clasico', djRole: null, snipe: false,
         automod: false, bansEnabled: true, ai: true, knowledge: '', knowledgePages: {}, knowledgeRevision: 0, reactions: [],
         serverActivity: [], serverBackups: [], analytics: {enabled:false}, custom: {}, customActions: {}, staffPolicy: {mode:'off',staff:null,mod:null,admin:null,channel:null,minutes:10,whitelist:[],revision:0}, chatRules: [], delegatedRoles: {}, warnings: {}, roleButtons: {},
         ticketCategory: null, supportRole: null, ticketPanelChannel: null, ticketPanelMessage: null, extraTicketPanels: {}, briUsers: {},
+        ticketPanelTheme: null, ticketOpeningTheme: 'clasico', giveawayEmbedStyle: 'clasico', eventEmbedStyle: 'clasico',
         levels: { enabled: false, channelId: null, template: '', revision: 0 }, levelRoles: {},
         boosts: { enabled: false, channelId: null, template: '', perks: '', roleId: null, revision: 0 }, boostMembers: {}, personalRoles: {},
         birthday: { enabled: false, channelId: null, roleId: null, timezone: 'UTC', hour: '00:00', text: '🎂 ¡Feliz cumpleaños, {user}! Que tengas un gran día.', revision: 0 }, birthdays: {}, birthdayDeliveries: {},

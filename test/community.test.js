@@ -481,6 +481,59 @@ test('el selector de registros valida el destino y persiste la misma opción que
     assert.deepEqual(closed.embeds, []);
 });
 
+test('setup muestra distintas familias de embeds y guarda solo después de confirmar', async t => {
+    const h = harness(t);
+    const cfg = h.store.guild(ids.guild);
+    const root = (await pressSetup(h, h.owner, null)).payload;
+    const hub = (await pressSetup(h, h.owner, setupControl(root, 'Diseños de embeds'))).payload;
+    const types = setupControl(hub, 'Tipo de mensaje');
+    assert.equal(types.options.length, 10);
+    const open = async type => (await pressSetup(h, h.owner, types, ['design:' + type])).payload;
+    const choose = async (page, style) => (await pressSetup(h, h.owner, setupControl(page, 'Estilo del mensaje'), [style])).payload;
+    const save = page => pressSetup(h, h.owner, setupControl(page, 'Guardar estilo'));
+
+    let log = await choose(await open('log'), 'ficha');
+    log = (await pressSetup(h, h.owner, setupControl(log, 'Tipo de registro de ejemplo'), ['cleanup'])).payload;
+    assert.ok(log.embeds[0].toJSON().fields.length);
+    assert.equal(cfg.logStyle, 'clasico');
+    const stolen = await pressSetup(h, h.normal, setupControl(log, 'Guardar estilo'));
+    assert.match(stolen.payload.content, /pertenece a otra persona/);
+    assert.equal(cfg.logStyle, 'clasico');
+    await save(log);
+    assert.equal(new Store(h.dir).guild(ids.guild).logStyle, 'ficha');
+
+    cfg.ticketTemplate = '{embed}$v{title: Centro personalizado}';
+    const custom = await open('panel');
+    assert.equal(custom.embeds[0].title, 'Centro personalizado');
+    const preset = await choose(custom, 'guiado');
+    assert.match(preset.embeds[0].title, /Centro de ayuda/);
+    assert.equal(cfg.ticketPanelTheme, null);
+    await save(preset);
+    assert.equal(cfg.ticketPanelTheme, 'guiado');
+    assert.equal(cfg.ticketTemplate, '{embed}$v{title: Centro personalizado}');
+    await save(await choose(await open('panel'), 'personalizado'));
+    assert.equal(cfg.ticketPanelTheme, 'personalizado');
+
+    const opening = await choose(await open('ticket'), 'compacto');
+    assert.equal(setupControl(opening, 'Atender').disabled, true);
+    await save(opening);
+    assert.equal(cfg.ticketOpeningTheme, 'compacto');
+
+    const event = await choose(await open('event'), 'ficha');
+    assert.ok(event.embeds.length);
+    const classicEvent = await choose(event, 'clasico');
+    assert.deepEqual(classicEvent.embeds, []);
+    assert.match(classicEvent.content, /Noche de juegos/);
+    await save(event);
+    assert.equal(cfg.eventEmbedStyle, 'ficha');
+    const giveaway = await choose(await open('giveaway'), 'compacto');
+    assert.ok(giveaway.embeds.length);
+    await save(giveaway);
+    assert.equal(cfg.giveawayEmbedStyle, 'compacto');
+    assert.deepEqual(h.seen, []);
+    assert.equal(h.store.guild('otro').logStyle, 'clasico');
+});
+
 test('/ban revalida el acceso aunque Discord permita abrir el comando y registra el motivo', async t => {
     const h = harness(t), bans = [], records = [];
     h.bot.permissions.add(P.BanMembers);
@@ -623,6 +676,13 @@ test('niveles se preparan al guardar, crean una vez los cinco roles y conservan 
     page = await h.click(who, page, 'Canal para anunciar el nivel (opcional)', [h.dest.id]);
     page = await h.click(who, page, 'Siguiente');
     page = await h.form(who, page, 'Editar mensaje', { template: '{embed}$v{message: {user.mention}}$v{description: {level}/{xp}}$v{thumbnail: {user.avatar}}$v{button: Ver niveles && https://example.com/niveles}' });
+    assert.equal(setupControl(page, 'Estilo del embed').options.find(option => option.default).value, 'personalizado');
+    page = await h.click(who, page, 'Estilo del embed', ['destacado']);
+    assert.deepEqual(page.embeds[1].fields.map(field => field.value), ['5', '500 XP']);
+    page = await h.click(who, page, 'Estilo del embed', ['compacto']);
+    assert.equal(page.embeds[1].title, 'Nivel 5');
+    assert.equal(h.cfg.levels.template, '');
+    page = await h.click(who, page, 'Estilo del embed', ['personalizado']);
     assert.equal(page.embeds[1].description, '5/500');
     assert.equal(setupControl(page, 'Ver niveles').url, 'https://example.com/niveles');
     page = await h.click(who, page, 'Siguiente');
@@ -690,6 +750,9 @@ test('boosts no duplican anuncios entre eventos, entregan un rol opcional y cons
     page = await h.form(who, page, 'Editar beneficios', { perks: 'Sala privada y color especial' });
     page = await h.click(who, page, 'Rol temporal de recompensa (opcional)', [reward.id]);
     page = await h.click(who, page, 'Siguiente');
+    page = await h.click(who, page, 'Estilo del embed', ['destacado']);
+    const perks = page.embeds[1].fields[0];
+    assert.deepEqual({ name: perks.name, value: perks.value }, { name: 'Beneficios del boost', value: 'Sala privada y color especial' });
     page = await h.click(who, page, 'Siguiente');
     assert.match((await h.click(who, page, 'Guardar')).content, /guardada/);
     assert.match(await h.send(h.normal, '>ask ¿Qué me dan si boosteo?'), /Sala privada y color especial/);
@@ -700,7 +763,7 @@ test('boosts no duplican anuncios entre eventos, entregan un rol opcional y cons
     const system = (id, ms) => h.send(h.normal, '', { id, type: MessageType.GuildBoost, system: true, createdTimestamp: since + ms });
     await system('810000000000000001', 0); await system('810000000000000001', 0);
     assert.equal(h.published.length, 1); assert.ok(h.normal.roles.cache.has(reward.id));
-    assert.match(h.published[0].embeds[0].description, /Sala privada/);
+    assert.deepEqual(h.published[0].embeds[0].fields[0], perks);
     await system('810000000000000002', 1000); assert.equal(h.published.length, 2);
     h.normal.premiumSinceTimestamp = null; await update({ premiumSinceTimestamp: since }, h.normal);
     assert.equal(h.normal.roles.cache.has(reward.id), false); assert.equal(h.cfg.boostMembers[h.normal.id], undefined);
@@ -723,10 +786,18 @@ test('verificación revisada publica un panel, aísla el ticket, entrega y retir
     page = await h.click(who, page, 'Rol que se retira al aprobar (opcional)', [pending.id]);
     page = await h.click(who, page, 'Siguiente');
     page = await h.form(who, page, 'Editar panel y preguntas', { title: 'Entrada de HD', text: 'Solicita acceso.', questions: '¿Cómo te llamas?\n¿Leíste las reglas?', color: '#7755aa', banner: '' });
+    page = await h.click(who, page, 'Estilo del embed', ['compacto']);
+    assert.equal(page.embeds[1].toJSON().fields, undefined);
+    page = await h.click(who, page, 'Estilo del embed', ['destacado']);
+    assert.equal(page.embeds[1].toJSON().fields.length, 2);
+    assert.equal(setupControl(page, 'Solicitar verificación').disabled, true);
     page = await h.click(who, page, 'Siguiente');
     assert.equal(h.published.length, 0); assert.match(page.embeds[0].toJSON().description, /Entrada de HD/);
     await h.click(who, page, 'Guardar'); assert.equal(h.published.length, 1);
+    assert.deepEqual(h.published[0].embeds[0].toJSON(), page.embeds[1].toJSON());
+    assert.equal(setupControl(h.published[0], 'Solicitar verificación').disabled, false);
     const cfg = h.cfg.verification, apply = 'tm:verify:apply:' + cfg.nonce;
+    assert.equal(new Store(h.dir).guild(ids.guild).verification.style, 'destacado');
     const dialog = await h.verify(h.normal, h.dest, apply, { messageId: cfg.messageId });
     assert.equal(dialog.modal.components.length, 2);
     const submit = () => h.verify(h.normal, h.dest, dialog.modal.custom_id, { fields: { q0: 'Papu', q1: 'Sí' } });

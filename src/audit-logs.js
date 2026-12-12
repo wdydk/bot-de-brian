@@ -1,5 +1,24 @@
 'use strict';
 const {EmbedBuilder,escapeMarkdown}=require('discord.js');
+const auditLogStyles = [
+    { value: 'clasico', label: 'Clásico', description: 'Categoría, avatar y detalles en una lista' },
+    { value: 'ficha', label: 'Ficha', description: 'Datos en campos separados para encontrarlos de un vistazo' },
+    { value: 'compacto', label: 'Compacto', description: 'Detalles en una lista, con la categoría al pie' }
+];
+const exampleMember = 'Sam · Miembro';
+const examples = [
+    { value: 'moderation', label: 'Advertencia', description: 'Responsable, persona, canal y motivo', title: 'Advertencia',
+        data: { actor: 'Ari · Moderación', target: exampleMember, channel: '#chat-ejemplo', reason: 'Mensajes repetidos después del aviso.' } },
+    { value: 'cleanup', label: 'Limpieza de mensajes', description: 'Responsable, canal y cantidad', title: 'Limpieza',
+        data: { actor: 'Ari · Moderación', channel: '#chat-ejemplo', count: 7 } },
+    { value: 'ticket', label: 'Ticket cerrado', description: 'Responsable, solicitante y detalles', title: 'Ticket cerrado',
+        data: { actor: 'Ari · Soporte', target: exampleMember, targetLabel: 'Solicitante', channel: '#ticket-ejemplo', detail: 'Consulta resuelta.' } }
+];
+const auditLogExamples = examples.map(({ value, label, description }) => ({ value, label, description }));
+
+function auditLogStyle(value) {
+    return auditLogStyles.some(style => style.value === value) ? value : 'clasico';
+}
 const styles={
     'Roles de miembro modificados':[0x9a7cf4,'AUDITORÍA','Roles de miembro modificados'],
     'Miembro actualizado':[0x4b8bff,'AUDITORÍA','Miembro actualizado'],
@@ -59,14 +78,20 @@ function entity(guild,kind,value){
     const role=guild.roles?.cache?.get(id),name=obj?.name||role?.name;
     return obj?.deleted?(name?clean(name,90)+' · ':'')+'ID '+id:(name?clean(name,90)+' · ':'')+'<@&'+id+'>';
 }
-function buildAuditLog(guild,title,data,now=new Date()){
+function buildAuditLog(guild,title,data,now=new Date(),appearance){
+    const style = auditLogStyle(appearance);
     const [color,category,label]=Object.hasOwn(styles,title)?styles[title]:[0x7c83ff,'ACTIVIDAD',String(title||'Registro')];
-    const e=new EmbedBuilder().setColor(color).setAuthor({name:'TIMMY MAX · '+category}).setTitle(label.slice(0,256)).setTimestamp(now).setFooter({text:'Registro de actividad'});
+    const compact = style === 'compacto';
+    const e = new EmbedBuilder().setColor(color).setTitle(label.slice(0,256)).setTimestamp(now)
+        .setFooter({text: compact ? category + ' · Registro de actividad' : 'Registro de actividad'});
+    if (!compact) e.setAuthor({name:'TIMMY MAX · '+category});
     if(typeof data!=='object'||!data){
-        e.setDescription(clean(data,3500)||'Sin detalles.');return e;
+        e.setDescription(clean(data,3500).slice(0,4000)||'Sin detalles.');return e;
     }
-    const lines=[];
-    const add=(key,value)=>{if(value!==undefined&&value!==null&&value!=='')lines.push('**'+key+':** '+value);};
+    const rows = [];
+    const add = (name, value, inline = true) => {
+        if (value !== undefined && value !== null && value !== '') rows.push({ name, value, inline });
+    };
     if(data.actor)add(data.actorLabel||'Responsable',entity(guild,'user',data.actor));
     if(data.target)add(data.targetLabel||'Usuario',entity(guild,'user',data.target));
     if(data.channel)add('Canal',entity(guild,'channel',data.channel));
@@ -74,9 +99,17 @@ function buildAuditLog(guild,title,data,now=new Date()){
     if(data.count!==undefined)add('Mensajes eliminados',clean(data.count,30));
     if(data.action)add('Acción',clean(data.action,120));
     if(data.duration)add('Duración',clean(data.duration,100));
-    if(data.reason)add('Motivo',clean(data.reason,500));
-    if(data.detail)add('Detalles',clean(data.detail,1500));
-    e.setDescription(lines.join('\n').slice(0,4000)||'Sin detalles.');
+    if(data.reason)add('Motivo',clean(data.reason,500),false);
+    if(data.detail)add('Detalles',clean(data.detail,1500),false);
+    const lines = [];
+    const fields = [];
+    for (const row of rows) {
+        if (style === 'ficha' && row.name.length <= 256 && row.value.length <= 1024) fields.push(row);
+        else lines.push('**' + row.name + ':** ' + row.value);
+    }
+    if (fields.length) e.addFields(fields);
+    if (lines.length || !fields.length) e.setDescription(lines.join('\n').slice(0,4000) || 'Sin detalles.');
+    if (compact) return e;
     const user=data.target||data.actor;
     const uid=typeof user==='object'?user.id:user;
     const member=guild.members?.cache?.get(uid);
@@ -84,4 +117,11 @@ function buildAuditLog(guild,title,data,now=new Date()){
     if(typeof url==='string'&&/^https:\/\/cdn\.discordapp\.com\//u.test(url))e.setThumbnail(url);
     return e;
 }
-module.exports={buildAuditLog};
+
+function previewAuditLog(style, sample) {
+    const example = examples.find(item => item.value === sample) || examples[0];
+    const guild = { members: {cache: new Map([[exampleMember, {displayAvatarURL: () => 'https://cdn.discordapp.com/embed/avatars/0.png'}]])} };
+    return buildAuditLog(guild, example.title, example.data, undefined, style);
+}
+
+module.exports = { buildAuditLog, auditLogStyle, auditLogStyles, auditLogExamples, previewAuditLog };

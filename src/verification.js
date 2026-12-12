@@ -18,13 +18,24 @@ const input = (key, label, max) => new TextInputBuilder().setCustomId(key).setLa
 const silent = { parse: [], repliedUser: false };
 const hidden = { flags: MessageFlags.Ephemeral };
 
-function panel(settings, nonce) {
+function verificationPanel(settings, nonce) {
     const card = new EmbedBuilder().setColor(settings.color || '#84B9A6')
-        .setAuthor({name:'Timmy Max  ·  Verificación'}).setTitle(settings.title).setDescription(settings.text)
-        .addFields({name:'Cómo continuar',value:'Abre tu solicitud con el botón. El equipo revisará tus respuestas en un canal privado.'})
+        .setTitle(settings.title).setDescription(settings.text)
         .setFooter({text:'Solo tú y el equipo autorizado podrán leer tu solicitud.'});
+    if (settings.style !== 'compacto') {
+        card.setAuthor({name:'Timmy Max  ·  Verificación'});
+        if (settings.style === 'destacado') {
+            card.addFields(
+                { name: '1. Envía tu solicitud', value: 'Pulsa el botón y completa las preguntas si aparecen.' },
+                { name: '2. Espera la revisión', value: 'El equipo responderá en tu canal privado.' }
+            );
+        } else {
+            card.addFields({name:'Cómo continuar',value:'Abre tu solicitud con el botón. El equipo revisará tus respuestas en un canal privado.'});
+        }
+    }
     if (settings.banner) card.setImage(settings.banner);
-    return { embeds: [card], components: [row(button('apply:' + nonce, 'Solicitar verificación', ButtonStyle.Primary))], allowedMentions: silent };
+    const apply = button(nonce ? 'apply:' + nonce : 'preview', 'Solicitar verificación', ButtonStyle.Primary).setDisabled(!nonce);
+    return { embeds: [card], components: [row(apply)], allowedMentions: silent };
 }
 function verificationName(member,uid){
     const slug=String(member.displayName||member.user?.username||'usuario').normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/gu,'-').replace(/^-+|-+$/gu,'').slice(0,72)||'usuario';
@@ -38,7 +49,7 @@ class Verification {
     async publish(ctx, settings, channel) {
         const old = this.store.guild(ctx.guild.id).verification;
         const nonce = randomBytes(8).toString('hex');
-        const data = panel(settings, nonce);
+        const data = verificationPanel(settings, nonce);
         let msg;
         if (old.channelId === channel.id && old.messageId) {
             try { msg = await channel.messages.fetch(old.messageId); }
@@ -236,4 +247,4 @@ class Verification {
         return true;
     }
 }
-module.exports = { Verification, verificationName };
+module.exports = { Verification, verificationName, verificationPanel };

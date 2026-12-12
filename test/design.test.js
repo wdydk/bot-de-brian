@@ -216,3 +216,45 @@ test('canceling a greeting draft preserves its previous persisted configuration'
  assert.equal(greetings(cfg,'welcome')[0].text,'Hola {user}');
  await assert.rejects(bot.studio.handle(interaction(h,id)),/expiró/);
 });
+
+test('el asistente de bienvenida previsualiza en privado y el evento usa el diseño guardado',async t=>{
+ const bot=app(t),h=context(),cfg=bot.store.guild(A);
+ cfg.welcome={channelId:C,text:'{embed}$v{title: Diseño anterior}$v{description: Hola {user.name}}$v{button: Reglas && https://example.com/reglas}'};
+ await bot.client.listeners('messageCreate')[0]({guild:h.guild,channel:h.channel,author:h.user,content:',welcome setup'});
+ const deliver=bot.client.listeners('interactionCreate')[0];
+ const controls=payload=>payload.components.flatMap(row=>(row.toJSON?.()||row).components);
+ const launcher=h.sent[0];
+ assert.equal(launcher.embeds,undefined);
+ assert.doesNotMatch(launcher.content,/Diseño anterior/);
+ let screen,flags;
+ const press=(control,values)=>deliver({
+  guild:h.guild,guildId:A,channel:h.channel,channelId:C,user:h.user,customId:control.custom_id,
+  isButton:()=>control.type===2,isStringSelectMenu:()=>control.type===3,isModalSubmit:()=>false,
+  values,deferUpdate:async()=>{},deferReply:async options=>{flags=options.flags;},
+  editReply:async payload=>{screen=payload;},update:async payload=>{screen=payload;},
+  followUp:async payload=>h.replies.push(payload)
+ });
+ await press(controls(launcher)[0]);
+ assert.equal(flags,64);
+ assert.equal(screen.embeds[0].title,'Diseño anterior');
+ assert.equal(controls(screen).find(control=>control.label==='Reglas').url,'https://example.com/reglas');
+ assert.deepEqual(controls(screen).find(control=>control.type===8).default_values,[{id:C,type:'channel'}]);
+ await press(controls(screen).find(control=>control.type===3),['card']);
+ assert.equal(screen.embeds[0].title,'Te damos la bienvenida');
+ assert.equal(screen.embeds[0].fields[0].value,'42');
+ assert.match(screen.content,new RegExp(U));
+ assert.deepEqual(screen.allowedMentions,{parse:[],repliedUser:false});
+ await press(controls(screen).find(control=>control.label==='Abrir editor'));
+ const studioPreview=h.replies.at(-1);
+ assert.equal(studioPreview.flags,64);
+ assert.equal(studioPreview.embeds[0].title,'Te damos la bienvenida');
+ assert.match(greetings(cfg,'welcome')[0].text,/Diseño anterior/);
+ assert.equal(h.sent.length,1);
+ const save=controls(studioPreview).find(control=>control.label==='Guardar diseño');
+ await press(save);
+ const restored=new Store(bot.store.directory);
+ await sendGreeting(h.member,restored,'welcome');
+ assert.deepEqual(h.sent[1].embeds,studioPreview.embeds);
+ assert.equal(h.sent[1].content,studioPreview.content);
+ assert.deepEqual(h.sent[1].allowedMentions.users,[U]);
+});
