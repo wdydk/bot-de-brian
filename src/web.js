@@ -18,6 +18,7 @@ const { P } = require('./permissions');
 const { homeContent, guideContent } = require('./guide');
 const { installPage } = require('./install-page');
 const { readModules, discordInvite } = require('./install-planner');
+const { userInstallURL } = require('./discord-user-install');
 const { createAvatarResolver, placeholder } = require('./bot-avatar');
 const {isBotOwner}=require('./music-library');
 const {createWebAI,WebAIError}=require('./web-ai');
@@ -30,6 +31,7 @@ const {staffQueues}=require('./staff-queues');
 const {suggestion,createGuidedActions}=require('./web-ai-actions');
 const { CREATOR_ID } = require('./sensei');
 const { VOICE_CONTROL_PATH, renderVoiceControl, mutateVoiceControl } = require('./voice-ai/web');
+const OFFICIAL_APPLICATION_ID = '1422829801995243520';
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const random = () => randomBytes(32).toString('base64url');
 const equal = (a, b) => typeof a === 'string' && typeof b === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) && timingSafeEqual(Buffer.from(a), Buffer.from(b));
@@ -105,7 +107,7 @@ function ownerConfirmPage(session, configured, pending, name) {
 }
 function inviteURL() {
     // Official Timmy Max server installation link, explicitly selected by the operator.
-    return 'https://discord.com/oauth2/authorize?client_id=1422829801995243520&integration_type=0';
+    return `https://discord.com/oauth2/authorize?client_id=${OFFICIAL_APPLICATION_ID}&integration_type=0`;
 }
 function landing(configured, client, canInvite, session, demo) {
     const stats = publicStats(client);
@@ -564,6 +566,7 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
             if(route==='/commands'){
                 return reply(res,200,layout('Comandos públicos',commandDirectory(publicEntries,url.searchParams,escape),session,configured));
             }
+            if (route === '/instalar/cuenta') return redirect(res, userInstallURL(OFFICIAL_APPLICATION_ID));
             if (route === '/instalar' || route === '/instalar/discord') {
                 let selection;
                 try { selection = readModules(url.searchParams); }

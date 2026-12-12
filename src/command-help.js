@@ -24,9 +24,9 @@ const hints = {
     greroll:'elegir otro ganador sorteo repetir', gend:'terminar finalizar cerrar sorteo',
     robloxlink:'vincular vinculo enlazar cuenta roblox verificar',
     translate:'traducir traduzco traduccion idioma', profile:'perfil competitivo tsb roblox',
-    hug:'abrazo abrazar abrazame virtual privado dm',
-    kiss:'beso besar besame virtual privado dm',
-    slap:'bofetada cachetada palmada golpecito broma anime privado dm',
+    hug:'abrazo abrazar abrazame virtual privado dm mensaje directo',
+    kiss:'beso besar besame virtual privado dm mensaje directo',
+    slap:'bofetada cachetada palmada golpecito broma anime privado dm mensaje directo',
     familia:'familia familiar relacion padres padre madre hijos hijo hija pareja adopcion veo consultar mostrar',
     adopt:'adoptar adopcion invitar hijo hija familia',
     unadopt:'desadoptar quitar terminar retirar cancelar eliminar elimino adopcion hijo hija padre madre familia',
@@ -46,8 +46,12 @@ const examples = {
     cumple:'>cumple 17/05', gif:'>gif normal 3', color:'>color #b8a5ff', dado:'>dado 20'
 };
 const instantSocialSteps = [
-    'En un servidor, elige usuario o pega una mención o ID en id. En un mensaje directo con Timmy, puedes omitir el destinatario para interactuar con él.',
-    'El resultado ficticio se muestra de inmediato en el chat donde usaste el comando.'
+    'En el menú /, elige a la persona en usuario. En tu chat con Timmy puedes dejar ese campo vacío para interactuar con él.',
+    'Para usarlo en mensajes directos con otras personas, añade Timmy a tu cuenta de Discord y abre el comando con /. El GIF aparece en ese chat.'
+];
+const familyInviteSteps = [
+    'En un mensaje directo con otras personas, instala Timmy en tu cuenta y selecciona a quién invitar. Solo esa persona puede responder con los botones del mensaje.',
+    'En un servidor con Social Center activo, Timmy envía la invitación al chat privado de la persona invitada con el bot.'
 ];
 const steps = {
     help: ['Escribe el nombre de un comando o una categoría para ver sus opciones.'],
@@ -71,12 +75,12 @@ const steps = {
     hug: instantSocialSteps,
     kiss: instantSocialSteps,
     slap: instantSocialSteps,
-    socialprivacy: ['Elige Desactivar o Activar. El ajuste se guarda por separado para cada servidor y para tu chat directo con Timmy.'],
-    familia: ['Consulta tu pareja, padres e hijos virtuales del servidor. Elige usuario para ver la familia de otro miembro.'],
-    marry: ['Elige a una persona del servidor. Podrá aceptar o rechazar la invitación en un mensaje directo.'],
-    adopt: ['Elige a una persona del servidor. La adopción virtual se registra cuando acepta la invitación privada.'],
-    unadopt: ['Pega una mención o ID en usuario. Cualquiera de las dos personas puede retirar esa adopción.'],
-    divorce: ['Úsalo en el servidor donde estás casado virtualmente para terminar el matrimonio.']
+    socialprivacy: ['Elige Desactivar o Activar. Puedes guardar una preferencia para tus mensajes directos y otra en cada servidor.'],
+    familia: ['En mensajes directos, consulta en privado tu pareja, padres e hijos virtuales. En un servidor, consulta sus vínculos o elige usuario para ver la familia de otro miembro.'],
+    marry: familyInviteSteps,
+    adopt: familyInviteSteps,
+    unadopt: ['Pega una mención o ID en usuario. Cualquiera de las dos personas puede retirar la adopción desde mensajes directos o desde el servidor donde se guardó.'],
+    divorce: ['Termina tu matrimonio virtual desde mensajes directos o desde el servidor donde se guardó.']
 };
 const tsbDescriptions = {
     torneo:'Tablero PNG de 2 a 15 jugadores con avatar Discord, premio y eliminación directa. Necesitas perfil Roblox verificado. El equipo autorizado registra partidas con match y ganador; marcador opcional.',
@@ -119,10 +123,13 @@ function helpEntries(catalog) {
     return entries;
 }
 
-function formatAnswer(entry, prefix = '>') {
-    const usage = entry.usage.replace(/(^|[\s|])>(?=[a-z0-9])/g, (_,before) => before+prefix);
-    const lines = [entry.description, ...(entry.steps || []), 'Con prefijo · '+usage];
-    if (entry.example) lines.push('Prueba con '+prefix+entry.example.slice(1));
+function formatAnswer(entry, prefix = '>', slashOnly = false) {
+    const lines = [entry.description, ...(entry.steps || [])];
+    if (!slashOnly) {
+        const usage = entry.usage.replace(/(^|[\s|])>(?=[a-z0-9])/g, (_,before) => before+prefix);
+        lines.push('Con prefijo · '+usage);
+        if (entry.example) lines.push('Prueba con '+prefix+entry.example.slice(1));
+    }
     for (const route of entry.slash) {
         const required = route.options.filter(o => o.required).map(o => o.name);
         const optional = route.options.filter(o => !o.required).map(o => o.name);
@@ -132,7 +139,7 @@ function formatAnswer(entry, prefix = '>') {
         ].filter(Boolean);
         lines.push('En el menú de Discord, elige /'+route.name+'.'+(fields.length ? ' '+fields.join(' ') : ''));
     }
-    if (entry.aliases.length) lines.push('También funciona con '+entry.aliases.map(a => prefix+a).join(', ')+'.');
+    if (!slashOnly && entry.aliases.length) lines.push('También funciona con '+entry.aliases.map(a => prefix+a).join(', ')+'.');
     if(entry.flatTsbScore)lines.push('En el menú de Discord, elige /tsb con la acción Score (1v1). Se abrirá el formulario de jugadores y resultado.');
     if (entry.category === 'TSB' && !['tsb help','tsb leave'].includes(entry.name)) lines.push('Se usa en un servidor con TSB Competitive activo.');
     return lines.join('\n');

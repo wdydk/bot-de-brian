@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
-const { ChannelType, PermissionsBitField, Collection, ActivityType, MessageFlags } = require('discord.js');
+const { ChannelType, PermissionsBitField, Collection, ActivityType, MessageFlags, InteractionContextType } = require('discord.js');
 const { createAudioPlayer, NoSubscriberBehavior, VoiceConnectionStatus } = require('@discordjs/voice');
 const { buildBot } = require('../index');
 const { Store } = require('../src/core');
@@ -15,6 +15,7 @@ const { TikTokDownloads } = require('../src/tiktok');
 
 const G='110000000000000001', OWNER='210000000000000001', OTHER='210000000000000002', BOT='210000000000000003';
 const CHILD='210000000000000004', DM='310000000000000005';
+const PRIVATE_CHAT='310000000000000006', GROUP_DM='310000000000000007';
 const CHANNEL='310000000000000001', CATEGORY='310000000000000002', VOICE='310000000000000003', ROLE='410000000000000001';
 const SPOTIFY='https://open.spotify.com/intl-es/track/5DdWTn9Snp801vg4bm0EXP?si=prueba';
 const TIKTOK='https://www.tiktok.com/@timmy/video/7234567890123456789';
@@ -184,7 +185,7 @@ function fixture(t) {
         return [...replies];
     }
     async function mediaMessage(content,{reference=false}={}){now+=45000;replies.length=0;const files=new Collection([[attachment.id,attachment]]);await client.listeners('messageCreate')[0]({guild,channel:text,member:owner,author:owner.user,content,attachments:reference?new Collection():files,...(reference?{reference:{messageId:'510000000000000009'},fetchReference:async()=>({channelId:CHANNEL,attachments:files})}:{})});return [...replies];}
-    const dm={guild:null,guildId:null,channel:{id:DM,type:ChannelType.DM,send},channelId:DM,member:null};
+    const dm={guild:null,guildId:null,channel:{id:DM,type:ChannelType.DM,send},channelId:DM,member:null,context:InteractionContextType.BotDM};
     async function dmMessage(content,who=OWNER){
         now+=45000;replies.length=0;
         await client.listeners('messageCreate')[0]({...dm,author:members.get(who).user,content,attachments:new Collection()});
@@ -195,9 +196,12 @@ function fixture(t) {
 
 test('hug, kiss y slap funcionan sin activar Social Center y conservan las preferencias del DM', async t => {
     const {app,store,nativeCall,dm,dmMessage}=fixture(t);
-    const contexts=new Map(app.slashDefinitions().map(definition=>[definition.name,definition.contexts]));
-    for (const name of ['hug','kiss','slap','socialprivacy']) assert.deepEqual(contexts.get(name),[0,1]);
-    assert.deepEqual(contexts.get('familia'),[0]);
+    const definitions=new Map(app.slashDefinitions().map(definition=>[definition.name,definition]));
+    for (const name of ['help','hug','kiss','slap','socialprivacy','familia','divorce','unadopt','marry','adopt']) {
+        assert.deepEqual(definitions.get(name).integration_types,[0,1],name);
+        assert.deepEqual(definitions.get(name).contexts,['marry','adopt'].includes(name)?[0,2]:[0,1,2],name);
+    }
+    assert.deepEqual(definitions.get('ban').integration_types,[0]);
     assert.equal(Boolean(store.guild(G).socialEnabled),false);
     const card = (replies, name, target) => {
         assert.equal(replies.length,1);
@@ -218,6 +222,73 @@ test('hug, kiss y slap funcionan sin activar Social Center y conservan las prefe
     const [blocked]=await callDm('kiss',{usuario:OTHER});
     assert.match(blocked.content,/no está disponible/);
     card(await nativeCall('kiss',{usuario:OTHER}),'kiss',OTHER);
+});
+
+function userChat(dm, group=false) {
+    const id=group?GROUP_DM:PRIVATE_CHAT;
+    return {...dm,channelId:id,context:InteractionContextType.PrivateChannel,channel:{
+        id,type:group?ChannelType.GroupDM:ChannelType.DM,recipientIds:[OWNER,OTHER]
+    }};
+}
+
+test('los comandos de anime se muestran en el DM entre usuarios y en grupos', async t => {
+    const {nativeCall,dm}=fixture(t);
+    const privateDM=userChat(dm), group=userChat(dm,true);
+    const call=(name,values,where=privateDM,who=OWNER)=>nativeCall(name,values,who,null,null,null,where);
+    const [kiss]=await call('kiss',{});
+    assert.match(kiss.embeds[0].description,new RegExp(`<@${OTHER}>`));
+    assert.match(kiss.embeds[0].image.url,/timmy-kiss\.gif$/);
+    const [slap]=await call('slap',{usuario:CHILD},group);
+    assert.match(slap.embeds[0].description,new RegExp(`<@${CHILD}>`));
+    assert.deepEqual(slap.allowedMentions.parse,[]);
+    const [missingUser]=await call('hug',{},group);
+    assert.match(missingUser.content,/opción usuario/);
+    const [outsider]=await call('hug',{usuario:CHILD});
+    assert.match(outsider.content,/otra persona de este chat/);
+    const partial={...privateDM,channel:{id:PRIVATE_CHAT,type:ChannelType.DM}};
+    const [explicit]=await call('hug',{usuario:OTHER},partial);
+    assert.match(explicit.embeds[0].description,new RegExp(`<@${OTHER}>`));
+    await call('socialprivacy',{estado:'off'},dm,OTHER);
+    const [blocked]=await call('kiss',{});
+    assert.match(blocked.content,/no está disponible/);
+    const [help]=await call('help',{categoria:'/marry'});
+    assert.match(help.embeds[0].description,/elige \/marry/);
+    assert.doesNotMatch(help.embeds[0].description,/Con prefijo/);
+});
+
+test('el matrimonio y la adopción se aceptan en el chat original con la persona invitada', async t => {
+    const {store,nativeCall,dm}=fixture(t);
+    const chat=userChat(dm), group=userChat(dm,true);
+    const call=(name,values,who=OWNER,where=chat)=>nativeCall(name,values,who,null,null,null,where);
+    const press=(customId,who,where=chat)=>call(null,{},who,{
+        ...where,customId,message:{author:{id:BOT}},isButton:()=>true,isChatInputCommand:()=>false,
+        async deferUpdate(){this.deferred=true;}
+    });
+    const [marriage]=await call('marry',{});
+    const yes=marriage.components[0].components[0].custom_id;
+    assert.match(yes,/^tm:social:dm:/);
+    assert.equal(store.data.socialDirect,undefined);
+    assert.match((await press(yes,OWNER))[0].content,/No hay solicitud vigente/);
+    assert.match((await press(yes,OTHER,group))[0].content,/donde se creó/);
+    const [accepted]=await press(yes,OTHER);
+    assert.match(accepted.embeds[0].description,/celebraron un matrimonio/);
+    assert.deepEqual(accepted.components,[]);
+    assert.equal(store.data.socialDirect.socialMarriages[OWNER],OTHER);
+    assert.equal(new Store(store.directory).data.socialDirect.socialMarriages[OTHER],OWNER);
+    assert.equal(store.guild(G).socialMarriages,undefined);
+
+    const [adoption]=await call('adopt',{usuario:CHILD},OWNER,group);
+    const adoptionId=adoption.components[0].components[0].custom_id;
+    assert.match((await press(adoptionId,OTHER,group))[0].content,/No hay solicitud vigente/);
+    const [joined]=await press(adoptionId,CHILD,group);
+    assert.match(joined.embeds[0].description,/se unió a la familia/);
+    let replyFlags;
+    const [profile]=await call('familia',{},OWNER,{...chat,async deferReply(options){this.deferred=true;replyFlags=options.flags;}});
+    assert.equal(replyFlags,MessageFlags.Ephemeral);
+    assert.deepEqual(profile.embeds[0].fields.map(field=>field.value),[`<@${OTHER}>`,'—',`<@${CHILD}>`]);
+    assert.match((await call('divorce',{},OWNER,dm))[0].content,/disuelto/);
+    assert.match((await call('unadopt',{usuario:OWNER},CHILD,group))[0].content,/retirado/);
+    assert.deepEqual(store.data.socialDirect,{socialMarriages:{},socialParents:{}});
 });
 
 test('las invitaciones de matrimonio y adopción actualizan el perfil tras la aceptación', async t => {
