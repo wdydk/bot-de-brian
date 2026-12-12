@@ -8,6 +8,22 @@ const MAX_CHILDREN = 10;
 const isUserId = value => typeof value === 'string' && /^\d{17,20}$/u.test(value);
 const record = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 
+function familySettings(store, guildId) {
+    return guildId === null ? record(store.data.socialDirect) : store.guild(guildId);
+}
+
+function patchFamilySettings(store, guildId, changes) {
+    if (guildId !== null) return store.patchGuild(guildId, changes);
+    const previous = store.data.socialDirect;
+    store.data.socialDirect = { ...record(previous), ...changes };
+    try { store.save(); }
+    catch (error) {
+        if (previous === undefined) delete store.data.socialDirect;
+        else store.data.socialDirect = previous;
+        throw error;
+    }
+}
+
 function parentsOf(graph, childId) {
     const parents = Object.hasOwn(graph, childId) ? graph[childId] : null;
     return Array.isArray(parents) ? [...new Set(parents.filter(id => isUserId(id) && id !== childId))] : [];
@@ -36,7 +52,7 @@ function spouseOf(pairs, userId) {
 }
 
 function requireMembers(userId, otherId) {
-    if (!isUserId(userId) || !isUserId(otherId)) throw new UserError('Selecciona dos miembros del servidor.');
+    if (!isUserId(userId) || !isUserId(otherId)) throw new UserError('Selecciona dos miembros con cuentas de Discord válidas.');
     if (userId === otherId) throw new UserError('Elige a otra persona para formar un vínculo familiar.');
 }
 
@@ -50,7 +66,7 @@ function mentions(ids, max) {
 function createSocialFamily(store) {
     function validateAdoption(guildId, parentId, childId) {
         requireMembers(parentId, childId);
-        const graph = record(store.guild(guildId).socialParents);
+        const graph = record(familySettings(store, guildId).socialParents);
         const current = parentsOf(graph, childId);
         if (current.includes(parentId)) throw new UserError('Ese vínculo de adopción virtual ya existe.');
         if (current.length >= MAX_PARENTS) throw new UserError(`Esa persona ya tiene ${MAX_PARENTS} vínculos parentales virtuales.`);
@@ -61,13 +77,13 @@ function createSocialFamily(store) {
 
     function adopt(guildId, parentId, childId) {
         const { graph, current } = validateAdoption(guildId, parentId, childId);
-        store.patchGuild(guildId, { socialParents: { ...graph, [childId]: [...current, parentId] } });
+        patchFamilySettings(store, guildId, { socialParents: { ...graph, [childId]: [...current, parentId] } });
         return { parentId, childId };
     }
 
     function remove(guildId, userId, otherId) {
         requireMembers(userId, otherId);
-        const graph = record(store.guild(guildId).socialParents);
+        const graph = record(familySettings(store, guildId).socialParents);
         const actorIsParent = parentsOf(graph, otherId).includes(userId);
         const parentId = actorIsParent ? userId : otherId;
         const childId = actorIsParent ? otherId : userId;
@@ -77,14 +93,14 @@ function createSocialFamily(store) {
         const next = { ...graph };
         if (remaining.length) next[childId] = remaining;
         else delete next[childId];
-        store.patchGuild(guildId, { socialParents: next });
+        patchFamilySettings(store, guildId, { socialParents: next });
         return { parentId, childId };
     }
 
     function profile(guild, member) {
         const userId = member.id;
-        if (!isUserId(userId)) throw new UserError('Selecciona un miembro del servidor.');
-        const { socialParents, socialMarriages } = store.guild(guild.id);
+        if (!isUserId(userId)) throw new UserError('Selecciona un usuario de Discord.');
+        const { socialParents, socialMarriages } = familySettings(store, guild?.id ?? null);
         const graph = record(socialParents);
         const spouseId = spouseOf(record(socialMarriages), userId);
         const user = member.user || member;
@@ -94,7 +110,7 @@ function createSocialFamily(store) {
                 { name: 'Pareja virtual', value: spouseId ? `<@${spouseId}>` : '—', inline: true },
                 { name: 'Padres virtuales', value: mentions(parentsOf(graph, userId), MAX_PARENTS), inline: true },
                 { name: 'Hijos virtuales', value: mentions(childrenOf(graph, userId), MAX_CHILDREN), inline: true }
-            ).setFooter({ text: 'Familia virtual · ' + guild.name });
+            ).setFooter({ text: guild ? 'Familia virtual · ' + guild.name : 'Familia virtual · Mensajes directos' });
         const avatar = member.displayAvatarURL?.({size: 256}) || user.displayAvatarURL?.({size: 256});
         if (avatar) card.setThumbnail(avatar);
         return { embeds: [card], allowedMentions: { parse: [], repliedUser: false } };
@@ -103,4 +119,4 @@ function createSocialFamily(store) {
     return { validateAdoption, adopt, remove, profile };
 }
 
-module.exports = { createSocialFamily };
+module.exports = { createSocialFamily, familySettings, patchFamilySettings };

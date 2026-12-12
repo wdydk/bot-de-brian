@@ -1,4 +1,5 @@
 'use strict';
+const { InteractionContextType } = require('discord.js');
 const { P } = require('./permissions');
 const { delegated } = require('./delegation');
 const { restriction, canConfigure } = require('./staff-policy');
@@ -8,6 +9,10 @@ function isAdmin(member, guild = member?.guild) {
 }
 function canUse(definition, ctx) {
     if (definition.guild && !ctx.guild) return false;
+    if (!ctx.guild && !ctx.source?.guildId) {
+        const privateChat = ctx.source?.context === InteractionContextType.PrivateChannel;
+        if (privateChat ? !definition.privateChats : definition.botDm === false) return false;
+    }
     if(['setup','staffconfig'].includes(definition.name))return canConfigure(ctx.member,ctx.guild,{staffPolicy:ctx.staffPolicy});
     const restricted = restriction(definition,ctx);
     if (restricted !== null) return restricted;

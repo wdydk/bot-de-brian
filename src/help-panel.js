@@ -29,7 +29,7 @@ function openView(entries, query, prefix) {
     return { kind: 'home', notice: 'No encontré esa opción entre los comandos disponibles aquí. Elige una categoría o busca por lo que quieres hacer.' };
 }
 
-function render(id, view, { entries, prefix, origin, guild, levelsEnabled, aiEnabled }) {
+function render(id, view, { entries, prefix, origin, guild, levelsEnabled, aiEnabled, slashOnly }) {
     const actions = [];
     const card = new EmbedBuilder().setColor(0x7c83ff).setAuthor({ name: 'Timmy Max · Ayuda' });
     const categories = [...new Set(entries.map(e => e.category))].sort((a, b) => a.localeCompare(b, 'es'));
@@ -42,18 +42,18 @@ function render(id, view, { entries, prefix, origin, guild, levelsEnabled, aiEna
         default: view.category === category && view.kind !== 'search' }))));
 
     if (command) {
-        card.setTitle('Cómo usar ' + command.name).setDescription(formatAnswer(command, prefix)).setFooter({ text: command.category });
+        card.setTitle('Cómo usar ' + command.name).setDescription(formatAnswer(command, prefix, slashOnly)).setFooter({ text: command.category });
         actions.push(row(control('back', 'Volver'), control('home', 'Inicio')));
     } else if (view.kind === 'category' || view.kind === 'search') {
         const results = view.kind === 'search' ? rank(entries, view.query, '', prefix) : null;
         const matches = results?.items || entries.filter(e => e.category === view.category);
-        if (!matches.length) return render(id, { kind: 'home', notice: 'Estas opciones ya no están disponibles aquí.' }, { entries, prefix, origin, guild, levelsEnabled, aiEnabled });
+        if (!matches.length) return render(id, { kind: 'home', notice: 'Estas opciones ya no están disponibles aquí.' }, { entries, prefix, origin, guild, levelsEnabled, aiEnabled, slashOnly });
         const count = Math.ceil(matches.length / pageSize);
         const page = Math.max(0, Math.min(view.page, count - 1));
         const options = matches.slice(page * pageSize, (page + 1) * pageSize);
         const summaries = options.map(entry => {
             const slash = entry.slash[0]?.name;
-            return [slash && `\`/${slash}\``, `\`${prefix}${entry.name}\``].filter(Boolean).join(' · ') + '\n' + entry.description;
+            return [slash && `\`/${slash}\``, !slashOnly && `\`${prefix}${entry.name}\``].filter(Boolean).join(' · ') + '\n' + entry.description;
         });
         card.setTitle(view.kind === 'category' ? view.category : 'Resultados de ayuda')
             .setDescription([results?.advice, ...summaries].filter(Boolean).join('\n\n'))
@@ -95,7 +95,7 @@ function createHelpPanel({ getHelp, privateReply }) {
             const publicView = Boolean(ctx.guild && !ctx.isSlash && !privateDM);
             const id = randomBytes(8).toString('hex');
             const view = openView(data.entries, query, data.prefix);
-            sessions.set(id, { guild: ctx.guild, channel: ctx.channel, userId: ctx.user.id, privateDM, publicView, view });
+            sessions.set(id, { guild: ctx.guild, channel: ctx.channel, channelId: ctx.channel?.id || ctx.source?.channelId, userId: ctx.user.id, privateDM, publicView, view });
             const payload = render(id, view, data);
             try {
                 await (privateDM ? privateReply(ctx, payload) : ctx.reply(payload));
@@ -109,7 +109,7 @@ function createHelpPanel({ getHelp, privateReply }) {
             const [, , id, action] = i.customId.split(':');
             const session = sessions.get(id);
             if (!session) throw new UserError('Esta ayuda caducó. Escribe /help para abrirla de nuevo.');
-            const samePlace = session.privateDM ? !i.guildId : i.channelId === session.channel.id && (i.guildId || null) === (session.guild?.id || null);
+            const samePlace = session.privateDM ? !i.guildId : i.channelId === session.channelId && (i.guildId || null) === (session.guild?.id || null);
             if (session.userId !== i.user.id || !samePlace) {
                 throw new UserError('Este menú pertenece a otra persona. Escribe /help para abrir el tuyo.');
             }
@@ -122,7 +122,7 @@ function createHelpPanel({ getHelp, privateReply }) {
                     await i.editReply({ content: 'No pude comprobar tu acceso. Abre /help en el servidor para intentarlo de nuevo.', embeds: [], components: [] });
                     return true;
                 }
-                const data = getHelp({ guild, channel, user: i.user, member }, publicView);
+                const data = getHelp({ guild, channel, user: i.user, member, source: i }, publicView);
                 let view = session.view;
                 if (action === 'category' && i.isStringSelectMenu()) {
                     const category = i.values[0];

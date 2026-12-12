@@ -3,7 +3,8 @@ require('dotenv').config({ quiet: true });
 const path = require('node:path');
 const {
     Client, GatewayIntentBits: I, Partials, EmbedBuilder, ActivityType,
-    ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, AttachmentBuilder, MessageFlags
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, AttachmentBuilder, MessageFlags,
+    ApplicationIntegrationType, InteractionContextType
 } = require('discord.js');
 const { UserError, cut, idOf, integer, duration, tokenize, render, ExpiringCache, Serial, knowledgeText, updateKnowledge } = require('./src/core');
 const { P, requirePermission, requireHierarchy, safeRole } = require('./src/permissions');
@@ -24,6 +25,7 @@ const adminActions=require('./src/admin-actions');
 const expressions=require('./src/expression-import');
 const {installServerAudit}=require('./src/server-audit');
 const {installServerPro,recordActivity}=require('./src/server-pro');
+const { registerGlobalCommands } = require('./src/discord-user-install');
 const {Analytics}=require('./src/analytics');
 const { Competitive } = require('./src/competitive');
 const { CompetitiveTickets, inviteRequest } = require('./src/competitive-tickets');
@@ -178,7 +180,8 @@ function buildBot({ store, client, ai } = {}) {
     client.on('guildAuditLogEntryCreate',(entry,guild)=>security.audit(entry,guild,client.user?.id).catch(e=>console.warn('[ANTI NUKE]',e.code||e.name)));
     const community = communitySetup({ store, rewards, verification, protection, getChannel, getRole, setSnipe });
     function add(name, description, usage, options, handler) {
-        const def = { name, description, usage, guild: options.guild !== false,
+        const def = { name, description, usage, guild: options.guild !== false && !options.privateChats,
+            privateChats: Boolean(options.privateChats), botDm: options.botDm !== false,
             permission: options.permission, adminOnly: Boolean(options.adminOnly || options.category === 'Configuración'),
             private: Boolean(options.private), raw: Boolean(options.raw), handler, category: options.category || 'Utilidades',
             params: nativeParams(name,options.params || []), aliases: options.aliases || [] };
@@ -661,12 +664,13 @@ function buildBot({ store, client, ai } = {}) {
             const publicEntry = publicHelpEntries.get(entry.name);
             return publicEntry ? [publicEntry] : [];
         }) : entries, prefix: cfg?.prefix || process.env.PREFIX || '>', guild: ctx.guild,
+            slashOnly: ctx.source?.context === InteractionContextType.PrivateChannel,
             levelsEnabled: cfg?.levels.enabled, aiEnabled: cfg ? cfg.ai : process.env.AI_DM_ENABLED !== 'false',
             origin: process.env.WEB_ENABLED === 'true' && require('./src/web').publicOrigin(),
             needsPrivateReply: isAdmin(ctx.member, ctx.guild) || entries.some(entry => !isPublic(entry)) };
     }});
     add('help', 'Explora tareas y aprende a usar los comandos disponibles para ti', '>help [categoría, comando o pregunta]',
-        { guild: false, private: true, aliases: ['ayuda'], params: [textParam('categoria', 'Categoría, comando o tarea, como «poner música»', false)] },
+        { privateChats: true, private: true, aliases: ['ayuda'], params: [textParam('categoria', 'Categoría, comando o tarea, como «poner música»', false)] },
         (ctx, args) => helpPanel.open(ctx, args.join(' ').trim()));
     add('panel', 'Editor web de los módulos del servidor', '>panel', { adminOnly: true, private: true, category: 'Configuración', aliases: ['web', 'dashboard'] }, async ctx => {
         const { publicOrigin } = require('./src/web');
@@ -866,9 +870,23 @@ function buildBot({ store, client, ai } = {}) {
         if (!target || target.user.bot) throw new UserError('Elige un miembro humano.');
         return target;
     }
+    async function privateChatTarget(ctx, input) {
+        const channel = ctx.channel;
+        const oneToOne = channel?.type === ChannelType.DM;
+        const recipients = oneToOne ? channel.recipientIds : channel?.recipients?.map(user => user.id);
+        const others = [...new Set((recipients ?? []).filter(id => /^\d{17,20}$/u.test(id) && id !== ctx.user.id))];
+        const knownPeer = oneToOne && others.length === 1 ? others[0] : null;
+        const id = input ? socialUserId(input) : knownPeer;
+        if (!id) throw new UserError('Usa la opción usuario para elegir a la persona de este chat.');
+        if (knownPeer && id !== knownPeer && id !== ctx.user.id) throw new UserError('Elige a la otra persona de este chat.');
+        const selected = ctx.source.options.getUser('usuario');
+        const target = selected?.id === id ? selected : others.includes(id) ? await client.users.fetch(id).catch(() => null) : null;
+        if (!target || target.bot) throw new UserError('Usa la opción usuario para elegir a una persona de este chat.');
+        return target.id;
+    }
     const animeVerbs = { hug: 'Da un abrazo virtual', kiss: 'Da un beso virtual', slap: 'Da una bofetada de broma' };
     for (const verb of ANIME_INTERACTIONS) add(verb, animeVerbs[verb] + ' con un GIF de anime', `>${verb} [@usuario o ID]`, {
-        category: 'Diversión', guild: false,
+        category: 'Diversión', privateChats: true,
         params: [{ ...userParam('usuario', false), description: 'Persona a la que va dirigida la interacción' },
             { ...textParam('id', 'ID o mención, si el selector de usuarios no lo muestra', false), max_length: 24 }]
     }, async (ctx, args) => {
@@ -879,6 +897,8 @@ function buildBot({ store, client, ai } = {}) {
             const member = await socialMember(ctx, args[0]);
             if (!ctx.channel.permissionsFor?.(member)?.has(P.ViewChannel)) throw new UserError('Elige un miembro con acceso a este canal.');
             targetId = member.id;
+        } else if (ctx.source?.context === InteractionContextType.PrivateChannel) {
+            targetId = await privateChatTarget(ctx, args[0]);
         } else {
             targetId = args.length ? socialUserId(args[0]) : client.user?.id;
             if (!targetId) throw new UserError('Elige la persona con la que quieres interactuar.');
@@ -896,32 +916,45 @@ function buildBot({ store, client, ai } = {}) {
         return ctx.reply(socialCenter.instant(ctx.guild.id,ctx.user.id,target.id,'ship'));
     });
     async function inviteFamily(ctx, args, verb) {
+        const guildId = socialGuildId(ctx);
+        if (!guildId) {
+            const targetId = await privateChatTarget(ctx, args[0]);
+            const id = socialCenter.request(null, ctx.user.id, targetId, verb, ctx.source.channelId);
+            try { return await ctx.reply(socialCenter.directInvitation(id, verb, ctx.user.id, targetId)); }
+            catch (error) { socialCenter.cancel(null, id); throw error; }
+        }
         const target = await socialMember(ctx, args[0]);
-        const id = socialCenter.request(ctx.guild.id, ctx.user.id, target.id, verb, ctx.channel.id);
-        try { await target.user.send(socialCenter.invitation(ctx.guild.id, id, verb, ctx.user.username, ctx.guild.name)); }
+        const id = socialCenter.request(guildId, ctx.user.id, target.id, verb, ctx.channel.id);
+        try { await target.user.send(socialCenter.invitation(guildId, id, verb, ctx.user.username, ctx.guild.name)); }
         catch {
-            socialCenter.cancel(ctx.guild.id, id);
+            socialCenter.cancel(guildId, id);
             throw new UserError('No pude enviar la solicitud privada. La otra persona debe permitir mensajes del servidor.');
         }
         return ctx.reply('Solicitud privada enviada. La otra persona puede aceptar o rechazar con los botones del mensaje privado.');
     }
-    add('marry','Solicita un matrimonio virtual','>marry @usuario',{category:'Diversión',params:[userParam()]},(ctx,args)=>inviteFamily(ctx,args,'marry'));
-    add('adopt','Invita a un miembro a ser tu hijo virtual','>adopt @usuario',{category:'Diversión',aliases:['adoptar'],params:[userParam()]},(ctx,args)=>inviteFamily(ctx,args,'adopt'));
-    add('familia','Consulta un perfil con pareja, padres e hijos virtuales','>familia [@usuario]',{category:'Diversión',aliases:['perfilfamilia'],params:[userParam('usuario',false)]},async(ctx,args)=>{
+    const familyInviteOptions = { category: 'Diversión', privateChats: true, botDm: false,
+        params: [{ ...userParam('usuario', false), description: 'Persona a la que quieres invitar' }] };
+    add('marry','Solicita un matrimonio virtual','>marry @usuario',familyInviteOptions,(ctx,args)=>inviteFamily(ctx,args,'marry'));
+    add('adopt','Invita a una persona a ser tu hijo virtual','>adopt @usuario',{...familyInviteOptions,aliases:['adoptar']},(ctx,args)=>inviteFamily(ctx,args,'adopt'));
+    add('familia','Consulta un perfil con pareja, padres e hijos virtuales','>familia [@usuario]',{category:'Diversión',privateChats:true,aliases:['perfilfamilia'],params:[userParam('usuario',false)]},async(ctx,args)=>{
+        if (!socialGuildId(ctx)) {
+            if (args.length && socialUserId(args[0]) !== ctx.user.id) throw new UserError('En mensajes directos, usa /familia para ver tu propio perfil.');
+            return ctx.reply(socialCenter.family.profile(null,ctx.user));
+        }
         const target = args.length ? await socialMember(ctx,args[0]) : ctx.member;
         return ctx.reply(socialCenter.family.profile(ctx.guild,target));
     });
-    add('unadopt','Retira un vínculo con tu padre o hijo virtual','>unadopt <@usuario o ID>',{category:'Diversión',private:true,params:[textParam('usuario','Mención o ID de un familiar')]},async(ctx,args)=>{
-        socialCenter.family.remove(ctx.guild.id,ctx.user.id,socialUserId(args[0]));
+    add('unadopt','Retira un vínculo con tu padre o hijo virtual','>unadopt <@usuario o ID>',{category:'Diversión',privateChats:true,private:true,params:[textParam('usuario','Mención o ID de un familiar')]},async(ctx,args)=>{
+        socialCenter.family.remove(socialGuildId(ctx),ctx.user.id,socialUserId(args[0]));
         return privateReply(ctx,'Vínculo de adopción retirado.');
     });
-    add('socialprivacy','Elige si participas en interacciones sociales','>socialprivacy on|off|status',{category:'Diversión',guild:false,private:true,params:[textParam('opciones','on, off o status',false)]},async(ctx,args)=>privateReply(ctx,socialCenter.preference(socialGuildId(ctx),ctx.user.id,args[0]||'status')));
+    add('socialprivacy','Elige si participas en interacciones sociales','>socialprivacy on|off|status',{category:'Diversión',privateChats:true,private:true,params:[textParam('opciones','on, off o status',false)]},async(ctx,args)=>privateReply(ctx,socialCenter.preference(socialGuildId(ctx),ctx.user.id,args[0]||'status')));
     add('socialreply','Acepta o rechaza una solicitud social','>socialreply aceptar|rechazar ID',{category:'Diversión',private:true,params:[textParam('opciones','aceptar o rechazar e ID')]},async(ctx,args)=>{
       if(!['aceptar','rechazar'].includes(args[0]))throw new UserError('Elige aceptar o rechazar.');
       const result=await socialCenter.complete(ctx.guild,ctx.user.id,args[1],args[0]==='aceptar',{publish:false});
       return privateReply(ctx,result);
     });
-    add('divorce','Termina tu matrimonio virtual','>divorce',{category:'Diversión',private:true},async ctx=>{socialCenter.divorce(ctx.guild.id,ctx.user.id);return privateReply(ctx,'Matrimonio virtual disuelto.');});
+    add('divorce','Termina tu matrimonio virtual','>divorce',{category:'Diversión',privateChats:true,private:true},async ctx=>{socialCenter.divorce(socialGuildId(ctx),ctx.user.id);return privateReply(ctx,'Matrimonio virtual disuelto.');});
     add('roblox','Consulta un perfil público por ID','>roblox ID',{guild:false,category:'Utilidades',params:[textParam('id','ID numérico de Roblox')]},async(ctx,args)=>{
        const p=await roblox.profile(args[0]);return ctx.reply({embeds:[embed('Roblox · '+p.name,'Nombre: '+p.display+'\nCuenta creada: '+(p.created||'—')+'\nConexiones: '+(p.friends??'No disponible')+'\n'+p.url)]});
     });
@@ -1328,7 +1361,9 @@ function buildBot({ store, client, ai } = {}) {
     function slashDefinitions() {
         const list=definitions.filter(d=>d.name!=='audiotest'&&!serverSubcommands.has(d.name)&&!musicGrouped.has(d.name)).map(d => ({ name: d.name, description: d.description.slice(0, 100),
             default_member_permissions: d.adminOnly ? P.Administrator.toString() : d.permission && !['snipe','editsnipe'].includes(d.name) ? d.permission.toString() : null,
-            contexts: d.guild ? [0] : [0, 1], integration_types: [0], options: d.params }));
+            contexts: [InteractionContextType.Guild, ...(!d.guild && d.botDm ? [InteractionContextType.BotDM] : []),
+                ...(d.privateChats ? [InteractionContextType.PrivateChannel] : [])],
+            integration_types: d.privateChats ? [ApplicationIntegrationType.GuildInstall, ApplicationIntegrationType.UserInstall] : [ApplicationIntegrationType.GuildInstall], options: d.params }));
         // Keep the existing prefix diagnostic; free one slash slot for the competitive command.
         list.push({name:'tsb',description:'Centro competitivo: torneos y marcadores 1v1',contexts:[0],integration_types:[0],default_member_permissions:null,options:tsbSlashOptions});
         list.push({name:'musica',description:'Reproducción, cola y controles de música',contexts:[0],integration_types:[0],default_member_permissions:null,options:Object.entries(musicSubcommands).map(([name,key])=>{const d=commands.get(key);return {type:1,name,description:d.description.slice(0,100),options:d.params};})});
@@ -1369,6 +1404,9 @@ function buildBot({ store, client, ai } = {}) {
             throw new UserError('No reconozco ese comando. Usa >help para consultar los comandos disponibles.');
         }
         if (d.guild && !ctx.guild) throw new UserError('Este comando solo funciona dentro de un servidor.');
+        if (!ctx.guild && !ctx.source?.guildId && !d.botDm && ctx.source?.context !== InteractionContextType.PrivateChannel) {
+            throw new UserError('Usa este comando en un servidor o en el chat directo con la persona que quieres invitar.');
+        }
         if (ctx.guild && ctx.channel.isThread?.() && !['help', 'ping', 'ask', 'forget', 'privacy', 'sorteos'].includes(actual)) throw new UserError('Usa este comando en un canal de texto normal.');
         if (ctx.guild) {
             if (ctx.source && (d.adminOnly || d.permission)) ctx.member = await ctx.guild.members.fetch({ user: ctx.user.id, force: true });
@@ -1805,7 +1843,7 @@ function buildBot({ store, client, ai } = {}) {
             const d = commands.get(actualName);
             if (!d) return interaction.reply({ content: 'Comando antiguo. Vuelve a abrir el menú / y usa /help.', flags: MessageFlags.Ephemeral });
             const askTopic = d.name === 'ask' && topicOf(String(interaction.options.get('pregunta')?.value || ''));
-            const privateAnswer = d.private || askTopic === 'personal-role' || askTopic === 'giveaways';
+            const privateAnswer = d.private || d.name === 'familia' && !interaction.guildId || askTopic === 'personal-role' || askTopic === 'giveaways';
             await interaction.deferReply(privateAnswer ? { flags: MessageFlags.Ephemeral } : {});
             const native=nativeArgs(d.name,interaction.options);
             const args=native||[];
@@ -1932,7 +1970,7 @@ function buildBot({ store, client, ai } = {}) {
             let refreshedGuildId;
             try {
                 const slash=slashDefinitions();
-                const globalRegistered=await client.application.commands.set(slash);
+                const globalRegistered=await registerGlobalCommands(client, slash);
                 if (process.env.GUILD_ID) {
                     const guild = await client.guilds.fetch(process.env.GUILD_ID);
                     const local = slash.map(({ contexts, integration_types, ...d }) => d);

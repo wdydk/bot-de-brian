@@ -182,6 +182,7 @@ test('la portada y guía públicas muestran ejemplos y conservan privados los aj
         assert.ok(guide.includes('id="' + id + '"'));
     }
     assert.match(guide, /<code>\/musica play<\/code>/);
+    assert.match(guide, /href="\/instalar\/cuenta">Añadir Timmy a mi cuenta/);
     assert.match(guide, /<details><summary>No encuentro el comando<\/summary>/);
     for (const page of [home, guide]) {
         assert.doesNotMatch(page, /INFORMACION_A|solo-a|discord\.gg\/|oauth2\/authorize/i);
@@ -496,6 +497,19 @@ test('el configurador solicita solo los permisos del plan y mantiene fijo el des
             assert.equal(response.headers.get('location'), null);
         }
     }
+    assert.equal(h.controls.tokenCalls, 0);
+});
+
+test('la instalación personal usa solamente el permiso de comandos de Discord', async t => {
+    const h = await harness(t);
+    const response = await h.request('/instalar/cuenta?client_id=123&integration_type=0&scope=bot&permissions=8&redirect_uri=https%3A%2F%2Fejemplo.com');
+    assert.equal(response.status, 303);
+    assert.equal(response.headers.get('set-cookie'), null);
+    const target = new URL(response.headers.get('location'));
+    assert.equal(target.origin + target.pathname, 'https://discord.com/oauth2/authorize');
+    assert.deepEqual(Object.fromEntries(target.searchParams), {
+        client_id: '1422829801995243520', integration_type: '1', scope: 'applications.commands'
+    });
     assert.equal(h.controls.tokenCalls, 0);
 });
 
