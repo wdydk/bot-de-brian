@@ -2,13 +2,15 @@
 
 const { randomBytes } = require('node:crypto');
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, ChannelType, EmbedBuilder,
-    MessageFlags, ModalBuilder, RoleSelectMenuBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
+    MessageFlags, ModalBuilder, RoleSelectMenuBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const { UserError, ExpiringCache, Serial } = require('./core');
 const { isAdmin } = require('./access');
 const {canConfigure}=require('./staff-policy');
 const { P } = require('./permissions');
 const { validateTemplate, httpURL } = require('./templates');
 const { MILESTONES, DEFAULT_MESSAGES, eventValues, checkedRole, roleName } = require('./rewards');
+const { verificationPanel } = require('./verification');
+const { styles, templates } = require('./community-embed-styles');
 
 const features = {
     levels: ['Niveles', 'XP por chat, avisos personalizados y cinco roles de recompensa', ['Canal y actividad', 'Mensaje de nivel', 'Revisión']],
@@ -25,6 +27,21 @@ const roleLabel = id => id ? '<@&' + id + '>' : 'ninguno';
 const isDesign = kind => Object.hasOwn(DEFAULT_MESSAGES, kind);
 const status = enabled => enabled ? 'Activado' : 'Apagado';
 const rankList = MILESTONES.map(m => roleName(m.level) + ' · ' + m.label).join('\n');
+const canStyle = kind => isDesign(kind) || kind === 'verification';
+
+function styleOptions(draft) {
+    const { kind, settings, customTemplate } = draft;
+    const choices = [...styles];
+    let current = choices.some(style => style.value === settings.style) ? settings.style : 'clasico';
+    if (isDesign(kind)) {
+        const source = settings.template || DEFAULT_MESSAGES[kind];
+        current = choices.find(style => templates[kind][style.value] === source)?.value || 'personalizado';
+        if (customTemplate && !choices.some(style => templates[kind][style.value] === customTemplate)) {
+            choices.push({ value: 'personalizado', label: 'Personalizado', description: 'Tu propia plantilla de mensaje' });
+        }
+    }
+    return choices.map(style => ({ ...style, default: style.value === current }));
+}
 const formFields = {
     template: [['template', 'Plantilla del mensaje', 4000]],
     perks: [['perks', '¿Qué recibe quien boostea?', 500]],
@@ -58,7 +75,7 @@ function summary(kind, s) {
             'Pueden solicitar · ' + (s.applicantRole ? roleLabel(s.applicantRole) : 'todos los miembros sin verificar'),
             'Revisan · dueño y administradores', 'Al aprobar · entrega ' + roleLabel(s.roleId) + (s.removeRoleId ? ' y retira ' + roleLabel(s.removeRoleId) : ''),
             'Motivo al denegar · ' + (s.denyReason ? 'obligatorio' : 'opcional'), 'Preguntas · ' + (s.questions.join(' / ') || 'ninguna'),
-            'Panel · **' + s.title + '**\n' + s.text, 'Color · ' + s.color + (s.banner ? ' · con banner' : ''), s.autoClose ? 'Cierre automático tras aprobación (30 s) · transcripción privada' : 'Cierre manual con transcripción privada'];
+            'Panel · **' + s.title + '**', 'Color · ' + s.color + (s.banner ? ' · con banner' : ''), s.autoClose ? 'Cierre automático tras aprobación (30 s) · transcripción privada' : 'Cierre manual con transcripción privada'];
         case 'snipe': return [status(s.enabled), 'El staff con acceso consulta el último texto eliminado o editado en ese canal durante 5 minutos. Apagarlo borra la memoria de este servidor.'];
         case 'lockdown': return [channelLabel(s.channelId), s.locked ? 'Bloquear Enviar mensajes para @everyone.' : 'Restaurar el permiso anterior del canal.'];
         case 'protection': return [status(s.enabled), 'Aviso en registros desde 5 entradas o 3 eliminaciones de canales o roles en 10 segundos.',
@@ -80,6 +97,7 @@ function render(id, draft, member, rewards) {
         return row(control);
     };
     const review = step === steps.length - 1;
+    const designStep = canStyle(kind) && step === steps.length - 2;
     const lines = [], rows = [], embeds = [];
     const card = new EmbedBuilder().setColor(0x7188ef).setAuthor({ name: 'Timmy Max · Configuración' }).setTitle(steps[step])
         .setFooter({ text: label + ' · Paso ' + (step + 1) + ' de ' + steps.length });
@@ -111,20 +129,27 @@ function render(id, draft, member, rewards) {
         rows.push(roles('roleId', 'Rol que recibe al aprobar'), roles('removeRoleId', 'Rol que se retira al aprobar (opcional)', true),
             roles('applicantRole', 'Quién puede solicitar (vacío = todos)', true));
     } else if (kind === 'verification') {
-        lines.push('Personaliza el panel y escribe hasta tres preguntas de 45 caracteres. Si las dejas vacías, el ticket se abre directamente.');
+        lines.push('Elige un estilo y revisa la muestra. Puedes editar el texto, color, banner y hasta tres preguntas de 45 caracteres.');
         rows.push(row(button('panel', 'Editar panel y preguntas'), button('denyReason', s.denyReason ? 'Motivo obligatorio · Sí' : 'Motivo obligatorio · No'), button('autoClose', s.autoClose ? 'Cierre automático · Sí' : 'Cierre automático · No')));
     } else if (kind === 'boosts' && step === 1) {
         lines.push('Escribe los beneficios que verá la persona al boostear.', s.perks || 'Puedes añadir una nota o dejar solo el agradecimiento.',
             'Si quieres que Timmy entregue un rol mientras dure el boost, selecciónalo aquí.');
         rows.push(row(button('perks', 'Editar beneficios')), roles('roleId', 'Rol temporal de recompensa (opcional)', true));
     } else {
-        lines.push('Usa la misma plantilla que en las bienvenidas. El ejemplo de abajo te muestra cómo quedará.',
+        lines.push('Elige un estilo o edita la plantilla. La muestra usa datos de ejemplo.',
             kind === 'levels' ? 'Variables · {user.mention}, {user.avatar}, {level}, {xp}, {guild.name}' : 'Variables · {user.mention}, {user.avatar}, {boost.perks}, {guild.name}');
         rows.push(row(button('template', 'Editar mensaje')));
     }
+    if (designStep) {
+        rows.push(row(new StringSelectMenuBuilder().setCustomId(custom('style')).setPlaceholder('Estilo del embed').addOptions(styleOptions(draft))));
+    }
     card.setDescription(lines.join('\n\n')); embeds.push(card);
     let example = '';
-    if (isDesign(kind) && (review || step === steps.length - 2)) {
+    if (kind === 'verification' && (review || designStep)) {
+        const preview = verificationPanel(s);
+        embeds.push(...preview.embeds);
+        rows.push(...preview.components);
+    } else if (isDesign(kind) && (review || designStep)) {
         const preview = rewards.payload(kind, member, 500, s, true);
         const chars = e => (e.title?.length || 0) + (e.description?.length || 0) + (e.author?.name?.length || 0)
             + (e.footer?.text?.length || 0) + (e.fields || []).reduce((n, f) => n + f.name.length + f.value.length, 0);
@@ -199,6 +224,7 @@ function communitySetup({ store, rewards, verification, protection, getChannel, 
     function open(ctx, kind, returnToSetup) {
         const id = randomBytes(8).toString('hex');
         const draft = { kind, guildId: ctx.guild.id, userId: ctx.user.id, settings: settings(ctx.guild.id, kind), step: 0, returnToSetup };
+        if (isDesign(kind)) draft.customTemplate = draft.settings.template;
         drafts.set(id, draft); return render(id, draft, ctx.member, rewards);
     }
     async function handle(i) {
@@ -230,6 +256,12 @@ function communitySetup({ store, rewards, verification, protection, getChannel, 
             }
             if (action === 'next') draft.step = Math.min(last, draft.step + 1);
             else if (action === 'back') draft.step = Math.max(0, draft.step - 1);
+            else if (action === 'style' && i.isStringSelectMenu() && canStyle(kind) && draft.step === last - 1) {
+                const value = i.values[0];
+                if (!styleOptions(draft).some(style => style.value === value)) throw new UserError('Elige un estilo de la lista.');
+                if (kind === 'verification') s.style = value;
+                else s.template = value === 'personalizado' ? draft.customTemplate : templates[kind][value];
+            }
             else if (['enabled', 'gate', 'locked', 'denyReason', 'autoClose'].includes(action) && Object.hasOwn(s, action)) s[action] = !s[action];
             else if (['channelId', 'categoryId', 'roleId', 'removeRoleId', 'applicantRole'].includes(action) && Object.hasOwn(s, action)) s[action] = i.values[0] || null;
             else if (i.isModalSubmit() && action.startsWith('submit-')) {
@@ -251,6 +283,7 @@ function communitySetup({ store, rewards, verification, protection, getChannel, 
                     validateTemplate(proposed.template || DEFAULT_MESSAGES[kind], ctx.member, { values: eventValues(kind, proposed) });
                 }
                 Object.assign(s, changes);
+                if (group === 'template') draft.customTemplate = s.template;
             } else throw new UserError('Control desconocido. Abre /setup.');
             await i.editReply(render(id, draft, ctx.member, rewards)); return true;
         });

@@ -7,6 +7,7 @@ const { UserError, ExpiringCache, Serial } = require('./core');
 const { isAdmin } = require('./access');
 const { P } = require('./permissions');
 const { parsePublication, draftFields, replyFields, missingDetails, channelIn, example } = require('./giveaway-request');
+const { announcementStyle, compactDetails } = require('./announcement-design');
 
 const quiet = { parse: [], repliedUser: false };
 const button = (id, label, style, disabled = false) => ({ type: 2, style, label, custom_id: id, disabled });
@@ -28,22 +29,55 @@ function authoriseChannel(ch, me, actor) {
     if (!ch.permissionsFor(me)?.has([P.ViewChannel, P.SendMessages, P.EmbedLinks]) ||
         !ch.permissionsFor(actor)?.has([P.ViewChannel, P.SendMessages])) throw new UserError('Revisa Ver canal, Enviar mensajes e Insertar enlaces en <#' + ch.id + '>.');
 }
-function panel(d, winners = null, count = 0) {
+function panel(d, winners = null, count = 0, duration = null) {
     const end = Math.floor(d.ends / 1000), closed = winners !== null;
     const embed = { author: { name: 'Timmy Max · Sorteos' }, color: closed ? 0x39a681 : 0x9775ff,
         title: closed ? '🏆 Resultados del sorteo' : '🎉 ' + d.prize,
         description: closed ? '**Premio · ' + d.prize + '**\n\n' + (winners.length ? winners.map(id => '<@' + id + '>').join(' · ') : 'Esta vez nadie participó.')
             : 'Pulsa **Entrar** para participar. Tu confirmación es privada.',
         fields: [{ name: 'Ganadores', value: String(closed ? winners.length : d.winners), inline: true },
-            { name: closed ? 'Participantes' : 'Termina', value: closed ? String(count) : '<t:' + end + ':R>', inline: true },
+            { name: closed ? 'Participantes' : duration ? 'Duración al publicar' : 'Termina', value: closed ? String(count) : duration || '<t:' + end + ':R>', inline: true },
             { name: 'Organiza', value: '<@' + d.host + '>', inline: true }],
-        footer: { text: closed ? 'Sorteo finalizado' : 'Una participación por persona' }, timestamp: new Date(d.ends).toISOString() };
+        footer: { text: closed ? 'Sorteo finalizado' : 'Una participación por persona' },
+        ...(!duration ? { timestamp: new Date(d.ends).toISOString() } : {}) };
+    if (d.design === 'ficha') {
+        embed.color = closed ? 0x38a980 : 0x4bb6c3;
+        embed.title = closed ? 'Ganadores del sorteo' : 'Sorteo · ' + d.prize;
+        embed.fields[2].inline = false;
+        if (!closed && !duration) embed.fields[1].value = '<t:' + end + ':f>\n' + embed.fields[1].value;
+    } else if (d.design === 'compacto') {
+        embed.color = closed ? 0x488873 : 0x939dc1;
+        embed.title = closed ? 'Resultado del sorteo' : d.prize;
+        embed.description = compactDetails(embed.description, embed.fields);
+        delete embed.fields;
+    }
     return { embeds: [embed], components: [row(button('tm:draw:join:' + d.id, closed ? 'Finalizado' : 'Entrar', ButtonStyle.Primary, closed))], allowedMentions: quiet };
 }
 function announcement(d) {
-    return { embeds: [{ color: 0xffbd58, title: '🎁 Hay sorteo en la comunidad',
-        description: (d.copy ? d.copy + '\n\n' : '') + '**' + d.prize + '** en <#' + d.channel + '> · <t:' + Math.floor(d.ends / 1000) + ':R>' }],
+    const end = '<t:' + Math.floor(d.ends / 1000) + ':R>';
+    const embed = { color: 0xffbd58, title: '🎁 Hay sorteo en la comunidad',
+        description: (d.copy ? d.copy + '\n\n' : '') + '**' + d.prize + '** en <#' + d.channel + '> · ' + end };
+    if (d.design === 'ficha' || d.design === 'compacto') {
+        const fields = [{ name: 'Premio', value: d.prize, inline: true },
+            { name: 'Canal', value: '<#' + d.channel + '>', inline: true }, { name: 'Termina', value: end, inline: true }];
+        embed.title = 'Participa en el sorteo';
+        if (d.design === 'ficha') {
+            embed.color = 0x4bb6c3;
+            embed.description = d.copy || 'Abre el sorteo para participar.';
+            embed.fields = fields;
+        } else {
+            embed.color = 0x939dc1;
+            embed.description = compactDetails(d.copy, fields);
+        }
+    }
+    return { embeds: [embed],
         components: [row({ type: 2, style: ButtonStyle.Link, label: 'Ver sorteo', url: link(d) })], allowedMentions: quiet };
+}
+
+function previewGiveawayDesign(style, now = Date.now()) {
+    const draw = { design: announcementStyle(style), prize: 'Pase VIP', winners: 2, ends: now + 3600000,
+        host: '210000000000000001', channel: '310000000000000001', copy: 'Ya puedes participar en el sorteo de la comunidad.' };
+    return [panel(draw).embeds[0], panel(draw, ['210000000000000002', '210000000000000003'], 12).embeds[0], announcement(draw).embeds[0]];
 }
 class Giveaways {
     constructor(store, client, studio) {
@@ -54,7 +88,19 @@ class Giveaways {
     db() {
         if (!this.database) {
             this.database = new DatabaseSync(path.join(this.store.directory, 'giveaways.sqlite'));
-            this.database.exec('PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS draws(id TEXT PRIMARY KEY,guild TEXT,channel TEXT,host TEXT,prize TEXT,winners INTEGER,ends INTEGER,message TEXT,notice TEXT,copy TEXT,announced INTEGER DEFAULT 0,result TEXT,finished INTEGER DEFAULT 0); CREATE INDEX IF NOT EXISTS deadlines ON draws(finished,ends); CREATE TABLE IF NOT EXISTS entries(draw TEXT,user TEXT,PRIMARY KEY(draw,user)); CREATE TABLE IF NOT EXISTS rerolls(id INTEGER PRIMARY KEY,draw TEXT NOT NULL,actor TEXT NOT NULL,previous TEXT NOT NULL,next TEXT NOT NULL,at INTEGER NOT NULL);');
+            this.database.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS draws(id TEXT PRIMARY KEY,guild TEXT,channel TEXT,host TEXT,prize TEXT,winners INTEGER,ends INTEGER,message TEXT,notice TEXT,copy TEXT,announced INTEGER DEFAULT 0,result TEXT,finished INTEGER DEFAULT 0,design TEXT NOT NULL DEFAULT 'clasico'); CREATE INDEX IF NOT EXISTS deadlines ON draws(finished,ends); CREATE TABLE IF NOT EXISTS entries(draw TEXT,user TEXT,PRIMARY KEY(draw,user)); CREATE TABLE IF NOT EXISTS rerolls(id INTEGER PRIMARY KEY,draw TEXT NOT NULL,actor TEXT NOT NULL,previous TEXT NOT NULL,next TEXT NOT NULL,at INTEGER NOT NULL);");
+            this.database.exec('BEGIN IMMEDIATE');
+            try {
+                if (!this.database.prepare('PRAGMA table_info(draws)').all().some(column => column.name === 'design')) {
+                    this.database.exec("ALTER TABLE draws ADD COLUMN design TEXT NOT NULL DEFAULT 'clasico'");
+                }
+                this.database.exec('COMMIT');
+            } catch (error) {
+                this.database.exec('ROLLBACK');
+                this.database.close();
+                this.database = null;
+                throw error;
+            }
         }
         return this.database;
     }
@@ -130,12 +176,13 @@ class Giveaways {
             return preview;
         }
         const id = randomBytes(9).toString('hex');
-        const d = { ...details, id, host: ctx.user.id, guild: ctx.guild.id, channel: ch.id, notice: notice?.id || null, copy: request.notice?.text || '' };
+        const d = { ...details, id, host: ctx.user.id, guild: ctx.guild.id, channel: ch.id, notice: notice?.id || null,
+            copy: request.notice?.text || '', design: announcementStyle(this.store.guild(ctx.guild.id).giveawayEmbedStyle) };
         this.drafts.set(id, d);
-        const embed = panel({ ...d, ends: Date.now() + d.ms }).embeds[0];
-        embed.fields[1] = { name: 'Duración al publicar', value: d.ms % 86400000 === 0 ? d.ms/86400000 + ' d' : d.ms % 3600000 === 0 ? d.ms/3600000 + ' h' : d.ms/60000 + ' min', inline: true };
-        delete embed.timestamp;
-        await ctx.reply({ content: 'Borrador para <#' + ch.id + '>.' + (notice ? ' Aviso en <#' + notice.id + '>.' : ''), embeds: [embed, ...(notice ? [{ title: '📣 Aviso', description: d.copy || 'Invitación con enlace al sorteo.' }] : [])],
+        const duration = d.ms % 86400000 === 0 ? d.ms/86400000 + ' d' : d.ms % 3600000 === 0 ? d.ms/3600000 + ' h' : d.ms/60000 + ' min';
+        const sample = { ...d, ends: Date.now() + d.ms };
+        const embed = panel(sample, null, 0, duration).embeds[0];
+        await ctx.reply({ content: 'Borrador para <#' + ch.id + '>.' + (notice ? ' Aviso en <#' + notice.id + '>.' : ''), embeds: [embed, ...(notice ? announcement(sample).embeds : [])],
             components: [row(button('tm:draw:publish:' + id,'Publicar',ButtonStyle.Success),button('tm:draw:cancel:' + id,'Cancelar',ButtonStyle.Secondary))], allowedMentions: quiet });
         if (this.questions.get(key) === pending) this.questions.delete(key);
         return id;
@@ -174,8 +221,8 @@ class Giveaways {
             if (notice) authoriseChannel(notice, me, actor);
             if (!d) {
                 const ends = Date.now() + draft.ms;
-                this.db().prepare('INSERT INTO draws(id,guild,channel,host,prize,winners,ends,notice,copy) VALUES (?,?,?,?,?,?,?,?,?)')
-                    .run(id,draft.guild,draft.channel,draft.host,draft.prize,draft.winners,ends,draft.notice,draft.copy);
+                this.db().prepare('INSERT INTO draws(id,guild,channel,host,prize,winners,ends,notice,copy,design) VALUES (?,?,?,?,?,?,?,?,?,?)')
+                    .run(id,draft.guild,draft.channel,draft.host,draft.prize,draft.winners,ends,draft.notice,draft.copy,draft.design);
                 d = this.find(id);
             }
             if (!d.message) {
@@ -295,4 +342,4 @@ class Giveaways {
     }
     async close() { clearInterval(this.timer); await this.running; this.database?.close(); }
 }
-module.exports = { Giveaways, panel };
+module.exports = { Giveaways, panel, previewGiveawayDesign };

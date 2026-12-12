@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
 const { PermissionsBitField, ChannelType, MessageFlags, Collection } = require('discord.js');
 const { Store } = require('../src/core');
 const { P } = require('../src/permissions');
@@ -76,12 +77,20 @@ test('borrador, aprobación por su dueño, dos canales y una entrada privada por
 });
 test('un fallo en el aviso se reintenta y el cierre conserva los ganadores durante un reinicio',async t=>{
     const h=setup(t), ch=h.guild.channels.cache.get('666666666666666666'), original=ch.send;
+    h.store.patchGuild(guildId, { giveawayEmbedStyle: 'compacto' });
     ch.send=async()=>{throw Error('temporal');};
     const id=await h.service.prepare(h.ctx,parsePublication(sentence));
+    const preview = h.previews.at(-1).embeds;
+    assert.match(preview[0].description, /Duración al publicar\*\* · 5 h/);
+    assert.match(preview[1].description, /Premio\*\* · 5k Robux/);
+    h.store.patchGuild(guildId, { giveawayEmbedStyle: 'ficha' });
     await h.service.handle(h.click('publish',id));
+    assert.equal(h.sends[0].data.embeds[0].color, preview[0].color);
+    assert.match(h.sends[0].data.embeds[0].description, /Termina\*\* · <t:/);
     assert.equal(h.service.find(id).announced,0);
     ch.send=original;await h.service.sweep();await h.service.sweep();
     assert.equal(h.sends.length,2);assert.equal(h.service.find(id).announced,1);
+    assert.equal(h.sends[1].data.embeds[0].color, preview[1].color);
     await h.service.handle(h.click('join',id,h.member,'1'));
     h.service.db().prepare('UPDATE draws SET ends=? WHERE id=?').run(Date.now()-1000,id);
     const board=h.guild.channels.cache.get('555555555555555555'), edit=board.messages.edit;
@@ -91,9 +100,21 @@ test('un fallo en el aviso se reintenta y el cierre conserva los ganadores duran
     const restarted=h.current();try {
         board.messages.edit=edit;await restarted.sweep();await restarted.sweep();
         assert.equal(h.edits.length,1);assert.equal(h.edits[0].data.components[0].components[0].disabled,true);
+        assert.match(h.edits[0].data.embeds[0].description, /Participantes\*\* · 1/);
+        assert.equal(restarted.find(id).design,'compacto');
         assert.equal(restarted.find(id).result,snapshot.result);
         const late=h.click('join',id,h.admin,'1');await restarted.handle(late);assert.match(late.replies[0].content,/terminó/);
     } finally {await restarted.close();}
+});
+
+test('un sorteo persistido antes de los diseños conserva el estilo clásico', t => {
+    const h = setup(t);
+    const db = new DatabaseSync(path.join(h.store.directory, 'giveaways.sqlite'));
+    db.exec('CREATE TABLE draws(id TEXT PRIMARY KEY,guild TEXT,channel TEXT,host TEXT,prize TEXT,winners INTEGER,ends INTEGER,message TEXT,notice TEXT,copy TEXT,announced INTEGER DEFAULT 0,result TEXT,finished INTEGER DEFAULT 0)');
+    db.prepare('INSERT INTO draws (id,prize) VALUES (?,?)').run('anterior', 'Pase VIP');
+    db.close();
+    assert.equal(h.service.find('anterior').design, 'clasico');
+    assert.equal(h.service.find('anterior').prize, 'Pase VIP');
 });
 test('cancela un borrador y finaliza sorteos vacíos o con dos personas distintas',async t=>{
     const h=setup(t), r=parsePublication('crea un sorteo en #giveaway premio: VIP minutes: 2 winners: 2');

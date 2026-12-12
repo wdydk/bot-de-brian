@@ -9,6 +9,7 @@ const { ExpiringCache, UserError, idOf } = require('./core');
 const { canUse } = require('./access');
 const { P } = require('./permissions');
 const { policyOf } = require('./staff-policy');
+const { announcementStyle, compactDetails } = require('./announcement-design');
 
 const usage = '>evento "nombre" inicio fin "lugar o #voz" [#avisos|-] ["descripción"]';
 const command = { name: 'evento', guild: true, adminOnly: true };
@@ -79,11 +80,37 @@ async function targets(guild, member, draft) {
     if (!notice.permissionsFor(bot)?.has(permissions) || !notice.permissionsFor(member)?.has(permissions)) {
         throw new UserError('Comprueba que tú y Timmy puedan ver el canal del aviso y enviar mensajes allí.');
     }
+    if (draft.design !== 'clasico' && !notice.permissionsFor(bot)?.has(P.EmbedLinks)) {
+        throw new UserError('Timmy necesita Insertar enlaces en el canal del aviso para enviar este diseño.');
+    }
     return notice;
+}
+
+function eventNotice(draft) {
+    const action = 'Abre el evento y pulsa **Interesado** para recibir el aviso de Discord.';
+    if (draft.design === 'clasico') {
+        return { content: '📅 **' + escapeMarkdown(draft.name) + '** · ' + fullTime(draft.starts) + '\n' + action };
+    }
+    const description = [draft.description, action].filter(Boolean).join('\n\n');
+    const fields = [
+        { name: 'Inicio', value: fullTime(draft.starts), inline: true },
+        { name: 'Fin previsto', value: fullTime(draft.ends), inline: true },
+        { name: draft.voiceId ? 'Canal de voz' : 'Lugar', value: draft.voiceId ? '<#' + draft.voiceId + '>' : draft.location }
+    ];
+    const embed = { title: draft.name, color: draft.design === 'ficha' ? 0x4bb6c3 : 0x939dc1,
+        ...(draft.design === 'ficha' ? { author: { name: 'Timmy Max · Agenda' }, description, fields }
+            : { description: compactDetails(description, fields) }) };
+    return { embeds: [embed] };
+}
+
+function previewEventDesign(style, now = Date.now()) {
+    return eventNotice({ design: announcementStyle(style), name: 'Noche de juegos', starts: now + 86400000,
+        ends: now + 93600000, location: 'Servidor de la comunidad', description: 'Únete al equipo para jugar unas rondas.' });
 }
 
 function preview(draft, id) {
     const button = (action, label, style) => ({ type: 2, style, label, custom_id: 'tm:event:' + action + ':' + id });
+    const notice = draft.noticeId && draft.design !== 'clasico' ? eventNotice(draft).embeds : [];
     return {
         content: 'Revisa el horario y el destino. El borrador caduca en 15 minutos.',
         embeds: [{
@@ -97,7 +124,7 @@ function preview(draft, id) {
                 ...(draft.noticeId ? [{ name: 'Aviso', value: '<#' + draft.noticeId + '>' }] : [])
             ],
             ...(draft.voiceId ? { footer: { text: 'Cuando llegue la hora, inicia el evento desde Eventos.' } } : {})
-        }],
+        }, ...notice],
         components: [row(button('create', 'Crear evento', ButtonStyle.Success), button('cancel', 'Cancelar', ButtonStyle.Secondary))],
         allowedMentions: quiet
     };
@@ -117,7 +144,8 @@ class ScheduledEvents {
     async prepare(ctx, args) {
         if (!this.canSchedule(ctx.guild, ctx.member)) throw new UserError('Solo el dueño o un administrador autorizado puede programar eventos.');
         const draft = {
-            ...readDraft(args), guildId: ctx.guild.id, channelId: ctx.channel.id, userId: ctx.user.id, privatePreview: ctx.isSlash
+            ...readDraft(args), guildId: ctx.guild.id, channelId: ctx.channel.id, userId: ctx.user.id, privatePreview: ctx.isSlash,
+            design: announcementStyle(this.store.guild(ctx.guild.id).eventEmbedStyle)
         };
         await targets(ctx.guild, ctx.member, draft);
         const id = randomBytes(12).toString('hex');
@@ -180,8 +208,7 @@ class ScheduledEvents {
             try {
                 const notice = await targets(i.guild, await this.organizer(i), draft);
                 await notice.send({
-                    content: '📅 **' + escapeMarkdown(draft.name) + '** · ' + fullTime(draft.starts)
-                        + '\nAbre el evento y pulsa **Interesado** para recibir el aviso de Discord.',
+                    ...eventNotice(draft),
                     components: [link(url)], allowedMentions: quiet, nonce: id, enforceNonce: true
                 });
                 content += ' Aviso enviado en <#' + notice.id + '>.';
@@ -222,4 +249,4 @@ class ScheduledEvents {
     }
 }
 
-module.exports = { ScheduledEvents, usage };
+module.exports = { ScheduledEvents, usage, previewEventDesign };

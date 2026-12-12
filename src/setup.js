@@ -11,8 +11,10 @@ const { botRoleInfo, autoModInfo } = require('./moderation');
 const { greetings, renderTemplate, validateTemplate } = require('./templates');
 const { sections: communitySections } = require('./community-setup');
 const { state:tsbState } = require('./competitive');
+const { embedSections, installEmbedDesign } = require('./embed-setup');
 
 const sections = [
+    { value: 'designs', label: 'Diseños de embeds', description: 'Estilos y vistas previas para mensajes del servidor' },
     { value: 'moderation', label: 'Moderación', description: 'Baneos, roles, antispam y canal de registros' },
     { value: 'logs', label: 'Registros y antispam', description: 'Canal de auditoría y protección contra spam' },
     { value: 'greetings', label: 'Mensajes y embeds', description: 'Vista previa de bienvenidas y despedidas, editor y anuncios' },
@@ -113,7 +115,13 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
         rows.push(row(new StringSelectMenuBuilder().setCustomId(idFor(ctx, 'section'))
             .setPlaceholder('Elige una función').addOptions(sections)));
         rows.push(row(button(ctx, 'moderation', 'Configurar moderación', ButtonStyle.Primary),
-            button(ctx, 'logs', 'Registros'), button(ctx, 'greetings', 'Mensajes y embeds'), close));
+            button(ctx, 'logs', 'Registros'), button(ctx, 'greetings', 'Mensajes y embeds'),
+            button(ctx, 'designs', 'Diseños de embeds'), close));
+    } else if (page === 'designs') {
+        card.setTitle('Diseños de embeds').setDescription('Elige un tipo de mensaje para comparar estilos y ver una muestra antes de guardar. Para un mensaje puntual, usa `/embed` o `/embedai`.');
+        rows.push(row(new StringSelectMenuBuilder().setCustomId(idFor(ctx, 'section'))
+            .setPlaceholder('Tipo de mensaje').addOptions(embedSections)));
+        rows.push(row(button(ctx, 'home', 'Inicio'), close));
     } else if (page === 'moderation') {
         card.setTitle('Quién puede banear').setFooter({ text: 'Moderación · Paso 1 de 2' });
         const me = ctx.guild.members.me;
@@ -200,7 +208,7 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
             .setPlaceholder('Elegir canal de registros').addChannelTypes(ChannelType.GuildText);
         if (cfg.logChannel) logPicker.setDefaultChannels(cfg.logChannel);
         rows.push(row(logPicker));
-        const controls = [switchButton(ctx, cfg, 'spam')];
+        const controls = [switchButton(ctx, cfg, 'spam'), button(ctx, 'design:log', 'Diseño de registros')];
         if (cfg.logChannel) controls.push(button(ctx, 'remove-log', 'Desactivar registros'));
         rows.push(row(...controls), row(button(ctx, 'moderation', 'Atrás'), button(ctx, 'home', 'Inicio'), close));
     } else {
@@ -214,6 +222,7 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
                 '', 'Paneles extra: ' + Object.keys(cfg.extraTicketPanels||{}).length + ' · Crea otro sin cambiar el normal.'
             ].join('\n'));
             const controls = [];
+            controls.push(button(ctx, 'design:panel', 'Diseño del panel'), button(ctx, 'design:ticket', 'Diseño de apertura'));
             if (cfg.ticketPanelChannel && cfg.ticketPanelMessage) controls.push(new ButtonBuilder().setStyle(ButtonStyle.Link)
                 .setLabel('Ver panel publicado').setURL(`https://discord.com/channels/${ctx.guild.id}/${cfg.ticketPanelChannel}/${cfg.ticketPanelMessage}`));
             if (extraTicketsAvailable(cfg)) controls.push(button(ctx, 'extra-ticket', 'Crear ticket extra', ButtonStyle.Primary));
@@ -229,6 +238,7 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
             );
             if (options.length) rows.push(row(new StringSelectMenuBuilder().setCustomId(idFor(ctx, 'greeting-preview'))
                 .setPlaceholder('Previsualizar un mensaje guardado').addOptions(options)));
+            rows.push(row(button(ctx, 'edit-welcome', 'Diseñar bienvenida'), button(ctx, 'edit-goodbye', 'Diseñar despedida')));
         } else if (page === 'assistant') {
             card.setTitle('Asistente').setDescription('IA ' + (cfg.ai ? 'habilitada' : 'apagada') +
                 '. Fichas guardadas: ' + (Object.keys(cfg.knowledgePages).length + Number(Boolean(cfg.knowledge))) +
@@ -242,8 +252,9 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
 
 function extraTicketsAvailable(cfg){return Object.keys(cfg.extraTicketPanels||{}).length<25;}
 
-function installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets, extraTickets }) {
+function installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets, extraTickets, tickets, openGreeting }) {
     const home = (ctx, notice) => setupPage(ctx, store.guild(ctx.guild.id), 'home', notice);
+    const embedDesign = installEmbedDesign({ store, tickets, idFor, button, row });
     add('setup', 'Abre el panel privado de configuración del servidor', '>setup',
         { adminOnly: true, private: true, category: 'Configuración' }, async ctx => {
             if (ctx.isSlash) return ctx.reply(home(ctx));
@@ -253,7 +264,8 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
 
     return async function handleSetup(i) {
         if (!i.customId?.startsWith('tm:setup:')) return false;
-        const [, , guildId, userId, action] = i.customId.split(':');
+        const [, , guildId, userId, ...parts] = i.customId.split(':');
+        const action = parts.join(':');
         if (!i.guild || i.guild.id !== guildId || i.user.id !== userId) {
             await i.reply({ content: 'Este panel pertenece a otra persona o servidor.', flags: MessageFlags.Ephemeral });
             return true;
@@ -280,6 +292,16 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
         let notice = '';
         if (action === 'open') page = 'home';
         if (action === 'section' && i.isStringSelectMenu()) page = i.values[0];
+        if (typeof page !== 'string') throw new UserError('Elige una sección del menú.');
+        if (page.startsWith('design:')) {
+            await i.editReply(embedDesign(ctx, i, page));
+            return true;
+        }
+        if (page === 'edit-welcome' || page === 'edit-goodbye') {
+            await openGreeting({ ...ctx, channel: i.channel, source: i, isSlash: true, reply: payload => i.editReply(payload) },
+                page.slice('edit-'.length), '', { privateView: true });
+            return true;
+        }
         if(/^staff-(staff|mod|admin|channel|audit|enforce|off)$/.test(action)) {
             const key=action.slice(6), p=policyOf(store.guild(guildId));
             if(!(['staff','mod','admin'].includes(key)&&i.isRoleSelectMenu() || key==='channel'&&i.isChannelSelectMenu() || ['audit','enforce','off'].includes(key)&&i.isButton())) throw new UserError('Control inválido.');

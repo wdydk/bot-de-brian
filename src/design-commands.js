@@ -8,6 +8,7 @@ const {clean}=require('./admin-conversation');
 const finderTools=require('./emoji-finder');
 const { parseTemplate, validateTemplate, renderTemplate, greetings, saveGreetings, DEFAULT_TEMPLATE } = require('./templates');
 const { embedPresets } = require('./embed-presets');
+const { initialTemplates } = require('./greeting-design');
 function take(text) { const m = /^\s*(\S+)(?:\s+([\s\S]*))?$/.exec(text || ''); return [m?.[1] || '', m?.[2] || '']; }
 function raw(ctx,args) { return ctx.rawArgs ?? args.join(' '); }
 function embedRequest(text,options={}){
@@ -59,12 +60,12 @@ function installDesignCommands({add,store,studio,ai,tickets,getChannel,optConfig
             if(action==='remove') { saveGreetings(cfg,kind,entries.filter(e=>e.channelId!==ch.id)); store.save(); return ctx.reply('Mensaje automático eliminado de ese canal.'); }
             if(action==='view') return ctx.reply({files:[new AttachmentBuilder(Buffer.from(entry.text),{name:`${kind}.txt`})]});
             if(action==='test') { await ch.send(renderTemplate(validateTemplate(entry.text,ctx.member),ctx.member,{pingUser:kind==='welcome'})); return ctx.reply('Prueba enviada.'); }
-            return openGreeting(ctx,kind,ch.id,'',entry?.text || defaultSource(kind));
+            return openGreeting(ctx,kind,ch.id,'',entry?.text || initialTemplates[kind]);
         }
         const [channelInput,source]=action==='add' ? take(tail) : [action,tail];
         if(!channelInput) throw new UserError(`Usa >${kind} add #canal {embed}$v{description: Hola {user.mention}}`);
         const ch=await getChannel(ctx,channelInput);
-        const text=source || defaultSource(kind);
+        const text=source || initialTemplates[kind];
         return openGreeting(ctx,kind,ch.id,'',text);
     });
     const opts={...optConfig(),category:'Diseño',adminOnly:true,raw:true};
@@ -115,8 +116,16 @@ function installDesignCommands({add,store,studio,ai,tickets,getChannel,optConfig
     add('embedai','Diseña un anuncio con IA antes de publicarlo','>embedai #canal <instrucciones>',opts,async(ctx,args)=>draftAI(ctx,raw(ctx,args)));
     add('ticketdesign','Edita el aspecto del panel de tickets','>ticketdesign [plantilla | reset]',{...opts,category:'Tickets',params:[{type:3,name:'opciones',description:'Plantilla opcional o reset',required:false}]},async(ctx,args)=>{
         const cfg=store.guild(ctx.guild.id), source=raw(ctx,args);
-        if(source==='reset') { cfg.ticketTemplate=null; store.save(); return ctx.reply('Diseño predeterminado restaurado. Usa >ticketpanel para publicarlo.'); }
-        await studio.create(ctx,source || cfg.ticketTemplate || '{embed}$v{title: Abrir un ticket}$v{description: Selecciona el motivo para hablar con el equipo de {guild.name}.}$v{color: #b8a5ff}',{save:text=>{cfg.ticketTemplate=text;store.save();}});
+        if(source==='reset') {
+            store.patchGuild(ctx.guild.id, { ticketTemplate: null, ticketPanelTheme: null });
+            return ctx.reply('Diseño predeterminado restaurado. Usa /ticketpanel para publicarlo.');
+        }
+        const initialTemplate = cfg.ticketTemplate, initialStyle = cfg.ticketPanelTheme;
+        await studio.create(ctx,source || tickets.panelSource(cfg),{save:text=>{
+            const live = store.guild(ctx.guild.id);
+            if (live.ticketTemplate !== initialTemplate || live.ticketPanelTheme !== initialStyle) throw new UserError('Cambió el diseño del panel. Abre un borrador nuevo con /ticketdesign.');
+            store.patchGuild(ctx.guild.id, { ticketTemplate: text, ticketPanelTheme: 'personalizado' });
+        }});
     });
     add('ticketstyle','Elige menú o botones para abrir tickets','>ticketstyle menu|buttons',{...opts,category:'Tickets'},async(ctx,args)=>{
         const style=args[0]; if(!['menu','buttons'].includes(style)) throw new UserError('Usa menu o buttons.');
@@ -145,7 +154,7 @@ function installDesignCommands({add,store,studio,ai,tickets,getChannel,optConfig
         const current=greetings(store.guild(ctx.guild.id),kind);
         const old=current.find(e=>e.channelId===channelId);
         if(!old && current.length>=5)throw new UserError('Máximo 5 canales por bienvenida o despedida.');
-        let text=source || old?.text || defaultSource(kind);
+        let text=source || old?.text || initialTemplates[kind];
         if(!source && prompt && ai.available && store.guild(ctx.guild.id).ai){
             try {
                 const proposed=await ai.draft(ctx.user.id,'Diseña una plantilla de '+kind+' para mensajes automáticos de Discord. Usa variables de usuario y servidor, sin menciones masivas. Petición: '+prompt.slice(0,1500));
@@ -163,7 +172,6 @@ function installDesignCommands({add,store,studio,ai,tickets,getChannel,optConfig
     }
     return {draftAI,openGreeting};
 }
-function defaultSource(kind) { return kind==='welcome' ? DEFAULT_TEMPLATE : '{embed}$v{description: {user.name} salió de {guild.name}.}$v{thumbnail: {user.avatar}}$v{footer: Quedamos {guild.count} miembros}'; }
 async function sendGreeting(member,store,kind) {
     for(const entry of greetings(store.guild(member.guild.id),kind)) {
         if (entry.ignoreBots && member.user.bot) continue;

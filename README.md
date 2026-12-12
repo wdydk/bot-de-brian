@@ -30,7 +30,7 @@ El comando usa el acceso público de TikTok, sin iniciar sesión ni importar coo
 2. En **Boosts**, elige el canal, escribe los beneficios y, si quieres, selecciona un rol temporal. En **Verificación** puedes publicar un panel que abre solicitudes en tickets privados.
 3. Pulsa **Siguiente** hasta llegar a **Revisión**. Usa **Atrás** para corregir los ajustes y **Guardar** para aplicarlos. Puedes practicar con `>levelmessage test` y `>boostmessage test`.
 
-En **Mensajes y embeds** puedes ver en privado las bienvenidas y despedidas guardadas. Para redactar un anuncio, abre `/embed`, elige un `diseno` y personaliza el borrador antes de publicar.
+En **Diseños de embeds** puedes comparar estilos para los registros, tickets, bienvenidas, despedidas, niveles, boosts, verificación, sorteos y avisos de eventos. Guarda el diseño después de revisarlo en privado. Para un anuncio puntual, usa `/embed` y elige un `diseno` como punto de partida.
 
 La web incluye una **Guía rápida** en `/guia` con ejemplos para copiar. Las configuraciones se conservan en el volumen de Timmy. Con niveles activos, la base `timmy-xp.sqlite` guarda la experiencia por servidor y miembro.
 

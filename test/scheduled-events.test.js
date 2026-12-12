@@ -62,7 +62,7 @@ function fixture() {
         });
     }
     const setDelivery = value => { delivery = value; };
-    return { draft, click, requests, notices, replies, organizer, bot, ctx, text, voice, setDelivery };
+    return { draft, click, requests, notices, replies, organizer, bot, ctx, text, voice, setDelivery, cfg };
 }
 
 const control = (preview, index = 0) => preview.components[0].components[index].custom_id;
@@ -111,6 +111,28 @@ test('validates explicit time zone, real dates, future start and end order befor
     await assert.rejects(draft(args.with(2, START)), /posterior/);
     assert.deepEqual(requests, []);
     assert.deepEqual(replies, []);
+});
+
+test('un aviso con diseño usa el mismo embed de la vista previa y comprueba permisos', async () => {
+    const { draft, click, requests, notices, bot, cfg } = fixture();
+    cfg.eventEmbedStyle = 'ficha';
+    await assert.rejects(draft(), /Insertar enlaces/);
+    bot.permissions.add('EmbedLinks');
+    for (const design of ['ficha', 'compacto']) {
+        cfg.eventEmbedStyle = design;
+        const preview = await draft();
+        cfg.eventEmbedStyle = 'clasico';
+        await click(control(preview));
+        const actual = notices.at(-1).embeds[0];
+        assert.deepEqual(actual, preview.embeds[1]);
+        assert.equal(actual.title, args[0]);
+        if (design === 'ficha') {
+            assert.equal(actual.fields[2].value, 'Roblox');
+        } else {
+            assert.match(actual.description, /Lugar\*\* · Roblox/);
+        }
+    }
+    assert.equal(requests.length, 2);
 });
 
 test('revalidates organizer, bot and timing on confirmation and handles cancellation cleanly', async t => {
