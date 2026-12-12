@@ -21,18 +21,48 @@
     border: 0;
 }
 
-.guide-section a[href="/instalar"],
-.guide-section a[href="/commands"] {
+.guide-section a {
     color: var(--accent);
     text-decoration: underline;
     text-underline-offset: .18em;
 }
+
+.guide-paths {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 18px;
+}
+
+.guide-paths a,
+.guide-troubleshooting details {
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--surface);
+}
+
+.guide-paths a {
+    display: grid;
+    align-content: start;
+    gap: 5px;
+    padding: 12px;
+}
+
+.guide-paths strong { color: var(--accent); }
+.guide-paths span { color: var(--muted); font-size: .9rem; }
+.guide-paths a:is(:hover, :focus-visible) { border-color: var(--accent); }
+
+.guide-troubleshooting details { margin-block: 8px; }
+.guide-troubleshooting summary { min-height: 44px; padding: 9px 12px; font-weight: 650; }
+.guide-troubleshooting details p { margin: 0; padding: 0 12px 12px; }
 
 #agenda {
     margin-top: 24px;
 }
 
 @media (max-width: 740px) {
+    .guide-paths { grid-template-columns: 1fr; }
+
     .tm-guide-topics {
         position: static;
     }

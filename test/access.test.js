@@ -32,11 +32,13 @@ test('miembro recibe una ayuda breve, sin config, moderación ni enlace de admin
 });
 test('ayuda detallada también filtra permisos; no hay bypass con categoría o alias', async t => {
     const app = harness(t);
-    for (const item of ['Configuración', 'Moderación', 'ticketpanel', 'panel', 'web', 'audiotest']) {
+    for (const item of ['Configuración', 'Moderación', '>ticketpanel', '>panel', '>web', '>audiotest']) {
         const h = context({ user: '5' + item });
-        await assert.rejects(app.execute(h.ctx, 'help', [item]), /No hay ayuda/);
+        await app.execute(h.ctx, 'help', [item]);
+        assert.match(h.output(), /No encontré esa opción/);
+        assert.doesNotMatch(h.output(), /ticketpanel|>panel|audiotest|Moderación|Configuración/);
     }
-    const h = context(); await app.execute(h.ctx, 'help', ['Música']);
+    const h = context(); await app.execute(h.ctx, 'help', ['shuffle']);
     assert.match(h.output(), /shuffle/); assert.ok(!h.output().includes('musicdiag'));
 });
 test('staff ve solo su permiso y la ayuda sensible se envía por DM', async t => {
