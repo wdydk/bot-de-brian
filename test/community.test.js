@@ -1183,8 +1183,31 @@ test('el seguimiento recupera la ficha pertinente y solo cita respuestas de Timm
         respuestaCitada:quote.content
     });
     assert.equal(question.text,'¿A qué hora?');
-    await h.send(h.normal,'Timmy cuéntame un chiste',replyTo({...quote,channelId:'otro-canal'}));
-    assert.deepEqual(calls[2].contents.at(-1).parts,[{text:'cuéntame un chiste'}]);
+    await h.send(h.normal,'Timmy háblame de pingüinos',replyTo({...quote,channelId:'otro-canal'}));
+    assert.deepEqual(calls[2].contents.at(-1).parts,[{text:'háblame de pingüinos'}]);
+});
+
+test('mucho texto resume la ayuda de la charla y las bromas del sensei conservan el contexto', async t=>{
+    const calls=[];
+    const ai=new Assistant({generate:async req=>{
+        calls.push(req);
+        return {text:calls.length===1?'En corto: música, soporte y charla.':'Ajá, entendido. Sigamos con las pruebas.'};
+    }});
+    const h=harness(t,ai);
+    const intro=await h.send(h.normal,'Timmy, pues qué sonso eres y qué puedes hacer?');
+    assert.match(intro,/Puedo charlar contigo/);
+    assert.equal(calls.length,0);
+    assert.match(await h.send(h.normal,'>ask Mucho texto'),/En corto/);
+    assert.equal(calls[0].contents[1].parts[0].text,intro);
+    assert.match(calls[0].config.systemInstruction,/versión breve.*una sola frase/);
+    const previous='Brian, alias Gasnorria, es mi sensei.';
+    await h.send(h.normal,'¿Y Gasnorria sabe de este chiste?',{
+        reference:{messageId:'broma'},fetchReference:async()=>({author:{id:ids.bot},channelId:h.channel.id,content:previous})
+    });
+    assert.equal(calls.length,2);
+    const reference=JSON.parse(calls[1].contents.at(-1).parts[0].text.split('\n')[1]);
+    assert.equal(reference.respuestaCitada,previous);
+    assert.match(calls[1].config.systemInstruction,/Gasnorria es un apodo de Brian/);
 });
 
 test('desactivar la IA por DM también cubre translate y support', async t => {

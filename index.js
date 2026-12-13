@@ -528,6 +528,11 @@ function buildBot({ store, client, ai } = {}) {
     function aiCommands(ctx,cfg,ticket){
         return commandCatalog.catalog({definitions,slashDefinitions:slashDefinitions(),ctx,cfg,ticket,canShow,canConfigure,isAdmin});
     }
+    async function replyWithContext(ctx, text, answer, ticket) {
+        const saveTurn = !ticket && ai.prepareLocalTurn?.(aiKey(ctx),text);
+        for (const chunk of answer.match(/[\s\S]{1,1900}/g) || []) await ctx.reply(chunk);
+        if (saveTurn) saveTurn(answer);
+    }
     async function tryCommandHelp(ctx, text) {
         if (!commandHelp.question(text)) return false;
         const cfg = ctx.guild ? store.guild(ctx.guild.id) : null;
@@ -539,9 +544,7 @@ function buildBot({ store, client, ai } = {}) {
             prefix:cfg?.prefix || '>', slashOnly:ctx.source?.context === InteractionContextType.PrivateChannel
         });
         if (!answer) return false;
-        const saveTurn = !ticket && ai.prepareLocalTurn?.(aiKey(ctx),text);
-        for (const chunk of answer.match(/[\s\S]{1,1900}/g) || []) await ctx.reply(chunk);
-        if (saveTurn) saveTurn(answer);
+        await replyWithContext(ctx,text,answer,ticket);
         return true;
     }
     async function respondAI(ctx, text, { allowMemory = false, attachments = [], quotedReply = '' } = {}) {
@@ -602,9 +605,7 @@ function buildBot({ store, client, ai } = {}) {
             }
             if (communityTopic && !(ticket && ticket.report)) {
                 if (communityTopic === 'giveaways') return privateReply(ctx, giveaways.active(ctx.guild, ctx.member));
-                const answer = communityAnswer(ctx, cfg, text, communityTopic, rewards);
-                for (const chunk of answer.match(/[\s\S]{1,1900}/g) || []) await ctx.reply(chunk);
-                return;
+                return replyWithContext(ctx,text,communityAnswer(ctx,cfg,text,communityTopic,rewards),ticket);
             }
         }
         const knowledge = cfg ? relevantKnowledge(cfg,text,ai.previousQuestion?.(chat)) : [];
@@ -1642,7 +1643,7 @@ function buildBot({ store, client, ai } = {}) {
             if(cfg.ai&&!ticket&&!verificationTicket&&!message.channel.isThread?.()&&!message.attachments?.size&&!matchedChatRule){
                 const addressedText=message.content.replace(mention,'').trim().replace(/^(?:(?:oye|hey|hola)\s+)?timmy(?:\s+max)?[\s,:!?¿¡]*/iu,'');
                 const explicitRule=(directlyMentioned||replyToTimmy)&& (matchingRule(cfg,addressedText,true)||parseRequest(addressedText));
-                if(!explicitRule&&await sensei.respond(message,emojis,{replyToTimmy}))return;
+                if(!explicitRule&&await sensei.respond(message,emojis,{replyToTimmy,addressedToTimmy:Boolean(directlyMentioned)}))return;
             }
             if (directlyMentioned || replyToTimmy || ticket?.guildId === message.guild.id && ticket.aiActive && (ticket.ownerId === message.author.id || ticket.category==='tsb-challenge'&&ticket.invitedAt&&ticket.targetId===message.author.id)) {
                 const text = message.content.replace(mention, '').trim()

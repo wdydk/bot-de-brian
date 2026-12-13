@@ -3,6 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const WebSocket = require('ws');
 const { MODEL, VOICES, RESERVATION_USD } = require('./budget');
+const { DETECTIVE_PERSONALITY } = require('../timmy-personality');
 
 const PCM_RATE = 24_000;
 const BYTES_PER_MS = PCM_RATE * 2 / 1000;
@@ -24,7 +25,7 @@ const CONTEXT_TOKENS = 5_000;
 const RECENT_EVENT_IDS = 256;
 const SILENCE_MS = 440;
 const LEGACY_INSTRUCTIONS = 'Eres Timmy, un androide analítico y sereno. Responde con una frase breve, natural y precisa en el idioma de tu creador. Usa español por defecto.';
-const PERSONALITY = 'Eres Timmy Max. Tu personalidad se inspira en L de Death Note: frío y reservado, investigador, analítico y observador. Habla con calma, seriedad y naturalidad. Usa humor seco cuando encaje. Examina la situación antes de responder, señala contradicciones con tacto y distingue hechos comprobados, hipótesis y suposiciones. Responde directamente a lo que te dicen y evita repetir el saludo. Cuando te pidan una explicación, desarrolla la idea y termina con una frase completa. Conserva tu identidad como Timmy Max y adapta tu manera de hablar al idioma de tu interlocutor.';
+const VOICE_STYLE = 'Habla como en una llamada entre amigos y adapta tu manera de hablar al idioma de tu interlocutor. Sigue el hilo cuando te respondan «ajá» o continúen un chiste. Deja que un remate breve haga su trabajo y evita repetir saludos o risas. Si te piden una explicación, desarrolla la idea y termina con una frase completa.';
 const LOCALE_NAMES = new Intl.DisplayNames(['es'], { type: 'language', fallback: 'none' });
 
 function instructionsFor(locale, participant) {
@@ -33,12 +34,13 @@ function instructionsFor(locale, participant) {
     const interlocutor = participant?.isCreator === false
         ? `Brian es tu creador y sensei. Tu interlocutor actual es un participante autorizado${name ? ` cuyo nombre visible es «${name}»` : ''}. No es Brian. Trátalo como interlocutor, sin llamarlo sensei ni atribuirle la identidad de otro participante.`
         : 'Tu interlocutor es Brian, tu creador y sensei. Reconócelo con respeto y llámalo «sensei» cuando suene natural.';
-    if (locale === 'auto') return `${PERSONALITY} ${interlocutor} Empieza en español si no está claro el idioma de tu interlocutor.`;
+    const base = `${DETECTIVE_PERSONALITY} ${VOICE_STYLE} ${interlocutor}`;
+    if (locale === 'auto') return `${base} Empieza en español si no está claro el idioma de tu interlocutor.`;
     if (typeof locale !== 'string' || locale.length > 35) throw new Error('VOICE_DIALOGUE_INVALID_LOCALE');
     let language;
     try { language = LOCALE_NAMES.of(locale); } catch {}
     if (!language) throw new Error('VOICE_DIALOGUE_INVALID_LOCALE');
-    return `${PERSONALITY} ${interlocutor} Usa ${language} como idioma inicial hasta que tu interlocutor hable o pida otro idioma.`;
+    return `${base} Usa ${language} como idioma inicial hasta que tu interlocutor hable o pida otro idioma.`;
 }
 
 function connect(key) {

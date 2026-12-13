@@ -2,6 +2,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { Assistant } = require('../src/ai');
+const { DETECTIVE_PERSONALITY } = require('../src/timmy-personality');
 test('IA aísla DMs y servidores y no dispone de herramientas de moderación', async () => {
     const requests = [];
     const a = new Assistant({ generate: async req => { requests.push(req); return { text: 'Hola' }; } });
@@ -56,6 +57,38 @@ test('las consultas complejas de texto usan razonamiento ligero en OpenAI con el
     assert.equal(requests[0].config.reasoningEffort,'low');
     assert.equal(requests[0].config.maxOutputTokens,requests[1].config.maxOutputTokens);
     assert.notEqual(requests[1].config.reasoningEffort,'low');
+});
+
+test('dice qué proveedor de texto usa con el modelo público configurado', async () => {
+    const a = new Assistant({key:'',openaiKey:'',model:'gemini-3.5-flash-lite',generate:()=>assert.fail('Usa los datos de configuración')});
+    assert.match(await a.ask('g:c:u','u','¿Qué IA usas we?'),/Gemini de Google con gemini-3\.5-flash-lite/);
+    const b = new Assistant({key:'',openaiKey:''});
+    assert.match(await b.ask('g:c:u','u','¿Cuál es tu modelo?'),/sin configurar/);
+});
+
+test('cuenta otro chiste sin repetir el anterior y usa el hilo adecuado', async () => {
+    const calls=[];
+    const a = new Assistant({generate:async req=>{calls.push(req);return {text:'¿Otro de qué tema?'};}});
+    const first=await a.ask('g:c:u','u','Cuéntame un chiste');
+    a.cooldown.delete('u');
+    const second=await a.ask('g:c:u','u','Otro');
+    assert.notEqual(first,second);
+    assert.equal(calls.length,0);
+    await a.ask('g:c:v','v','Otro');
+    assert.equal(calls[0].contents.length,1);
+    assert.ok(calls[0].config.systemInstruction.includes(DETECTIVE_PERSONALITY));
+});
+
+test('conversación de detective sigue el ajá y el ticket conserva un tono de soporte', async () => {
+    const calls=[];
+    const a=new Assistant({generate:async req=>{calls.push(req);return {text:'Eso encaja con lo del partido.'};}});
+    a.prepareLocalTurn('g:c:u','Tengo un partido mañana.')('¿Contra quién juegas?');
+    await a.ask('g:c:u','u','Ajá');
+    assert.equal(calls[0].contents[0].parts[0].text,'Tengo un partido mañana.');
+    assert.match(calls[0].config.systemInstruction,/humor es seco y cómplice/);
+    assert.match(calls[0].config.systemInstruction,/«ajá».*sigue el hilo/);
+    await a.ask('g:ticket:v','v','Cuéntame un chiste',[],false,'El usuario YA está dentro de un ticket privado');
+    assert.match(calls[1].config.systemInstruction,/tono de soporte y evita bromas/);
 });
 
 test('identifica al creador por su ID en DM y servidor aunque cambie de nombre', async () => {
