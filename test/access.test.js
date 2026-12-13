@@ -87,10 +87,10 @@ test('fichas se guardan por servidor, sobreviven al reinicio y no llegan a DMs',
     assert.deepEqual(newStore.guild('77777777777777777').knowledgePages, {});
     assert.equal(newStore.guild('77777777777777777').ticketCategory, null);
     const a = context({ user: '44444444444444444' }), b = context({ user: '44444444444444444', guild: '22222222222222222' }), dm = context({ guild: null });
-    await app.execute(a.ctx, 'ask', ['¿Reglas?']); await app.execute(b.ctx, 'ask', ['¿Reglas?']); await app.execute(dm.ctx, 'ask', ['¿Reglas?']);
-    assert.match(calls[0][3], /NORMAS_SOLO_A/); assert.ok(!calls[0][3].includes('EVENTOS_SOLO_B'));
-    assert.match(calls[1][3], /EVENTOS_SOLO_B/); assert.ok(!calls[1][3].includes('NORMAS_SOLO_A'));
-    assert.equal(calls[2][3], ''); assert.notEqual(calls[0][0], calls[1][0]);
+    await app.execute(a.ctx, 'ask', ['¿Reglas?']); await app.execute(b.ctx, 'ask', ['¿Eventos?']); await app.execute(dm.ctx, 'ask', ['¿Reglas?']);
+    assert.deepEqual(calls[0][3], [{name:'reglas',text:'NORMAS_SOLO_A'}]);
+    assert.deepEqual(calls[1][3], [{name:'eventos',text:'EVENTOS_SOLO_B'}]);
+    assert.deepEqual(calls[2][3], []); assert.notEqual(calls[0][0], calls[1][0]);
 });
 test('carga memoria v3 previa sin borrar ajustes ni tickets y añade campos nuevos', async t => {
     const app = harness(t);

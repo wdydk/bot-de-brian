@@ -1,5 +1,5 @@
 'use strict';
-const {rank, question: asksAboutCommand} = require('../web/command-search');
+const {rank, references, question: asksAboutCommand} = require('../web/command-search');
 const {tsbActions,tournamentUsage} = require('./command-catalog');
 
 const hints = {
@@ -145,16 +145,33 @@ function formatAnswer(entry, prefix = '>', slashOnly = false) {
     return lines.join('\n');
 }
 
+function helpPrompt(text) {
+    return String(text || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
+        .replace(/^(?:(?:oye|hola|hey)[,\s]+)?(?:timmy(?: max)?[,\s:]+)?[¿¡\s]*/u, '');
+}
+
 function asksForOverview(text) {
-    const prompt = String(text || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
-        .replace(/^(?:(?:oye|hola|hey)[,\s]+)?(?:timmy(?: max)?[,\s:]+)?[¿¡\s]*/u, '')
-        .replace(/[?!.\s]+$/u, '');
+    const prompt = helpPrompt(text).replace(/[?!.\s]+$/u, '');
     return /^(?:que puedes hacer|que puedo hacer con timmy(?: max)?|que (?:puede hacer|hace) (?:timmy(?: max)?|el bot|este bot)|para que sirve (?:timmy(?: max)?|el bot|este bot)|como funciona timmy(?: max)?|(?:como|por donde) empiezo(?:(?: a usar| con)? timmy(?: max)?)?)$/u.test(prompt);
 }
 
 function question(text) {
-    return asksAboutCommand(text) || asksForOverview(text);
+    if (asksAboutCommand(text) || asksForOverview(text)) return true;
+    const prompt = helpPrompt(text).replace(/^(?:(?:necesito|quiero) saber|(?:me )?(?:puedes|podrias) (?:explicar|decir|ensenar)(?:me)?)\s+/, '');
+    return /^(?:como\b|que (?:comando|hacen?|significa|opciones tiene)\b|(?:puedo|podemos|se puede) (?:usar|utilizar|ejecutar)\b|donde (?:puedo|uso|veo|consulto|encuentro|cambio|edito|configuro)\b)/.test(prompt);
 }
+
+// Require the action and its object before ignoring unrelated words in a longer help question.
+const commonTasks = [
+    ['welcome', /\b(?:cambi\w*|edit\w*|configur\w*|personaliz\w*)\b[^?!]{0,70}\b(?:mensajes?|diseno|plantilla|embed)\b[^?!]{0,40}\bbienvenidas?\b/],
+    ['goodbye', /\b(?:cambi\w*|edit\w*|configur\w*|personaliz\w*)\b[^?!]{0,70}\b(?:mensajes?|diseno|plantilla|embed)\b[^?!]{0,40}\bdespedidas?\b/],
+    ['ticketdesign', /\b(?:edit\w*|cambi\w*|personaliz\w*)\b[^?!]{0,45}\bpanel (?:de |para )?tickets?\b/],
+    ['ticket', /\b(?:(?:abrir|abro|abre|abra|crear|creo|open|opens) (?:un |a )?tickets?)\b/],
+    ['familia', /\b(?:ver|veo|consult\w*|mostr\w*|muestr\w*|revis\w*) (?:mi |mis |la |el )?(?:familia virtual|pareja virtual|hijos? virtual(?:es)?|matrimonios?)\b/],
+    ['marry', /\b(?:casarme|casarnos|casar por discord|(?:solicit\w*|propon\w*|inici\w*) (?:un )?(?:casamiento|matrimonio) virtual)\b/],
+    ['kiss', /\b(?:besar|dar (?:un )?beso)\b[^?!]{0,65}\b(?:discord|timmy|dm|chat|virtual)\b/],
+    ['gif', /\b(?:convert\w*|transform\w*|pasar)\b[^?!]{0,80}\b(?:a|en|to) gif\b|\b(?:hacer|hago|crear|creo|generar|create|make) (?:un |a )?gif\b/]
+];
 
 const starters = [
     ['play', 'Escuchar música en voz'], ['ticket', 'Pedir ayuda al equipo del servidor'],
@@ -166,9 +183,12 @@ function commandReference(entry, prefix) {
     return entry.slash.length ? '/'+entry.slash[0].name : prefix+entry.name;
 }
 
-function answerQuestion(entries, text, {prefix='>', support=false} = {}) {
+function answerQuestion(entries, text, {prefix='>', support=false, slashOnly=false} = {}) {
     const overview = asksForOverview(text);
-    if (!support && !overview && !asksAboutCommand(text)) return null;
+    if (!support && !overview && !question(text)) return null;
+    if (slashOnly) entries = entries.filter(entry => entry.slash.length);
+    const help = slashOnly ? '/help' : prefix+'help';
+    const unavailable = 'No encuentro ese comando entre los disponibles aquí. Consulta '+help+' o dime qué quieres hacer y busco el comando para esa tarea.';
     if (overview) {
         const options = starters.flatMap(([name, label]) => {
             const entry = entries.find(e => e.name === name);
@@ -176,14 +196,31 @@ function answerQuestion(entries, text, {prefix='>', support=false} = {}) {
         });
         return ['Puedo ayudarte a usar estas funciones de Discord.', ...options, 'Abre /help para ver los comandos disponibles aquí o dime qué quieres hacer.'].join('\n');
     }
+    const refs = references(text, prefix);
+    if (refs.length > 1) {
+        const results = refs.slice(0, 6).map(ref => rank(entries, ref, '', prefix));
+        const matches = [...new Set(results.flatMap(result => result.items))];
+        if (!matches.length) return unavailable;
+        return ['Comandos disponibles aquí.', ...matches.slice(0, 6).map(entry => '• `'+commandReference(entry, prefix)+'` · '+entry.description),
+            results.some(result => !result.items.length) && 'Alguna de las opciones no está disponible en este chat.',
+            'Consulta '+help+' con el nombre del comando para ver sus opciones.'].filter(Boolean).join('\n');
+    }
     const result = rank(entries, text, '', prefix);
+    if (!result.explicit && !result.advice) {
+        const prompt = helpPrompt(text);
+        const task = commonTasks.find(([, pattern]) => pattern.test(prompt));
+        if (task) {
+            const entry = entries.find(option => option.name === task[0]);
+            return entry ? formatAnswer(entry, prefix, slashOnly) : unavailable;
+        }
+    }
     if (result.advice) return result.advice;
-    if (result.best) return formatAnswer(result.best, prefix);
+    if (result.best) return formatAnswer(result.best, prefix, slashOnly);
     if (result.items.length) {
         return ['Estas opciones pueden servirte.', ...result.items.slice(0,3).map(e => '• '+commandReference(e,prefix)+' · '+e.description),
-            'Dime cuál quieres usar o consulta '+prefix+'help.'].join('\n');
+            'Dime cuál quieres usar o consulta '+help+'.'].join('\n');
     }
-    if (result.explicit) return 'No encuentro ese comando entre los disponibles aquí. Consulta '+prefix+'help o dime qué quieres hacer y busco el comando para esa tarea.';
+    if (result.explicit) return unavailable;
     return null;
 }
 module.exports = {helpEntries, formatAnswer, answerQuestion, question, rank};

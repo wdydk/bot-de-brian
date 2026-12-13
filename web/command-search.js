@@ -11,19 +11,33 @@ const TimmyCommandSearch = (() => {
         const request = addressed.replace(/^(?:(?:por favor|porfa)[,\s]+)?(?:(?:me )?(?:puedes|podrias) (?:decir|recordar)(?:me)? |dime |recuerdame )?/, '');
         return /^(?:como\b|que (?:comando|cmd|hace)\b|cual(?:es)? (?:(?:es|son|era|eran|seria|serian) )?(?:el |los )?(?:comando|cmd)\b|para que\b|(?:ayuda|ejemplo|sintaxis) (?:con|de|para)\b|(?:el |los )?(?:comandos?|cmd) (?:para|de)\b|how (?:do|can|to)\b|what command\b)/.test(request);
     }
+    function referenceParts(query, prefix) {
+        const marks = [...new Set([fold(prefix), '>', '/', ','].filter(Boolean))].sort((a,b) => b.length-a.length);
+        const parts = query.split(/[\s\x60¿¡("'«]+/u);
+        const marker = part => marks.find(mark => part.startsWith(mark) && /^[a-z0-9]/.test(part.slice(mark.length)));
+        return {parts, marker};
+    }
+    function references(text, prefix) {
+        const {parts, marker} = referenceParts(fold(text), prefix);
+        const refs = [];
+        for (const part of parts) {
+            if (marker(part)) refs.push([]);
+            if (refs.length) refs.at(-1).push(part);
+        }
+        return refs.map(ref => ref.join(' '));
+    }
     function rank(entries, raw, category = '', prefix = '>') {
         const scope = category ? entries.filter(e => e.category === category) : entries;
         const q = fold(raw).trim();
         if (!q) return {items:scope, best:null, explicit:false};
-        const marks = [...new Set([fold(prefix), '>', '/', ','].filter(Boolean))].sort((a,b) => b.length-a.length);
-        const parts = q.split(/[\s\x60¿¡("'«]+/u);
-        const refIndex = parts.findIndex(part => marks.some(mark => part.startsWith(mark) && /^[a-z0-9]/.test(part.slice(mark.length))));
+        const {parts, marker: markerFor} = referenceParts(q, prefix);
+        const refIndex = parts.findIndex(markerFor);
         function matches(entry, phrase, slashOnly) {
             const paths = slashOnly ? entry.slash.map(s => s.name) : [entry.name, ...entry.aliases];
             return paths.some(path => phrase === path || phrase.startsWith(path+' '));
         }
         if (refIndex >= 0) {
-            const part = parts[refIndex], marker = marks.find(m => part.startsWith(m));
+            const part = parts[refIndex], marker = markerFor(part);
             const root = part.slice(marker.length).match(/^[a-z0-9][a-z0-9_-]*/)[0];
             const sub = parts[refIndex+1]?.match(/^[a-z0-9][a-z0-9_-]*/)?.[0];
             const third = marker==='/' ? parts[refIndex+2]?.match(/^[a-z0-9][a-z0-9_-]*/)?.[0] : undefined;
@@ -91,7 +105,7 @@ const TimmyCommandSearch = (() => {
         const best = first && first.score >= 4 && (!second || first.score >= second.score + 3) ? first.entry : null;
         return {items:scored.map(item => item.entry), best, explicit:false};
     }
-    return {rank, question};
+    return {rank, question, references};
 })();
 if (typeof module === 'object' && module.exports) module.exports = TimmyCommandSearch;
 

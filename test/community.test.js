@@ -86,7 +86,7 @@ test('un miembro no instala reglas o notas y las reglas excluyen bots, webhooks,
     h.store.data.tickets[h.channel.id] = { guildId: ids.guild, ownerId: ids.member, aiActive: false };
     assert.equal(await h.send(h.normal, 'brian'), '');
     assert.match(await h.send(h.normal, 'brian', { guild: null }), /Te explico/);
-    assert.equal(h.questions.at(-1)[3], '');
+    assert.deepEqual(h.questions.at(-1)[3], []);
 });
 test('recuerda un dato solo del servidor y al quitarlo invalida el contexto anterior', async t => {
     const h = harness(t), cfg = h.store.guild(ids.guild);
@@ -95,7 +95,7 @@ test('recuerda un dato solo del servidor y al quitarlo invalida el contexto ante
     assert.match(knowledgeText(cfg), /los viernes/);
     assert.equal(h.questions.length, 0);
     await h.send(h.normal, '>ask ¿cuándo son los tryouts?');
-    assert.match(h.questions[0][3], /viernes/);
+    assert.ok(h.questions[0][3].some(ficha=>ficha.text.includes('viernes')));
     assert.equal(knowledgeText(h.store.guild('otro')), '');
     assert.equal(await h.send(h.owner, '>recuerda quitar ' + id), 'Recuerdo eliminado.');
     assert.equal(knowledgeText(cfg), '');
@@ -1149,6 +1149,42 @@ test('ask y las menciones contestan preguntas sobre música y aceptan los enlace
         assert.match(result, /Confirma o cancela/);
     }
     assert.equal(calls.length, 4);
+});
+
+test('las respuestas locales de ayuda dan contexto al seguimiento sin mezclar usuarios', async t=>{
+    const calls=[];
+    const ai=new Assistant({generate:async req=>{calls.push(req);return {text:'Siguiente paso.'};}});
+    const h=harness(t,ai);
+    assert.match(await h.send(h.normal,'>ask ¿Cómo puedo besar a alguien en Discord?'),/\/kiss/);
+    assert.equal(calls.length,0);
+    await h.send(h.normal,'>ask ¿Y qué pasa si no elijo a nadie?');
+    assert.equal(calls.length,1);
+    assert.match(calls[0].contents[1].parts[0].text,/\/kiss/);
+    await h.send(h.mod,'>ask ¿Y qué pasa si no elijo a nadie?');
+    assert.equal(calls[1].contents.length,1);
+    await h.send(h.normal,'>forget');
+    await h.send(h.normal,'>ask ¿Y qué pasa si no elijo a nadie?');
+    assert.equal(calls[2].contents.length,1);
+});
+
+test('el seguimiento recupera la ficha pertinente y solo cita respuestas de Timmy del mismo chat', async t=>{
+    const calls=[];
+    const ai=new Assistant({generate:async req=>{calls.push(req);return {text:'Respuesta de prueba.'};}});
+    const h=harness(t,ai);
+    await h.send(h.owner,'>knowledge add inscripcion-torneo La inscripción cierra el viernes a las 18:00.');
+    await h.send(h.owner,'>knowledge add reglas-de-voz Activa el micrófono al entrar.');
+    await h.send(h.normal,'>ask ¿Cuándo cierra la inscripción al torneo?');
+    const quote={author:{id:ids.bot},channelId:h.channel.id,content:'Mensaje anterior del torneo.'};
+    const replyTo=(reference)=>({reference:{messageId:'quotation'},fetchReference:async()=>reference});
+    await h.send(h.normal,'¿A qué hora?',replyTo(quote));
+    const [material,question]=calls[1].contents.at(-1).parts;
+    assert.deepEqual(JSON.parse(material.text.split('\n')[1]),{
+        fichasDelServidor:[{name:'inscripcion-torneo',text:'La inscripción cierra el viernes a las 18:00.'}],
+        respuestaCitada:quote.content
+    });
+    assert.equal(question.text,'¿A qué hora?');
+    await h.send(h.normal,'Timmy cuéntame un chiste',replyTo({...quote,channelId:'otro-canal'}));
+    assert.deepEqual(calls[2].contents.at(-1).parts,[{text:'cuéntame un chiste'}]);
 });
 
 test('desactivar la IA por DM también cubre translate y support', async t => {

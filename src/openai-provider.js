@@ -20,7 +20,8 @@ function makeRequest(options) {
         });
         messages.push({role,content:parts});
     }
-    const body={model,messages,max_completion_tokens:config.maxOutputTokens||1200,reasoning_effort:'none',store:false};
+    const body={model,messages,max_completion_tokens:config.maxOutputTokens||1200,
+        reasoning_effort:config.reasoningEffort==='low'?'low':'none',store:false};
     if(config.responseMimeType==='application/json') body.response_format={type:'json_object'};
     const declarations=(config.tools||[]).flatMap(t=>t.functionDeclarations||[]);
     if(declarations.length){
@@ -33,11 +34,19 @@ function makeRequest(options) {
 }
 function createOpenAIGenerate(key,fetchImpl=globalThis.fetch){
     return async options=>{
-        const response=await fetchImpl('https://api.openai.com/v1/chat/completions',{
+        const request=makeRequest(options);
+        const signal=AbortSignal.timeout(options.config?.httpOptions?.timeout||30000);
+        const send=body=>fetchImpl('https://api.openai.com/v1/chat/completions',{
             method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},
-            body:JSON.stringify(makeRequest(options)),
-            signal:AbortSignal.timeout(options.config?.httpOptions?.timeout||30000)
+            body:JSON.stringify(body),signal
         });
+        let response=await send(request);
+        if(response.status===400&&request.reasoning_effort==='low'){
+            const failure=await response.json().catch(()=>null);
+            if(failure?.error?.param==='reasoning_effort'&&['unsupported_value','unsupported_parameter'].includes(failure.error.code)){
+                response=await send({...request,reasoning_effort:'none'});
+            }
+        }
         if(!response.ok) throw Object.assign(new Error('OpenAI request failed'),{status:response.status});
         const data=await response.json();
         const choice=data.choices?.[0], message=choice?.message;
