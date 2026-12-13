@@ -93,3 +93,35 @@ test('flat TSB choices respect catalog authority and reject obsolete paths',()=>
  assert.equal(validateAnswer('/tsb accion:score',a),'/tsb accion:score');
  assert.equal(validateAnswer('/tsb accion:torneo operacion:crear',a),'/tsb accion:torneo operacion:crear');
 });
+
+test('las recomendaciones slash verifican campos y opciones con el esquema registrado',()=>{
+ const {indexCommands}=require('../src/command-catalog');
+ const {nativeParams}=require('../src/native-slash');
+ const {installAccess}=require('../src/delegation');
+ const names=['embed','socialprivacy','evento','access'];
+ const entries=names.map(name=>({name,usage:'>'+name,description:name}));
+ const command=name=>({name,options:nativeParams(name,[])});
+ const access=[];
+ installAccess({add:(name,description,usage,{params})=>access.push({name,description,options:params})});
+ const c=indexCommands(entries,[command('embed'),command('socialprivacy'),{name:'server',options:[{type:1,...command('evento')}]},...access]);
+ for(const answer of [
+    'Abre `/embed potencia:alta`.',
+    'Abre `/embed potencia: alta`.',
+    'Abre /embed diseno:inventado.',
+    'Abre `/socialprivacy estado:inventado`.',
+    'Usa `/server evento inicio:2026-12-19T18:00-06:00 hora:12:30`.',
+    'Usa `/access fakepermissions list permiso:inventado`.'
+ ]) assert.match(validateAnswer(answer,c),/No puedo confirmar/,answer);
+ for(const answer of [
+    'Usa /embed diseno:evento.',
+    'Abre `/embed diseno: Evento`.',
+    'Elige `/socialprivacy estado:Desactivar`.',
+    'Elige `/socialprivacy estado:[on|off|status]`.',
+    'Abre `/embed plantilla:"Título: anuncio con enlace https://example.com/video" canal:<#123456789012345678>`.',
+    'Usa `/server evento inicio:2026-12-19T18:00-06:00 nombre:"Reto: noche"`.',
+    'Usa `/access fakepermissions list role:<@&123456789012345678>`.',
+    'Elige /embed y completa el diseño: abre https://example.com/evento.',
+    'Elige /embed Canal: escoge un destino si quieres publicarlo.',
+    'Abre /embed https://example.com/evento o consulta /guia.'
+ ]) assert.equal(validateAnswer(answer,c,{webPaths:['/guia']}),answer);
+});

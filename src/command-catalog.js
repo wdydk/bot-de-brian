@@ -120,6 +120,27 @@ function catalog({definitions,slashDefinitions,ctx,cfg,ticket,canShow,canConfigu
 }
 function slashOptions(options=[]){return options.map(o=>{const kind={6:'usuario',7:'canal',8:'rol',4:'entero',5:'sí/no',11:'archivo'}[o.type];const detail=o.choices?o.choices.map(c=>c.value).join('|'):kind||o.description;return ' '+o.name+':'+(o.required?'<'+detail+'>':'['+detail+']');}).join('');}
 function guide(c){return GUIDE+(c.prefixes ? '\nPrefijos activos en este contexto: '+c.prefixes.join(' · ')+'. Los ejemplos con > también funcionan.' : '')+'\nCATÁLOGO VERIFICADO (sintaxis de prefijo y slash; las etiquetas de argumentos son descriptivas):\n'+c.lines.join('\n');}
+
+function knownSlashFields(text, options, inline) {
+    // Read only a run of name:value fields. A quoted value or a documented
+    // placeholder may contain spaces and colons without starting a new field.
+    const field = /^[ \t]+([\p{L}_][\p{L}\p{N}_-]*):(?![ \t]*\/\/)([ \t]*)(?:"((?:[^"\\\r\n]|\\.)*)"|'((?:[^'\\\r\n]|\\.)*)'|(<[^>\r\n]+>|\[[^\]\r\n]+\])|([^\s`"'\[<]+))/u;
+    for (let match; (match = field.exec(text)); text = text.slice(match[0].length)) {
+        const [, name, spacing, doubleQuoted, singleQuoted, placeholder, token] = match;
+        if (spacing && !inline) break;
+        const option = options.find(item => item.name === name.toLowerCase());
+        if (!option) return false;
+        if (!option.choices || placeholder) continue;
+        const value = (doubleQuoted ?? singleQuoted ?? token).toLowerCase();
+        const withoutPunctuation = token ? value.replace(/[.!?,;)*]+$/u, '') : value;
+        if (!option.choices.some(choice => [choice.value, choice.name].some(candidate => {
+            const label = String(candidate).toLowerCase();
+            return label === value || label === withoutPunctuation;
+        }))) return false;
+    }
+    return true;
+}
+
 // Check emitted command references, including Markdown and plain text. URLs and
 // Discord mentions do not match the left boundary. Never execute generated text.
 function validateAnswer(answer,c,{webPaths=[]}={}){
@@ -143,12 +164,13 @@ function validateAnswer(answer,c,{webPaths=[]}={}){
     const op=afterRoot.match(/\boperacion:([a-z]+)\b/i)?.[1]?.toLowerCase();
     if(action&&!['torneo','score'].includes(action)||action==='score'&&(!c.allowedTsb.has('score')||op)||op&&(!action||![...tournamentPublic,...(c.prefix.get('tsb')?.tournamentManager?tournamentStaff:[])].includes(op))){invalid.push({root,marker,sub});continue;}
    }
-   if(webPaths.includes('/'+root) || c.slash.has(root))continue;
-   if(sub&&next&&c.slash.has(root+' '+sub+' '+next))continue;
-   if(root==='tsb'&&sub==='torneo'){
-    invalid.push({root,marker,sub});continue;
-   }
-   if(sub&&c.slash.has(root+' '+sub))continue;
+   if(webPaths.includes('/'+root))continue;
+   const afterNext=tail.replace(/^[ \t]+[a-z][a-z0-9-]*/i,'');
+   const nested=sub&&next&&!afterNext.startsWith(':')&&c.slash.get(root+' '+sub+' '+next);
+   const grouped=sub&&!tail.startsWith(':')&&c.slash.get(root+' '+sub);
+   const route=nested||grouped||c.slash.get(root);
+   const fields=nested?afterNext:grouped?tail:afterRoot;
+   if(route&&knownSlashFields(fields,route.options,match[1]==='\x60'))continue;
    invalid.push({root,marker,sub});continue;
   }
   const e=c.prefix.get(root);
