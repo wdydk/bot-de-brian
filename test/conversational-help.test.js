@@ -49,6 +49,21 @@ test('las preguntas para empezar muestran solo funciones disponibles y las órde
     assert.equal(answerQuestion(visible, 'Timmy, baja el volumen'), null);
 });
 
+test('responde a preguntas casuales sobre qué puede hacer sin confundir permisos ni frases citadas', () => {
+    for (const prompt of ['Pues qué sonso eres y qué puedes hacer?', 'Bueno, entonces ¿qué cosas puedes hacer?',
+        'Jajaja, ¿y qué puedes hacer por aquí?', 'Y a todo esto, ¿qué sabes hacer en Discord?']) {
+        assert.equal(question(prompt), true, prompt);
+        const answer = answerQuestion(visible, prompt);
+        assert.match(answer, /charlar contigo, seguirte el chiste/, prompt);
+        assert.match(answer, /\/musica play/, prompt);
+        assert.doesNotMatch(answer, /\/setup|\/ticket/, prompt);
+    }
+    for (const prompt of ['¿Qué puedes hacer como administrador?', '¿Qué permisos tienes para banear?',
+        '¿Qué puedes hacer con /setup?', 'Escribe «qué puedes hacer»', 'Timmy, publica un embed con «qué puedes hacer»']) {
+        assert.equal(answerQuestion(visible, prompt), null, prompt);
+    }
+});
+
 const social = [
     { name: 'ticket', usage: '>ticket', description: 'Abre un ticket privado.', category: 'Soporte' },
     { name: 'familia', usage: '>familia', description: 'Consulta tu familia virtual.', category: 'Diversión' },

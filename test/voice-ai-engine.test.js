@@ -8,6 +8,7 @@ const { join } = require('node:path');
 const test = require('node:test');
 const { MODEL, initializeVoiceBudget, openVoiceBudget } = require('../src/voice-ai/budget');
 const { DEFAULT_VOICE, openDialogue } = require('../src/voice-ai/dialogue');
+const { DETECTIVE_PERSONALITY } = require('../src/timmy-personality');
 
 const PCM = Buffer.alloc(960, 32);
 const USAGE = {
@@ -86,9 +87,10 @@ test('pilot initializes Echo with its sensei, Spanish fallback and session conte
     const configuration = state.peer.matching('session.update')[0].session;
     assert.equal(DEFAULT_VOICE, 'echo');
     assert.equal(configuration.audio.output.voice, DEFAULT_VOICE);
-    assert.match(configuration.instructions, /L de Death Note/u);
+    assert.ok(configuration.instructions.includes(DETECTIVE_PERSONALITY));
     assert.match(configuration.instructions, /Brian, tu creador y sensei/u);
-    assert.match(configuration.instructions, /hechos comprobados, hipótesis y suposiciones/u);
+    assert.match(configuration.instructions, /llamada entre amigos/u);
+    assert.match(configuration.instructions, /sigue el hilo cuando te respondan «ajá»/iu);
     assert.match(configuration.instructions, /Empieza en español/u);
     assert.match(configuration.instructions, /adapta tu manera de hablar al idioma de tu interlocutor/u);
     assert.equal(configuration.truncation.token_limits.post_instructions, 5_000);

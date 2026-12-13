@@ -151,8 +151,11 @@ function helpPrompt(text) {
 }
 
 function asksForOverview(text) {
-    const prompt = helpPrompt(text).replace(/[?!.\s]+$/u, '');
-    return /^(?:que puedes hacer|que puedo hacer con timmy(?: max)?|que (?:puede hacer|hace) (?:timmy(?: max)?|el bot|este bot)|para que sirve (?:timmy(?: max)?|el bot|este bot)|como funciona timmy(?: max)?|(?:como|por donde) empiezo(?:(?: a usar| con)? timmy(?: max)?)?)$/u.test(prompt);
+    const prompt = helpPrompt(text)
+        .replace(/^(?:(?:pues|bueno|entonces|y|a todo esto|(?:ja){2,})[¿¡?!,\s]+)+/u, '')
+        .replace(/^(?:que (?:sonso|menso|tonto|bobo|despistado|torpe) eres|eres (?:sonso|menso|tonto|bobo|despistado|torpe))[.!?,\s]+(?:y\s+)?[¿¡\s]*/u, '')
+        .replace(/[?!.\s]+$/u, '');
+    return /^(?:que (?:cosas )?(?:puedes|sabes) hacer(?: (?:por aqui|en discord))?|que puedo hacer con timmy(?: max)?|que (?:puede hacer|hace) (?:timmy(?: max)?|el bot|este bot)|para que sirve (?:timmy(?: max)?|el bot|este bot)|como funciona timmy(?: max)?|(?:como|por donde) empiezo(?:(?: a usar| con)? timmy(?: max)?)?)$/u.test(prompt);
 }
 
 function question(text) {
@@ -194,7 +197,8 @@ function answerQuestion(entries, text, {prefix='>', support=false, slashOnly=fal
             const entry = entries.find(e => e.name === name);
             return entry ? ['• '+label+' · '+commandReference(entry, prefix)] : [];
         });
-        return ['Puedo ayudarte a usar estas funciones de Discord.', ...options, 'Abre /help para ver los comandos disponibles aquí o dime qué quieres hacer.'].join('\n');
+        return ['Puedo charlar contigo, seguirte el chiste y ayudarte con Discord.', ...options.slice(0, 4),
+            'Dime qué quieres probar o abre /help para ver qué hay disponible aquí.'].join('\n');
     }
     const refs = references(text, prefix);
     if (refs.length > 1) {

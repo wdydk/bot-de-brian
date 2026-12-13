@@ -7,7 +7,9 @@ const {EmojiPack}=require('../src/emojis');
 
 test('detects only standalone Brian and exact Discord mention',()=>{
  for(const text of ['Brian','oye Brian sabía de esto','¿Brian?','brian','hola, BRIAN.'])assert.equal(creatorTrigger(text),'name',text);
+ for(const text of ['Gasnorria','¿GASNORRIA?','Oye, @Gasnorria'])assert.equal(creatorTrigger(text),'creator-alias',text);
  for(const text of ['brians','briaans','oyebriansabia','oye briansabia','Brian2','_Brian','Brian_','xBrian','https://example.com/Brian','\x60Brian\x60'])assert.equal(creatorTrigger(text),null,text);
+ for(const text of ['Gasnorria2','Gasnorrias','_Gasnorria','https://example.com/Gasnorria','\x60Gasnorria\x60'])assert.equal(creatorTrigger(text),null,text);
  assert.equal(creatorTrigger('<@'+CREATOR_ID+'>'),'mention');
  assert.equal(creatorTrigger('<@!'+CREATOR_ID+'>'),'mention');
  assert.equal(creatorTrigger(CREATOR_ID),null);
@@ -18,6 +20,7 @@ test('clarifies another Brian without pinging and isolates users and servers',as
  const emojis={style:x=>x.replace(/\[\[emoji:[^\]]+\]\]/g,'').trim()};
  assert.equal(await sensei.respond(message('Brian'),emojis),true);
  assert.match(sent.at(-1).content,/Qué Brian/);
+ assert.doesNotMatch(sent.at(-1).content,new RegExp(BRI_ID));
  assert.equal(await sensei.respond(message('un jugador','two'),emojis),false);
  assert.equal(await sensei.respond(message('un jugador','one','other-guild'),emojis),false);
  assert.equal(await sensei.respond(message('Brian un jugador'),emojis),true);
@@ -26,6 +29,22 @@ test('clarifies another Brian without pinging and isolates users and servers',as
  assert.deepEqual(sent.at(-1).allowedMentions,{parse:[],repliedUser:false});
  assert.equal(await sensei.respond(message('<@'+CREATOR_ID+'>','two'),emojis),true);
  assert.match(sent.at(-1).content,/Qué pasa con mi sensei/);
+});
+
+test('deja continuar la charla con Timmy y aclara Gasnorria en su pregunta original',async()=>{
+ const sensei=createSensei(),sent=[];
+ const message=(content, reference)=>({content,author:{id:'one'},guild:{id:'guild'},channel:{id:'channel'},
+  reference:reference&&{messageId:reference},reply:async payload=>{sent.push(payload);return {id:'reply-id'};}});
+ const emojis={style:x=>x};
+ assert.match(identityGuide,/Gasnorria es un apodo de Brian/);
+ assert.equal(await sensei.respond(message('¿Sabías lo de Brian?','another-reply'),emojis,{replyToTimmy:true}),false);
+ assert.equal(await sensei.respond(message('Timmy, cuéntame lo de <@'+CREATOR_ID+'>'),emojis,{addressedToTimmy:true}),false);
+ assert.deepEqual(sent,[]);
+ assert.equal(await sensei.respond(message('Brian'),emojis),true);
+ assert.equal(await sensei.respond(message('Gasnorria','another-reply'),emojis,{replyToTimmy:true}),false);
+ assert.equal(await sensei.respond(message('Gasnorria','reply-id'),emojis,{replyToTimmy:true}),true);
+ assert.match(sent.at(-1).content,/Gasnorria.*Brian, mi sensei/);
+ assert.deepEqual(sent.at(-1).allowedMentions,{parse:[],repliedUser:false});
 });
 test('general questions about channels do not request administrative permissions',()=>{
  assert.equal(candidate('Puedes crear canales? Y categorías'),false);
