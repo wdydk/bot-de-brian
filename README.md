@@ -40,7 +40,7 @@ Con `/media`, deja en blanco el campo de segundos si quieres conservar la duraci
 
 ## Primeros pasos con la comunidad
 
-1. Como dueño o administrador autorizado, escribe `/setup` para consultar el estado de cada módulo. En **Inicio rápido** puedes preparar los registros, tickets y bienvenida. El botón **Prefijo** abre el formulario para cambiar cómo empiezan los comandos escritos en el chat.
+1. El dueño y cualquier miembro con el permiso **Administrador** de Discord pueden usar `/setup` sin un rol adicional de Timmy. La jerarquía de Staff, Server Pro y la creación de paneles de tickets extra siguen reservados al dueño y a los administradores designados en Timmy. En **Inicio rápido** puedes preparar los registros, tickets y bienvenida. El botón **Prefijo** abre el formulario para cambiar cómo empiezan los comandos escritos en el chat.
 2. En **Niveles**, configura el aviso y guarda para preparar los cinco roles de recompensa. Los miembros consultan su XP con `/level`. En **Boosts**, elige un canal, escribe los beneficios y selecciona un rol temporal si quieres entregarlo. En **Verificación**, puedes publicar un panel que abre solicitudes en tickets privados.
 3. Pulsa **Siguiente** hasta llegar a **Revisión**. Usa **Atrás** para corregir los ajustes y **Guardar** para aplicarlos. Puedes practicar con `>levelmessage test` y `>boostmessage test`.
 

@@ -433,11 +433,13 @@ test('setup privado por prefijo o barra, selector de roles y pérdida de Adminis
     const inspect = setupControl(page, 'Comprobar un rol');
     assert.match((await pressSetup(h, h.owner, inspect, [ids.role])).payload.content, /por sí solo no concede/);
     h.role.permissions.add(P.Administrator);
-    assert.match((await pressSetup(h, h.owner, inspect, [ids.role])).payload.content, /concede \*\*Administrador/);
+    assert.match((await pressSetup(h, h.owner, inspect, [ids.role])).payload.content, /concede \*\*Administrador.*usar \/setup/);
     h.mod.permissions.add(P.Administrator);
-    // Native Administrator alone no longer opens Timmy's setup.
-    assert.match(await h.send(h.mod, '>setup'), /Solo el dueño/);
-    h.store.guild(ids.guild).staffPolicy={mode:'off',admin:ids.role};
+    await h.send(h.mod, '>setup');
+    const opened = await pressSetup(h, h.mod, setupControl(h.seen[0], 'Abrir configuración'));
+    assert.equal(opened.flags, 64);
+    assert.equal(opened.payload.embeds[0].toJSON().title, 'Ajustes de Timmy');
+    h.advance(2000);
     const slash = await pressSetup(h, h.mod, null);
     assert.equal(slash.flags, 64);
     const adminView = (await pressSetup(h, h.mod, setupControl(slash.payload, 'Elige una función'), ['moderation'])).payload;
@@ -453,6 +455,45 @@ test('setup privado por prefijo o barra, selector de roles y pérdida de Adminis
     assert.equal(h.store.guild(ids.guild).bansEnabled, false);
     assert.equal(new Store(h.dir).guild(ids.guild).bansEnabled, false);
     assert.equal(h.store.guild('otro').bansEnabled, true);
+});
+
+test('/setup reconoce Administrador de Discord aunque el rol Admin de Timmy sea otro', async t => {
+    const h = harness(t);
+    const cfg = h.store.guild(ids.guild);
+    cfg.staffPolicy = { mode: 'audit', admin: '310000000000000002', mod: ids.role };
+    h.mod.permissions.add(P.Administrator);
+    const slash = await pressSetup(h, h.mod);
+    assert.equal(slash.flags, 64);
+    const menu = setupControl(slash.payload, 'Elige una función');
+    assert.ok(!menu.options.some(o => ['staffpolicy', 'serverpro'].includes(o.value)));
+    const logs = (await pressSetup(h, h.mod, menu, ['logs'])).payload;
+    const enabled = await pressSetup(h, h.mod, setupControl(logs, 'Activar antispam'));
+    assert.match(enabled.payload.content, /guardado/);
+    assert.equal(cfg.automod, true);
+    const modal = await pressSetup(h, h.mod, setupControl(slash.payload, 'Prefijo'));
+    await pressSetup(h, h.mod, modal.modal, [], h.guild, { prefix: '!' });
+    assert.equal(cfg.prefix, '!');
+    const tickets = (await pressSetup(h, h.mod, menu, ['tickets'])).payload;
+    assert.doesNotMatch(JSON.stringify(tickets.components), /extra-ticket/);
+    for (const section of ['staffpolicy', 'staffwhitelist', 'serverpro']) {
+        assert.match((await pressSetup(h, h.mod, menu, [section])).payload.content, /Solo el dueño/);
+    }
+    assert.equal(cfg.staffPolicy.mode, 'audit');
+    assert.match(await h.send(h.mod, '!staffconfig off'), /Solo el dueño/);
+    h.mod.permissions.remove(P.Administrator);
+    await pressSetup(h, h.mod, modal.modal, [], h.guild, { prefix: '?' });
+    assert.equal(cfg.prefix, '!');
+});
+
+test('/setup rechaza el nombre Admin, el rango designado y Gestionar servidor sin Administrador', async t => {
+    const h = harness(t);
+    h.role.name = 'Admin';
+    h.mod.permissions.add(P.ManageGuild, P.ManageRoles);
+    h.store.guild(ids.guild).staffPolicy = { mode: 'audit', admin: ids.role };
+    const denied = await pressSetup(h, h.mod);
+    assert.equal(denied.flags, 64);
+    assert.match(denied.payload.content, /Solo el dueño.*Administrador/);
+    assert.equal(denied.payload.components, undefined);
 });
 
 test('el selector de registros valida el destino y persiste la misma opción que >logs', async t => {
@@ -741,10 +782,10 @@ test('niveles se preparan al guardar, crean una vez los cinco roles y conservan 
     assert.deepEqual(ranks.map(r => r.name), MILESTONES.map(m => roleName(m.level)));
     assert.deepEqual(ranks.map(r => r.colors.primaryColor), [0xe34c4c,0xf5c940,0x3ba765,0x010101,0x9359da]);
     for (const rank of ranks) assert.equal(rank.permissions.bitfield, 0n);
-    h.cfg.staffPolicy={mode:'off',admin:ids.role};
     page = await h.start(h.mod, 'levels');
     page = await h.click(h.mod, await h.click(h.mod, page, 'Siguiente'), 'Siguiente');
-    await h.click(h.mod, page, 'Guardar'); assert.equal(h.created.length, 5);
+    assert.match((await h.click(h.mod, page, 'Guardar')).content, /guardada/);
+    assert.equal(h.created.length, 5);
 
     const epoch = 1800000000000;
     for (let n = 0; n < 34; n++) {

@@ -33,15 +33,16 @@ test('guardar el prefijo de setup comprueba la autoridad actual y revierte un fa
     const cfg = store.guild(guild.id);
     cfg.prefix = '?';
     cfg.staffPolicy.admin = adminRole;
-    const member = { id: user.id, permissions: { has: bit => bit === P.Administrator }, roles: { cache: new Set() } };
+    const member = { id: user.id, permissions: new Set([P.ManageGuild]), roles: { cache: new Set([adminRole]) } };
     guild.members = { async fetch(options) {
         assert.deepEqual(options, { user: user.id, force: true });
         return member;
     } };
     const save = value => savePrefix({ store, guild, user, value });
-    await assert.rejects(save('!'), /administrador designado/);
+    await assert.rejects(save('!'), /Administrador/);
     assert.equal(cfg.prefix, '?');
-    member.roles.cache.add(adminRole);
+    member.roles.cache.clear();
+    member.permissions.add(P.Administrator);
     await assert.rejects(save('@'), /1 a 3 caracteres/);
     assert.equal(await save('!'), '!');
     assert.equal(new Store(directory).guild(guild.id).prefix, '!');

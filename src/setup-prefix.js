@@ -2,7 +2,7 @@
 
 const { ActionRowBuilder, ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const { UserError } = require('./core');
-const { canConfigure } = require('./staff-policy');
+const { isAdmin } = require('./access');
 
 const PREFIX_INPUT = 'prefix';
 const MAX_PREFIX_LENGTH = 3;
@@ -25,8 +25,8 @@ function prefixModal(customId, current) {
 
 async function savePrefix({ store, guild, user, value }) {
     const member = await guild.members.fetch({ user: user.id, force: true });
-    if (!canConfigure(member, guild, store.guild(guild.id))) {
-        throw new UserError('Solo el dueño o el administrador designado puede cambiar el prefijo desde /setup.');
+    if (!isAdmin(member, guild)) {
+        throw new UserError('Solo el dueño o alguien con el permiso Administrador de Discord puede cambiar el prefijo desde /setup.');
     }
     const prefix = validatePrefix(value);
     store.patchGuild(guild.id, { prefix });

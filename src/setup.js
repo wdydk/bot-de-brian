@@ -4,6 +4,7 @@ const {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, ChannelType,
     EmbedBuilder, MessageFlags, RoleSelectMenuBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder
 } = require('discord.js');
+const { isAdmin } = require('./access');
 const { canConfigure, roleIds, policyOf, savePolicy } = require('./staff-policy');
 const { UserError } = require('./core');
 const { P } = require('./permissions');
@@ -27,6 +28,9 @@ const sections = [
     {value:'serverpro',label:'Server Pro',description:'Copias, auditoría, historial y diagnóstico'},
     { value: 'assistant', label: 'Asistente', description: 'Activa la IA y revisa las fichas del servidor' }
 ];
+function requiresDesignation(action) {
+    return ['staffpolicy', 'staffwhitelist', 'serverpro', 'extra-ticket'].includes(action) || action.startsWith('staff-');
+}
 const switches = {
     bans: { key: 'bansEnabled', page: 'moderation', label: 'baneos' },
     spam: { key: 'automod', page: 'logs', label: 'antispam' },
@@ -58,7 +62,7 @@ function verificationStatus(cfg) {
         ? ['Panel publicado', 'ready'] : ['Incompleta', 'pending'];
 }
 
-function setupOverview(cfg) {
+function setupOverview(cfg, designated) {
     const greetingLine = (label, kind) => {
         const count = greetings(cfg, kind).length;
         return count ? line(label, countChannels(count), 'ready') : line(label, 'sin configurar', 'pending');
@@ -85,7 +89,7 @@ function setupOverview(cfg) {
         greetingLine('Bienvenidas', 'welcome'),
         greetingLine('Despedidas', 'goodbye'),
         cfg.boosts.enabled && !cfg.boosts.channelId ? line('Boosts', 'falta canal', 'pending') : toggleLine('Boosts', cfg.boosts.enabled),
-        line('Server Pro', 'disponible', 'ready')
+        line('Server Pro', designated ? 'disponible' : 'reservado al dueño y al Admin designado', designated ? 'ready' : 'info')
     ];
 }
 
@@ -124,11 +128,13 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
     const rows = [];
     const close = button(ctx, 'close', 'Cerrar');
     if (page === 'home') {
+        const designated = canConfigure(ctx.member, ctx.guild, cfg);
+        const available = sections.filter(section => designated || !requiresDesignation(section.value));
         card.setTitle('Ajustes de Timmy')
-            .setDescription(['────────────────────', ...setupOverview(cfg)].join('\n'))
+            .setDescription(['────────────────────', ...setupOverview(cfg, designated)].join('\n'))
             .setFooter({ text: 'Prefijo ' + cfg.prefix + ' · Español' });
         rows.push(row(new StringSelectMenuBuilder().setCustomId(idFor(ctx, 'section'))
-            .setPlaceholder('Elige una función').addOptions(sections)));
+            .setPlaceholder('Elige una función').addOptions(available)));
         rows.push(row(button(ctx, 'quick-start', 'Inicio rápido', ButtonStyle.Primary), button(ctx, 'designs', 'Embeds'),
             button(ctx, 'prefix', 'Prefijo')));
     } else if (page === 'quick-start') {
@@ -241,19 +247,21 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
     } else {
         if (page === 'tickets') {
             const [panelStatus, panelState] = ticketStatus(cfg);
+            const designated = canConfigure(ctx.member, ctx.guild, cfg);
             card.setTitle('Tickets').setDescription([
                 'Categoría: ' + channelName(cfg.ticketCategory), 'Equipo: ' + roleName(cfg.supportRole),
                 'Panel: ' + (panelState === 'ready' ? channelName(cfg.ticketPanelChannel) : panelStatus),
                 '', `1. Configura la categoría y el rol con \`${cfg.prefix}ticketsetup ID_CATEGORIA @Soporte\`.`,
                 '2. Personaliza el diseño con `/ticketdesign`.',
                 `3. Ejecuta \`${cfg.prefix}ticketpanel\` en el canal donde quieres mostrar el panel.`,
-                '', 'Paneles extra: ' + Object.keys(cfg.extraTicketPanels||{}).length + ' · Crea otro sin cambiar el normal.'
+                '', designated ? 'Paneles extra: ' + Object.keys(cfg.extraTicketPanels||{}).length + ' · Crea otro sin cambiar el normal.'
+                    : 'El dueño y el Admin designado pueden crear paneles extra.'
             ].join('\n'));
             const controls = [];
             controls.push(button(ctx, 'design:panel', 'Diseño del panel'), button(ctx, 'design:ticket', 'Diseño de apertura'));
             if (cfg.ticketPanelChannel && cfg.ticketPanelMessage) controls.push(new ButtonBuilder().setStyle(ButtonStyle.Link)
                 .setLabel('Ver panel publicado').setURL(`https://discord.com/channels/${ctx.guild.id}/${cfg.ticketPanelChannel}/${cfg.ticketPanelMessage}`));
-            if (extraTicketsAvailable(cfg)) controls.push(button(ctx, 'extra-ticket', 'Crear ticket extra', ButtonStyle.Primary));
+            if (designated && extraTicketsAvailable(cfg)) controls.push(button(ctx, 'extra-ticket', 'Crear ticket extra', ButtonStyle.Primary));
             if (controls.length) rows.push(row(...controls));
         } else if (page === 'greetings') {
             const options = greetingOptions(ctx, cfg);
@@ -303,14 +311,23 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
         else if (!opensPrefix) await i.deferUpdate();
         const member = await i.guild.members.fetch({ user: userId, force: true });
         const cfg = store.guild(guildId);
-        const authorized = canConfigure(member, i.guild, cfg);
+        const authorized = isAdmin(member, i.guild);
         if (!authorized || action === 'close') {
-            const content = authorized ? 'Panel cerrado.' : 'Solo el dueño o el rol Admin configurado puede usar este panel.';
+            const content = authorized ? 'Panel cerrado.' : 'Solo el dueño o alguien con el permiso Administrador de Discord puede usar este panel.';
             if (opensPrefix) await i.reply({ content, flags: MessageFlags.Ephemeral });
             else await i.editReply({ content, embeds: [], components: [] });
             return true;
         }
         const ctx = { guild: i.guild, user: i.user, member };
+        let page = action;
+        if (action === 'open') page = 'home';
+        if (action === 'section' && i.isStringSelectMenu()) page = i.values[0];
+        if (typeof page !== 'string') throw new UserError('Elige una sección del menú.');
+        // Recheck old menus and buttons even if the user still has Discord Administrator.
+        if (requiresDesignation(page) && !canConfigure(member, i.guild, cfg)) {
+            await i.editReply(home(ctx, 'Solo el dueño o el Admin designado en Timmy puede usar esa función.'));
+            return true;
+        }
         if (opensPrefix) {
             await i.showModal(prefixModal(idFor(ctx, 'save-prefix'), cfg.prefix));
             return true;
@@ -328,11 +345,7 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
             await extraTickets.start({...ctx,channel:i.channel,reply:payload=>i.followUp({...payload,flags:MessageFlags.Ephemeral})});
             return true;
         }
-        let page = action;
         let notice = '';
-        if (action === 'open') page = 'home';
-        if (action === 'section' && i.isStringSelectMenu()) page = i.values[0];
-        if (typeof page !== 'string') throw new UserError('Elige una sección del menú.');
         if (page.startsWith('design:')) {
             await i.editReply(embedDesign(ctx, i, page));
             return true;
@@ -360,7 +373,7 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
         if (action === 'inspect-role' && i.isRoleSelectMenu()) {
             const role = await getRole(ctx, i.values[0], true);
             notice = roleName(role.id) + (role.permissions.has(P.Administrator)
-                ? ' concede **Administrador**. Sus miembros pueden solicitar baneos; para /setup deben tener el rol Admin designado por el dueño.'
+                ? ' concede **Administrador**. Sus miembros pueden usar /setup y solicitar baneos.'
                 : ' por sí solo no concede **Administrador**.');
             page = 'moderation';
         }
