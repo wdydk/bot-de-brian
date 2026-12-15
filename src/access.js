@@ -13,7 +13,9 @@ function canUse(definition, ctx) {
         const privateChat = ctx.source?.context === InteractionContextType.PrivateChannel;
         if (privateChat ? !definition.privateChats : definition.botDm === false) return false;
     }
-    if(['setup','staffconfig'].includes(definition.name))return canConfigure(ctx.member,ctx.guild,{staffPolicy:ctx.staffPolicy});
+    // Discord administrators may also have a Staff or Mod role in Timmy.
+    if (definition.name === 'setup') return isAdmin(ctx.member, ctx.guild);
+    if (definition.name === 'staffconfig') return canConfigure(ctx.member, ctx.guild, { staffPolicy: ctx.staffPolicy });
     const restricted = restriction(definition,ctx);
     if (restricted !== null) return restricted;
     if (definition.adminOnly && !isAdmin(ctx.member, ctx.guild)) return false;

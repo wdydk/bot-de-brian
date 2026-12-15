@@ -636,7 +636,8 @@ function buildBot({ store, client, ai } = {}) {
                 'Boosts: ' + (cfg.boosts.enabled ? 'activos. Los beneficios de este servidor se consultan preguntando qué se recibe por boostear.' : 'apagados'),
                 'Verificación: ' + (cfg.verification.enabled ? 'panel en <#' + cfg.verification.channelId + '>, revisión privada por dueño o administrador.' : 'apagada'),
                 'La persona es dueña del servidor: ' + (ctx.user.id === ctx.guild.ownerId ? 'sí' : 'no'),
-                'Puede usar /setup como dueño o Admin designado: ' + (canConfigure(ctx.member,ctx.guild,cfg) ? 'sí' : 'no'),
+                'Puede usar /setup como dueño o administrador de Discord: ' + (isAdmin(ctx.member, ctx.guild) ? 'sí' : 'no'),
+                'Puede gestionar la jerarquía de Staff en Discord como dueño o Admin designado: ' + (canConfigure(ctx.member, ctx.guild, cfg) ? 'sí' : 'no'),
                 'Puede solicitar baneos como dueño o administrador: ' + (isAdmin(ctx.member, ctx.guild) ? 'sí' : 'no'),
                 'Baneos desde Timmy en este servidor: ' + (cfg.bansEnabled ? 'habilitados' : 'desactivados'),
                 'Permiso BanMembers de Timmy: ' + (botBan === undefined ? 'desconocido' : botBan ? 'sí' : 'no'),
@@ -1463,7 +1464,10 @@ function buildBot({ store, client, ai } = {}) {
             ctx.delegatedRoles = store.guild(ctx.guild.id).delegatedRoles;
             ctx.staffPolicy = policyOf(store.guild(ctx.guild.id));
         }
-        if (!canUse(d, ctx)) throw new UserError(d.adminOnly ? 'Solo el dueño del servidor o alguien con Administrador puede usar este comando.' : 'No tienes el permiso necesario para esta acción.');
+        if (!canUse(d, ctx)) {
+            if (d.name === 'staffconfig') throw new UserError('Solo el dueño o el Admin designado en Timmy con Administrador de Discord puede configurar la jerarquía.');
+            throw new UserError(d.adminOnly ? 'Solo el dueño del servidor o alguien con Administrador puede usar este comando.' : 'No tienes el permiso necesario para esta acción.');
+        }
         const key = `${ctx.guild?.id || 'dm'}:${ctx.user.id}`;
         if (!fromAsk) {
             if (cooldown.get(key)) throw new UserError('Espera un momento antes del siguiente comando.');

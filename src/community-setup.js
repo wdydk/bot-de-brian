@@ -5,7 +5,6 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelSelectMenuBuilder, 
     MessageFlags, ModalBuilder, RoleSelectMenuBuilder, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const { UserError, ExpiringCache, Serial } = require('./core');
 const { isAdmin } = require('./access');
-const {canConfigure}=require('./staff-policy');
 const { P } = require('./permissions');
 const { guardCommunityRole } = require('./delegation');
 const { validateTemplate, httpURL } = require('./templates');
@@ -175,11 +174,11 @@ function communitySetup({ store, rewards, verification, protection, getChannel, 
         if (kind === 'snipe') return { enabled: cfg.snipe, revision: Number(cfg.snipe) };
         return structuredClone(cfg[kind]);
     }
-    async function save(ctx, kind, s, revision, { designOnly = false, fromSetup = false } = {}) {
+    async function save(ctx, kind, s, revision, { designOnly = false } = {}) {
         return serial.run('save:' + ctx.guild.id, async () => {
             const { guild } = ctx, cfg = store.guild(guild.id);
             ctx.member = await guild.members.fetch({ user: ctx.user.id, force: true });
-            if (fromSetup ? !canConfigure(ctx.member,guild,cfg) : !isAdmin(ctx.member,guild)) throw new UserError('Se necesita el permiso de administrador autorizado para guardar.');
+            if (!isAdmin(ctx.member, guild)) throw new UserError('Solo el dueño o un administrador de Discord puede guardar estos ajustes.');
             const current = settings(guild.id, kind);
             if (revision !== current.revision) throw new UserError('Otra persona cambió este módulo. Abre /setup otra vez para revisar su versión.');
             if (kind === 'snipe') { setSnipe(guild, s.enabled, s.roleId); return; }
@@ -250,14 +249,14 @@ function communitySetup({ store, rewards, verification, protection, getChannel, 
         return serial.run('draft:' + id, async () => {
             if (!drafts.get(id)) throw new UserError('Este asistente ya se cerró. Abre /setup.');
             const ctx = { guild: i.guild, user: i.user, member: await i.guild.members.fetch({ user: i.user.id, force: true }), channel: i.channel };
-            if (!canConfigure(ctx.member,ctx.guild,store.guild(ctx.guild.id))) throw new UserError('Solo el dueño o el administrador designado puede configurar el servidor.');
+            if (!isAdmin(ctx.member, ctx.guild)) throw new UserError('Solo el dueño o un administrador de Discord puede configurar el servidor.');
             const s = draft.settings, kind = draft.kind, last = features[kind][2].length - 1;
             if (modal) { await i.showModal(editForm(id, action, draft)); return true; }
             if (action === 'cancel' || action === 'save') {
                 let content = 'Se descartó el borrador de ' + features[kind][0] + '.';
                 if (action === 'save') {
                     if (draft.step !== last) throw new UserError('Revisa el resumen antes de guardar.');
-                    const result = await save(ctx, kind, s, s.revision,{fromSetup:true});
+                    const result = await save(ctx, kind, s, s.revision);
                     content = result || features[kind][0] + ' · Configuración guardada.';
                     if (kind === 'verification' && s.enabled) content += ' Panel listo en ' + channelLabel(s.channelId) + '.';
                 }
