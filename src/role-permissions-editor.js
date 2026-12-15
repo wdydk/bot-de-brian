@@ -3,6 +3,7 @@ const {PermissionsBitField}=require('discord.js');
 const {UserError}=require('./core');
 const {P}=require('./permissions');
 const {roleIds}=require('./staff-policy');
+const {automaticRoleIds,ticketRoleIds}=require('./role-policy');
 const fold=s=>String(s).normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
 const preset={staff:['ManageMessages','ModerateMembers'],mod:['ManageMessages','ModerateMembers','KickMembers']};
 const allowed=['ViewChannel','SendMessages','ReadMessageHistory','AttachFiles','EmbedLinks','AddReactions','UseExternalEmojis','UseApplicationCommands','Connect','Speak','Stream','MuteMembers','DeafenMembers','MoveMembers','ManageMessages','PinMessages','ManageThreads','ModerateMembers','KickMembers','ViewAuditLog'].filter(k=>typeof P[k]==='bigint');
@@ -27,7 +28,7 @@ function validateEdit(a,selector){
  return {type:a.type,role,operation:a.operation,permissions:[...new Set(a.permissions)]};
 }
 function reserved(cfg,id){
- return [cfg.autorole,cfg.supportRole,cfg.birthday?.roleId,cfg.boosts?.roleId,cfg.verification?.roleId,cfg.verification?.removeRoleId,cfg.verification?.applicantRole,cfg.tsb?.refereeRole,...Object.values(cfg.tsb?.rankRoles||{}),...Object.values(cfg.roleButtons||{}),...Object.values(cfg.levelRoles||{}),...Object.values(cfg.personalRoles||{})].includes(id)||Boolean(cfg.delegatedRoles?.[id]?.length);
+ return automaticRoleIds(cfg).has(id)||ticketRoleIds(cfg).has(id)||cfg.verification?.applicantRole===id||cfg.snipeRole===id||Boolean(cfg.delegatedRoles?.[id]?.length);
 }
 function compute(a,r,actor,me,guild,cfg){
  if(!r||r.id===guild.id||r.managed||!r.editable||roleIds(cfg.staffPolicy?.admin).includes(r.id)||me.roles?.cache?.has(r.id))throw new UserError('No se puede editar @everyone, integraciones ni los roles Admin designados.');

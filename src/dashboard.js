@@ -4,7 +4,8 @@ const { createHash } = require('node:crypto');
 const { ChannelType } = require('discord.js');
 const { UserError, integer, idOf, Serial, updateKnowledge } = require('./core');
 const { P } = require('./permissions');
-const { policyOf, savePolicy } = require('./staff-policy');
+const { policyOf, roleIds, savePolicy } = require('./staff-policy');
+const { guardSelfAssignable } = require('./delegation');
 const { validateCustom,saveCustom } = require('./custom-commands');
 const { design,validateDesign,presets }=require('./dashboard-design');
 const {libraryView}=require('./music-library-view');
@@ -21,6 +22,16 @@ const versions = list => createHash('sha256').update(JSON.stringify(list)).diges
 const captures = new Serial();
 function choices(name,label,items,value,empty) {
     return `<label>${label}<select name="${name}"><option value="">${empty}</option>${items.map(i=>`<option value="${esc(i.id)}" ${i.id===value?'selected':''}>${esc(i.name)}</option>`).join('')}</select></label>`;
+}
+function rankChoices(name,label,roles,value) {
+    const selected=roleIds(value);
+    const items=new Map(roles.map(role=>[role.id,role.name]));
+    const ids=new Set([...selected,...items.keys()]);
+    const checks=[...ids].map(id=>
+        '<label class="checkline"><input type="checkbox" name="'+name+'" value="'+esc(id)+'"'+(selected.includes(id)?' checked':'')+'> '+
+        esc(items.get(id) ?? 'Rol no disponible · '+id)+'</label>'
+    );
+    return '<fieldset class="rank-choices"><legend>'+label+'</legend><div>'+(checks.join('')||'Sin roles disponibles')+'</div></fieldset>';
 }
 function collection(kind,label,rows) {
     const field=kind==='field';
@@ -125,7 +136,18 @@ function settingsView({guild,cfg,section,session,url,rewards,draft,music,musicOw
         const p=policyOf(cfg);
         const all=[...(guild.roles?.cache?.values()||[])].filter(r=>r.id!==guild.id&&!r.managed);
         if(session.user.id!==guild.ownerId) body='<section class="editor-block"><h2>Jerarquía protegida</h2><p>Solo el dueño puede cambiar los roles de Staff, Mod, Admin, la whitelist y las sanciones.</p><p>Modo actual: '+esc(p.mode)+'</p></section>';
-        else body=form('<section class="editor-block"><h2>Jerarquía de moderación</h2><p>Staff: timeout y mensajes. Mod: añade kick y roles sin privilegios. Admin: administrador nativo de Discord. Configura primero los permisos de Discord.</p>'+choices('staff','Rol Staff',all,p.staff,'Sin seleccionar')+choices('mod','Rol Mod',all,p.mod,'Sin seleccionar')+choices('admin','Rol Admin',all,p.admin,'Sin seleccionar')+selectCh(p.channel,'Canal de avisos')+choices('mode','Protección',[{id:'off',name:'Apagado'},{id:'audit',name:'Solo avisos'},{id:'enforce',name:'Avisos + timeout y retirar rango'}],p.mode,'Selecciona modo')+input('minutes','Duración timeout en minutos',p.minutes,4)+area('whitelist','Whitelist (IDs de usuarios, separados por espacios o comas)',p.whitelist.join('\n'),1100)+'<p>La whitelist omite las sanciones automáticas del registro de auditoría; no concede permisos ni oculta el historial nativo. Prueba primero en modo Solo avisos.</p></section>',p.revision);
+        else {
+            if(p.channel&&!channels.some(c=>c.id===p.channel)) channels.push({id:p.channel,name:'Canal no disponible · '+p.channel});
+            const stopLabel=p.mode==='off'?'Apagado':'Apagar y conservar los ajustes guardados';
+            body=form('<section class="editor-block"><h2>Jerarquía de moderación</h2>'+
+                choices('mode','Protección',[{id:'off',name:stopLabel},{id:'audit',name:'Solo avisos'},{id:'enforce',name:'Avisos + timeout y retirar rango'}],p.mode,'Selecciona modo')+
+                (p.mode==='off'?'':'<p>Al apagar la protección se mantienen los ajustes anteriores. Para modificarlos, guarda los cambios después de apagarla.</p>')+
+                '<p>Selecciona hasta 10 roles por nivel. Staff permite aplicar timeout y gestionar mensajes. Mod añade expulsiones y gestión de roles sin privilegios. Admin requiere el permiso Administrador de Discord.</p>'+
+                hidden('rankEditor','multiple')+rankChoices('staff','Roles Staff',all,p.staff)+rankChoices('mod','Roles Mod',all,p.mod)+rankChoices('admin','Roles Admin',all,p.admin)+
+                choices('channel','Canal de avisos',channels,p.channel,'Sin seleccionar')+input('minutes','Duración del timeout en minutos',p.minutes,4)+
+                area('whitelist','Whitelist (IDs de usuarios, separados por espacios o comas)',p.whitelist.join('\n'),1100)+
+                '<p>La whitelist evita las sanciones automáticas. No concede permisos ni oculta el historial de Discord. Prueba primero el modo Solo avisos.</p></section>',p.revision);
+        }
     } else if (section==='snipe') {
         const available=[...(guild.roles?.cache?.values() || [])].filter(r=>r.id!==guild.id && !r.managed);
         body=form(`<section class="editor-block"><h2>Mensajes eliminados y editados</h2><p>El staff puede consultar el último texto del canal durante cinco minutos. Puedes dar acceso a un rol adicional.</p>${toggle(cfg.snipe)}${choices('role','Rol con acceso a Snipe',available,cfg.snipeRole,'Solo staff con permisos')}</section>`,versions([cfg.snipe,cfg.snipeRole]));
@@ -174,10 +196,21 @@ async function saveSettings({form,guild,member,store,community,birthdays,rewards
             const item=validateCustom(get('name'),remove?'text':get('type'),remove?'remove':get('copy'),get('minutes'),definitions);
             return saveCustom(store,guild.id,item,remove);
         }
-        if(section==='staff') return savePolicy({store,guild,member,expected:revision,next:{staff:get('staff')||null,mod:get('mod')||null,admin:get('admin')||null,channel:channelId,mode:get('mode'),minutes:get('minutes'),whitelist:get('whitelist').split(/[\s,]+/).filter(Boolean)}});
+        if(section==='staff') {
+            if(member.id!==guild.ownerId) throw new UserError('Solo el dueño puede cambiar la jerarquía desde el panel web.');
+            const mode=get('mode'), stopOnly=mode==='off'&&policyOf(cfg).mode!=='off';
+            // Old tabs only submit a single role per rank and could silently erase the rest.
+            if(!stopOnly&&get('rankEditor')!=='multiple') throw new UserError('El editor de roles cambió. Recarga el panel.');
+            const next=stopOnly?{mode}:{
+                staff:form.getAll('staff'),mod:form.getAll('mod'),admin:form.getAll('admin'),
+                channel:channelId,mode,minutes:get('minutes'),whitelist:get('whitelist').split(/[\s,]+/).filter(Boolean)
+            };
+            return savePolicy({store,guild,member,expected:revision,next});
+        }
         if (section==='snipe') {
             const role=roleId && guild.roles.cache.get(roleId);
             if (roleId && (!role || role.managed || role.id===guild.id)) throw new UserError('Elige un rol de este servidor.');
+            if (roleId && (form.has('enabled') || roleId !== cfg.snipeRole)) guardSelfAssignable(roleId,cfg);
             if (revision!==versions([cfg.snipe,cfg.snipeRole])) throw new UserError('Snipe cambió. Recarga la página.');
             return community.save(ctx,'snipe',{enabled:form.has('enabled'),roleId},Number(cfg.snipe));
         }

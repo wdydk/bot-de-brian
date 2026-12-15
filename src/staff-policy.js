@@ -2,6 +2,7 @@
 const { AuditLogEvent, ChannelType } = require('discord.js');
 const { UserError, ExpiringCache, Serial, idOf, integer } = require('./core');
 const { P } = require('./permissions');
+const { automaticRoleIds } = require('./role-policy');
 const roleIds=value=>Array.isArray(value)?value.filter(Boolean):value?[value]:[];
 const rank = (member, guild, policy) => {
     if (!member || !guild || policy?.mode === 'off' || !policy?.mode) return null;
@@ -31,32 +32,28 @@ function canConfigure(member,guild,cfg) {
     if(member.id===guild.ownerId)return true;
     return Boolean(member.permissions?.has(P.Administrator)&&roleIds(policyOf(cfg||{}).admin).some(id=>id!==guild.id&&member.roles?.cache?.has(id)));
 }
-async function savePolicy({store,guild,member,next,expected}) {
-    const cfg=store.guild(guild.id), old=policyOf(cfg);
-    if(!canConfigure(member,guild,cfg))throw new UserError('Solo el dueño real o el rol Admin configurado puede cambiar la jerarquía.');
-    if(member.id!==guild.ownerId){
-        if(Object.keys(next).some(k=>!['staff','mod','channel','mode','minutes','whitelist'].includes(k)))throw new UserError('Solo el dueño real puede cambiar el rol Admin.');
-    }
-    if (expected !== undefined && String(old.revision)!==String(expected)) throw new UserError('La configuración cambió. Recarga el panel.');
-    const p={...old,...next};
+async function validatePolicy(guild,p) {
     if (!['off','audit','enforce'].includes(p.mode)) throw new UserError('Modo inválido.');
     p.minutes=integer(p.minutes,1,1440);
-    for(const level of ['staff','mod','admin']){const list=roleIds(p[level]);if(list.length>10||list.some(id=>typeof id!=='string'||!/^\d{17,20}$/.test(id)))throw new UserError('Máximo 10 roles válidos por nivel.');p[level]=list.length>1?list:list[0]||null;}
-    const ids=['staff','mod','admin'].flatMap(k=>roleIds(p[k]));
+    const levels=['staff','mod','admin'];
+    for(const level of levels){
+        const list=roleIds(p[level]);
+        if(list.length>10||list.some(id=>typeof id!=='string'||!/^\d{17,20}$/.test(id))) throw new UserError('Máximo 10 roles válidos por nivel.');
+        p[level]=list.length>1?list:list[0]||null;
+    }
+    const ids=levels.flatMap(k=>roleIds(p[k]));
     if (new Set(ids).size!==ids.length) throw new UserError('Selecciona roles diferentes para cada nivel.');
     const me=await guild.members.fetchMe({force:true});
-    for(const level of ['staff','mod','admin']) {
+    for(const level of levels) {
         for(const id of roleIds(p[level])){
-        const role=await guild.roles.fetch(idOf(id));
-        if (!role || role.id===guild.id || role.managed) throw new UserError('Selecciona roles normales de este servidor.');
-        if (level==='admin') {
-            if (!role.permissions.has(P.Administrator)) throw new UserError('El rol Admin necesita el permiso nativo Administrador para abrir todo el panel.');
-        } else {
-            if (role.permissions.has(P.Administrator)) throw new UserError('Staff y Mod no pueden tener Administrador. El rol '+role.name+' tiene ese permiso. Pídele a Timmy: modifica el rol <@&'+role.id+'> con permisos de '+(level==='staff'?'un staff':'un moderador')+', confirma el plan y vuelve a seleccionarlo.');
-            if (!role.editable || me.roles.highest.comparePositionTo(role)<=0) throw new UserError('El rol de Timmy debe estar por encima de Staff y Mod.');
-        }
-        const auto=[cfg.autorole,cfg.supportRole,cfg.birthday?.roleId,cfg.boosts?.roleId,cfg.verification?.roleId,cfg.verification?.removeRoleId,cfg.verification?.applicantRole,...Object.values(cfg.roleButtons||{}),...Object.values(cfg.levelRoles||{}),...Object.values(cfg.personalRoles||{})];
-        if(auto.includes(role.id)) throw new UserError('No uses roles de soporte, autorrol, recompensas o botones como rangos de esta jerarquía.');
+            const role=await guild.roles.fetch(idOf(id));
+            if (!role || role.id===guild.id || role.managed) throw new UserError('Selecciona roles normales de este servidor.');
+            if (level==='admin') {
+                if (!role.permissions.has(P.Administrator)) throw new UserError('El rol Admin necesita el permiso nativo Administrador para abrir todo el panel.');
+            } else {
+                if (role.permissions.has(P.Administrator)) throw new UserError('Staff y Mod no pueden tener Administrador. El rol '+role.name+' tiene ese permiso. Pídele a Timmy: modifica el rol <@&'+role.id+'> con permisos de '+(level==='staff'?'un staff':'un moderador')+', confirma el plan y vuelve a seleccionarlo.');
+                if (!role.editable || me.roles.highest.comparePositionTo(role)<=0) throw new UserError('El rol de Timmy debe estar por encima de Staff y Mod.');
+            }
         }
     }
     p.whitelist=[...new Set(p.whitelist||[])];
@@ -65,15 +62,35 @@ async function savePolicy({store,guild,member,next,expected}) {
         const ch=await guild.channels.fetch(idOf(p.channel));
         if(ch?.type!==ChannelType.GuildText || !ch.permissionsFor(me)?.has([P.ViewChannel,P.SendMessages])) throw new UserError('Timmy necesita acceso al canal de avisos.');
     }
-    if(p.mode!=='off' && (['staff','mod','admin'].some(k=>!roleIds(p[k]).length) || !p.channel || !me.permissions.has(P.ViewAuditLog))) throw new UserError('Completa los tres roles, canal de avisos y permiso Ver registro de auditoría.');
+    if(p.mode!=='off' && (levels.some(k=>!roleIds(p[k]).length) || !p.channel || !me.permissions.has(P.ViewAuditLog))) throw new UserError('Completa los tres roles, canal de avisos y permiso Ver registro de auditoría.');
     if(p.mode==='enforce' && !me.permissions.has([P.ManageRoles,P.ModerateMembers])) throw new UserError('Para sancionar Timmy necesita Gestionar roles y Moderar miembros.');
+    return ids;
+}
+async function savePolicy({store,guild,member,next,expected}) {
+    const cfg=store.guild(guild.id), old=policyOf(cfg);
+    if(!canConfigure(member,guild,cfg))throw new UserError('Solo el dueño real o el rol Admin configurado puede cambiar la jerarquía.');
+    if(member.id!==guild.ownerId){
+        if(Object.keys(next).some(k=>!['staff','mod','channel','mode','minutes','whitelist'].includes(k)))throw new UserError('Solo el dueño real puede cambiar el rol Admin.');
+    }
+    if (expected !== undefined && String(old.revision)!==String(expected)) throw new UserError('La configuración cambió. Recarga el panel.');
+    const p={...old,...next};
+    // A pure stop must work even if Discord roles or the notification channel are gone.
+    const stopOnly=next.mode==='off' && Object.keys(next).length===1;
+    const ids=stopOnly?[]:await validatePolicy(guild,p);
     // Recheck the delegated authority immediately before persistence.
     if(member.id!==guild.ownerId){
         const fresh=await guild.members.fetch({user:member.id,force:true});
         if(!canConfigure(fresh,guild,store.guild(guild.id)))throw new UserError('Ya no tienes el rol Admin autorizado.');
     }
     // Check revision again after asynchronous Discord permission checks.
-    if(policyOf(store.guild(guild.id)).revision!==old.revision) throw new UserError('La configuración cambió. Recarga el panel.');
+    const current=store.guild(guild.id);
+    if(policyOf(current).revision!==old.revision) throw new UserError('La configuración cambió. Recarga el panel.');
+    if(ids.length) {
+        const auto=automaticRoleIds(current);
+        const reserved=[current.supportRole,current.verification?.applicantRole];
+        if(ids.some(id=>auto.has(id)||reserved.includes(id)))
+            throw new UserError('No uses roles de soporte, autorrol, recompensas o botones como rangos de esta jerarquía.');
+    }
     p.revision=old.revision+1;
     store.patchGuild(guild.id,{staffPolicy:p});
     return p;
@@ -113,6 +130,7 @@ function installAudit(client,store) {
             actor=await guild.members.fetch({user:entry.executorId,force:true}).catch(()=>null);
             if(!actor || rank(actor,guild,p)!==level || policyOf(store.guild(guild.id)).revision!==p.revision) return;
             const me=await guild.members.fetchMe({force:true});
+            if(policyOf(store.guild(guild.id)).revision!==p.revision) return;
             if(actor.permissions.has(P.Administrator) || !actor.manageable || !actor.moderatable || !me.permissions.has([P.ManageRoles,P.ModerateMembers])) {
                 await ch.send({content:'No apliqué sanción automática: permisos o jerarquía insuficientes. Revisión del dueño necesaria.',allowedMentions:{parse:[]}}); return;
             }
@@ -121,6 +139,10 @@ function installAudit(client,store) {
             try {
                 // Timeout first: if it fails, do not remove roles.
                 await actor.timeout(p.minutes*60000,reason);
+                if(policyOf(store.guild(guild.id)).revision!==p.revision) {
+                    await ch.send({content:'La jerarquía cambió durante el timeout. El timeout ya se aplicó y conservé los roles.',allowedMentions:{parse:[]}});
+                    return;
+                }
                 await actor.roles.remove(removable,reason);
                 await ch.send({content:'Timmy · Timeout de '+p.minutes+' min y retirada de rangos Staff/Mod confirmados. Motivo: '+reason,allowedMentions:{parse:[]}});
             } catch {

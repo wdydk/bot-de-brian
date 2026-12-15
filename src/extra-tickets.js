@@ -118,7 +118,10 @@ class ExtraTickets{
      if(Object.keys(panels).length>=25)throw new UserError('Límite de 25 paneles extra.');
      const channel=await i.guild.channels.fetch(d.channel,{force:true});
      const p=await channel.send(panelPayload(id,d));
-     try{this.store.patchGuild(i.guildId,{extraTicketPanels:{...panels,[id]:{title:d.title,purpose:d.purpose,questions:d.questions,channel:d.channel,category:d.category,role:d.role,message:p.id,reasons:d.reasons||[d.title],style:d.style||'minimal',color:d.color||'lavender'}}});}
+     try{
+      guardSelfAssignable(d.role,this.store.guild(i.guildId));
+      this.store.patchGuild(i.guildId,{extraTicketPanels:{...panels,[id]:{title:d.title,purpose:d.purpose,questions:d.questions,channel:d.channel,category:d.category,role:d.role,message:p.id,reasons:d.reasons||[d.title],style:d.style||'minimal',color:d.color||'lavender'}}});
+     }
      catch(e){await p.delete().catch(()=>{});throw e;}
      d.done=true;await i.editReply({content:'Panel extra publicado en <#'+d.channel+'>. El panel normal sigue igual.',embeds:[],components:[]});return true;
     });

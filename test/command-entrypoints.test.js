@@ -581,6 +581,23 @@ test('Discord conversation keeps welcome channel through privacy reply and prepa
  assert.equal(results.length,1);assert.match(results[0].embeds[0].toJSON().description,/renombrado/);
 });
 
+test('/server staffconfig permite apagar con el canal eliminado y bloquea la reactivación',async t=>{
+    const {app,store,nativeCall}=fixture(t), cfg=store.guild(G);
+    const guild=app.client.guilds.cache.get(G), mod='410000000000000087';
+    guild.roles.cache.set(mod,{...guild.roles.cache.get(ROLE),id:mod});
+    const initial={mode:'enforce',staff:ROLE,mod,admin:ADMIN,channel:'310000000000000087',minutes:10,whitelist:[],revision:7};
+    cfg.staffPolicy=initial;
+    const change=(modo,who=OWNER)=>nativeCall('server',{accion:'mode',modo},who,'staffconfig');
+    await change('off',OTHER);
+    assert.deepEqual(cfg.staffPolicy,initial);
+    const result=await change('off');
+    assert.match(result.at(-1).content,/Jerarquía guardada/);
+    assert.deepEqual(cfg.staffPolicy,{...initial,mode:'off',revision:8});
+    const refused=await change('enforce');
+    assert.match(refused.at(-1).content,/canal de avisos/);
+    assert.equal(cfg.staffPolicy.mode,'off');
+});
+
 test('native slash configuration saves role, text and action fields, and blocks unauthorized writes',async t=>{
  const {store,nativeCall}=fixture(t);
  let out=await nativeCall('autorole',{rol:ROLE});assert.match(out.at(-1).content,/Autorrol actualizado/);assert.equal(store.guild(G).autorole,ROLE);
@@ -591,6 +608,106 @@ test('native slash configuration saves role, text and action fields, and blocks 
  out=await nativeCall('color',{valor:'#a2d67c'});assert.equal(out.at(-1).embeds[0].description,'#A2D67C');
  await nativeCall('autorole',{estado:'off'});assert.equal(store.guild(G).autorole,null);
 });
+test('los campos de texto slash conservan las palabras reservadas sin ejecutar acciones destructivas', async t => {
+    const {store,nativeCall}=fixture(t);
+    const cfg=store.guild(G);
+    cfg.knowledgePages={reglas:'Conservar'};
+    cfg.ticketTemplate='Panel anterior';
+    cfg.ticketPanelTheme='personalizado';
+    cfg.chatRules=[{trigger:'saludo',response:'hola'}];
+    for(const contenido of ['clear','list','add','remove','general','primera línea\nsegunda línea']){
+        const out=await nativeCall('knowledge',{accion:'general',contenido});
+        assert.match(out[0].content,/Información actualizada/);
+        assert.equal(cfg.knowledge,contenido);
+        assert.deepEqual(cfg.knowledgePages,{reglas:'Conservar'});
+    }
+    for(const texto of ['quitar saludo','remove saludo','olvida saludo','lista']){
+        await nativeCall('recuerda',{accion:'guardar',texto});
+        assert.ok(Object.values(cfg.knowledgePages).includes(texto));
+        assert.equal(cfg.chatRules.length,1);
+    }
+    await nativeCall('recuerda',{accion:'quitar',texto:'saludo'});
+    assert.equal(cfg.chatRules.length,0);
+    for(const accion of ['edit',undefined]){
+        const out=await nativeCall('ticketdesign',{accion,plantilla:'reset'});
+        assert.match(out[0].content,/Borrador/);
+        assert.equal(cfg.ticketTemplate,'Panel anterior');
+        assert.equal(cfg.ticketPanelTheme,'personalizado');
+    }
+    await nativeCall('ticketdesign',{accion:'reset'});
+    assert.equal(cfg.ticketTemplate,null);
+    assert.equal(cfg.ticketPanelTheme,null);
+});
+
+test('vaciar la información requiere confirmación explícita por slash y prefijo',async t=>{
+    const {app,store,nativeCall,invoke}=fixture(t);
+    const cfg=store.guild(G);
+    const command=app.commands.get('knowledge');
+    assert.equal(command.params.find(p=>p.name==='nombre').max_length,32);
+    const prefijo=(...values)=>invoke('prefix','knowledge',command,values);
+    await prefijo('Texto','anterior');
+    await nativeCall('knowledge',{accion:'add',nombre:'reglas',contenido:'Conservar'});
+    const rev=cfg.knowledgeRevision;
+    await nativeCall('knowledge',{accion:'clear'});
+    await nativeCall('knowledge',{accion:'clear',confirmacion:'CONFIRMAR',contenido:'incompatible'});
+    await nativeCall('knowledge',{accion:'clear',confirmacion:'CONFIRMAR'},OTHER);
+    await prefijo('clear');
+    await prefijo('clear','CONFIRMAR','extra');
+    assert.equal(cfg.knowledgeRevision,rev);
+    assert.equal(cfg.knowledge,'Texto anterior');
+    assert.equal(cfg.knowledgePages.reglas,'Conservar');
+    await nativeCall('knowledge',{accion:'clear',confirmacion:'CONFIRMAR'});
+    assert.equal(cfg.knowledge,'');
+    assert.deepEqual(cfg.knowledgePages,{});
+    await prefijo('add','reglas','Prueba');
+    assert.equal(cfg.knowledgePages.reglas,'Prueba');
+    await prefijo('clear','CONFIRMAR');
+    assert.deepEqual(new Store(store.directory).guild(G).knowledgePages,{});
+});
+
+test('ticketsetup protege los casos normales y permite repetir los mismos ajustes',async t=>{
+    const {app,store,nativeCall,invoke}=fixture(t);
+    const cfg=store.guild(G), guild=app.client.guilds.cache.get(G);
+    const otherCategory='310000000000000099';
+    guild.channels.cache.set(otherCategory,{id:otherCategory,type:ChannelType.GuildCategory,guildId:G,guild});
+    const setup=(soporte,categoria=CATEGORY)=>nativeCall('ticketsetup',{categoria,soporte});
+    await setup(SUPPORT);
+    store.data.tickets[CHANNEL]={guildId:G,ownerId:OTHER};
+    assert.match((await setup(ROLE))[0].content,/Cierra los tickets/);
+    assert.match((await setup(SUPPORT,otherCategory))[0].content,/Cierra los tickets/);
+    assert.match((await invoke('prefix','ticketsetup',app.commands.get('ticketsetup'),[CATEGORY,ROLE]))[0].content,/Cierra los tickets/);
+    assert.match((await setup(SUPPORT))[0].content,/Tickets configurados/);
+    assert.equal(cfg.ticketCategory,CATEGORY);
+    assert.equal(cfg.supportRole,SUPPORT);
+    store.data.tickets={
+        other:{guildId:'otro'},closed:{guildId:G,status:'closed'},archived:{guildId:G,closedAt:1},
+        extra:{guildId:G,extraPanelId:'extra'},tsb:{guildId:G,competitive:true}
+    };
+    await setup(ROLE,otherCategory);
+    assert.equal(new Store(store.directory).guild(G).supportRole,ROLE);
+    assert.equal(cfg.ticketCategory,otherCategory);
+});
+
+test('ticketsetup espera una creación en curso y mantiene el mismo rol que los permisos del canal',async t=>{
+    const {app,store,nativeCall}=fixture(t);
+    const guild=app.client.guilds.cache.get(G);
+    const user=(await guild.members.fetch(OTHER)).user;
+    const cfg=store.guild(G);
+    store.patchGuild(G,{supportRole:SUPPORT,ticketCategory:CATEGORY});
+    const started=Promise.withResolvers(),finish=Promise.withResolvers();
+    guild.channels.create=async data=>{started.resolve(data);await finish.promise;return guild.channels.cache.get(CHANNEL);};
+    const opening=app.tickets.open({guild,user,fields:{getTextInputValue:()=>'Ayuda'},editReply:noop},'soporte');
+    const permissions=(await Promise.race([started.promise,opening])).permissionOverwrites;
+    assert.ok(permissions.some(o=>o.id===SUPPORT));
+    const updating=nativeCall('ticketsetup',{categoria:CATEGORY,soporte:ROLE});
+    await new Promise(resolve=>setImmediate(resolve));
+    finish.resolve();
+    await opening;
+    assert.match((await updating).at(-1).content,/Cierra los tickets/);
+    assert.equal(cfg.supportRole,SUPPORT);
+    assert.ok(store.data.tickets[CHANNEL]);
+});
+
 test('programa un evento tras confirmar /server evento y vuelve a comprobar al organizador', async t => {
     const { app, nativeCall, member, messages } = fixture(t);
     const guild = app.client.guilds.cache.get(G);

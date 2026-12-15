@@ -46,7 +46,7 @@ class Birthdays {
             if (s.roleId === 'create') {
                 if (!me.permissions.has(P.ManageRoles)) throw new UserError('Timmy necesita Gestionar roles para crear el rol de cumpleaños.');
                 created = await guild.roles.create({name:'Cumpleaños 🎂',colors:{primaryColor:0xf5a3bc},permissions:[],hoist:false,mentionable:false,reason:'Rol de cumpleaños configurado por '+member.id});
-            } else if (s.roleId) await checkedRole(guild,s.roleId,cfg,member,'birthday');
+            } else if (s.roleId) await checkedRole(guild,s.roleId,cfg,member,'birthday', this.store.data?.tickets);
             try { this.store.patchGuild(guild.id,{birthday:{...s,roleId:created?.id || s.roleId,revision:expected+1}}); }
             catch (error) { if (created) await created.delete('La configuración de cumpleaños no se guardó'); throw error; }
         });
@@ -70,9 +70,9 @@ class Birthdays {
             const dates={...cfg.birthdays}; delete dates[id]; this.store.patchGuild(guild.id,{birthdays:dates}); this.record(guild,id,null); return;
         }
         if (expire) {
-            const role=await guild.roles.fetch(record.roleId).catch(e=>{if(e.code===10011)return null;throw e;});
+            const role=await guild.roles.fetch(record.roleId,{force:true}).catch(e=>{if(e.code===10011)return null;throw e;});
             if (role && member.roles.cache.has(role.id)) {
-                safeRole(role,await guild.members.fetchMe()); guardCommunityRole(role,cfg);
+                safeRole(role,await guild.members.fetchMe()); guardCommunityRole(role,cfg,this.store.data?.tickets);
                 await member.roles.remove(role,'Final de la celebración de cumpleaños');
             }
             record={...record,roleId:null}; this.record(guild,id,record);
@@ -83,7 +83,7 @@ class Birthdays {
             this.record(guild,id,record);
         }
         if (s.roleId && !member.roles.cache.has(s.roleId) && record.until>now) {
-            const role=await checkedRole(guild,s.roleId,cfg,null,'birthday');
+            const role=await checkedRole(guild,s.roleId,cfg,null,'birthday', this.store.data?.tickets);
             this.record(guild,id,record={...record,roleId:role.id});
             await member.roles.add(role,'Celebración de cumpleaños por 24 horas');
         }

@@ -44,6 +44,12 @@ test('support preview, confirmation and repeat reuse the same channel; stale con
  const seen=[];const tickets={panel:async ch=>{seen.push(ch.id);store.patchGuild(guildId,{ticketPanelChannel:ch.id,ticketPanelMessage:'100000000000000007'});}};
  const plan=await inspect(guild,member,cfg,store.data,{role:roleId,channel:channelId});
  assert.equal(cfg.supportRole,null);assert.match(plan.access,/@everyone/);
+ store.data.tickets.fresh={guildId};
+ await assert.rejects(apply({guild,member,store,tickets,plan}),/Cierra los tickets/);
+ assert.deepEqual(seen,[]);assert.equal(cfg.supportRole,null);
+ delete store.data.tickets.fresh;
+ await assert.rejects(apply({guild,member,store,tickets:{panel:async()=>{throw new Error('sin permiso para publicar');}},plan}),/sin permiso/);
+ assert.equal(cfg.supportRole,null);assert.equal(cfg.ticketCategory,null);
  await apply({guild,member,store,tickets,plan});
  assert.equal(cfg.ticketCategory,categoryId);assert.equal(cfg.supportRole,roleId);
  const repeat=await inspect(guild,member,cfg,store.data,{role:roleId,channel:channelId});

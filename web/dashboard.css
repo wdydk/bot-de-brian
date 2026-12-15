@@ -16,6 +16,9 @@
 .editor-block textarea { resize:vertical }
 .editor-block .checkline,.save-row,.find-member,.page-nav,.preview-author { display:flex;gap:.7rem;align-items:center }
 .checkline input { width:auto }
+.rank-choices { min-width:0;margin:1rem 0;padding:.5rem 1rem;border:1px solid var(--line);border-radius:.5rem }
+.rank-choices div { max-height:12rem;overflow:auto;overflow-wrap:anywhere }
+.rank-choices input { flex-shrink:0 }
 .form-pair { display:grid;grid-template-columns:1fr 1fr;gap:1rem }
 .find-member label { flex:1 }.save-row {justify-content:flex-end}.save-row .button {cursor:pointer}
 .xp-scroll {overflow-x:auto}.xp-scroll table {width:100%;border-collapse:collapse;text-align:left}.xp-scroll td,.xp-scroll th {padding:.6rem;border-bottom:1px solid var(--line,#383849)}.xp-scroll small {display:block;color:var(--muted);font-weight:400}

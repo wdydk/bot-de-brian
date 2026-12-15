@@ -6,6 +6,7 @@ const test = require('node:test');
 const { getVoiceConnection, VoiceConnectionStatus } = require('@discordjs/voice');
 const { Music } = require('../src/music');
 const { LavaVoice } = require('../src/lavalink-voice');
+const { lavaFilters } = require('../src/music-effects');
 const { createVoiceOwnership } = require('../src/voice-ai/ownership');
 
 const BOT = 'test-bot';
@@ -43,6 +44,10 @@ function fixture(t, { allGuilds = false } = {}) {
                     if (packet.d.channel_id) queueMicrotask(() => {
                         const connection = getVoiceConnection(guildId);
                         if (connection?.state.status === VoiceConnectionStatus.Signalling) {
+                            // Deliver real player frames to a local sink, without UDP or a Discord server.
+                            connection.prepareAudioPacket = () => {};
+                            connection.dispatchAudio = () => true;
+                            connection.setSpeaking = () => true;
                             connection.state = { ...connection.state, status: VoiceConnectionStatus.Ready };
                         }
                     });
@@ -169,6 +174,89 @@ test('switching music transports waits for the previous Discord exit outside the
     await assert.rejects(switching, /test Lavalink offline/);
     assert.equal(lavaStarted, true);
     assert.equal(f.guard.status(f.guildId), null);
+});
+
+function simulateLavalink(t, f) {
+    const patches = [];
+    f.music.lavaApi = () => ({
+        origin: new URL('http://127.0.0.1'), password: 'test',
+        async call(path, method, body) {
+            if (method === 'DELETE') return null;
+            patches.push(body);
+            if (body.voice) return { state: { connected: true } };
+            if (body.track?.encoded) {
+                const { connection } = f.music.sessions.get(f.guildId);
+                connection.message({ op: 'event', guildId: f.guildId, type: 'TrackStartEvent', track: body.track });
+            }
+            return {};
+        }
+    });
+    const connect = LavaVoice.prototype.connect;
+    t.mock.method(LavaVoice.prototype, 'connect', async function (...args) {
+        this.Socket = FakeLavaSocket;
+        const signalled = f.waitForPayload();
+        const connecting = connect.apply(this, args);
+        await signalled;
+        f.callbacks.onVoiceStateUpdate({ user_id: BOT, channel_id: f.voice.id, session_id: 'test-discord' });
+        f.callbacks.onVoiceServerUpdate({ endpoint: 'test.local', token: 'test' });
+        return connecting;
+    });
+    return patches;
+}
+
+test('local to Lavalink keeps mute from the first PATCH, loop and both effects', async t => {
+    const f = fixture(t);
+    const patches = simulateLavalink(t, f);
+    const local = await f.music.join(f.ctx);
+    await f.music.action(f.ctx, 'volume', 0);
+    await f.music.action(f.ctx, 'loop', 'song');
+    await f.music.action(f.ctx, 'bass', 'on');
+    await f.music.action(f.ctx, 'slowed', '0.8');
+    f.music.resolveVoice = async () => ({ track: { title: 'Track', lavaEncoded: 'recording' } });
+    const leaving = f.waitForPayload();
+    const playing = f.music.play(f.ctx, 'Track');
+    await leaving;
+    f.ack();
+    assert.equal((await playing).requestStatus, 'started');
+    const lava = f.music.sessions.get(f.guildId);
+    assert.equal(lava.backend, 'lavalink');
+    assert.equal(lava.volume, 0);
+    assert.equal(lava.loop, 'song');
+    assert.deepEqual(lava.effects, { bass: 6, slowed: 0.8 });
+    assert.notEqual(lava.effects, local.effects);
+    assert.equal(patches.find(body => body.voice).volume, 0);
+    const start = patches.find(body => body.track);
+    assert.equal(start.volume, 0);
+    assert.deepEqual(start.filters, lavaFilters(lava.effects));
+});
+
+test('Lavalink to local applies previous controls to the first audio resource, not a later fresh join', async t => {
+    const f = fixture(t);
+    f.music.lavaCatalog = true;
+    const patches = simulateLavalink(t, f);
+    const lava = await f.music.join(f.ctx);
+    assert.equal(patches[0].volume, 65);
+    await f.music.action(f.ctx, 'volume', 23);
+    await f.music.action(f.ctx, 'loop', 'queue');
+    await f.music.action(f.ctx, 'bass', '3');
+    await f.music.action(f.ctx, 'slowed', 'on');
+    const leaving = f.waitForPayload();
+    const tone = f.music.test(f.ctx);
+    await leaving;
+    f.ack();
+    await tone;
+    const local = f.music.sessions.get(f.guildId);
+    assert.equal(local.current.resource.volume.volume, 0.23);
+    assert.equal(local.loop, 'queue');
+    assert.deepEqual(local.effects, { bass: 3, slowed: 0.85 });
+    assert.notEqual(local.effects, lava.effects);
+    await f.music.action(f.ctx, 'stop');
+    f.ack();
+    f.music.lavaCatalog = false;
+    const fresh = await f.music.join(f.ctx);
+    assert.equal(fresh.volume, 0.65);
+    assert.equal(fresh.loop, 'off');
+    assert.equal(fresh.effects, undefined);
 });
 
 test('a Lavalink handshake rejected before creating a player releases its voice lease', async t => {

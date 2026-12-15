@@ -115,8 +115,8 @@ function installDesignCommands({add,store,studio,ai,tickets,getChannel,optConfig
     }
     add('embedai','Diseña un anuncio con IA antes de publicarlo','>embedai #canal <instrucciones>',opts,async(ctx,args)=>draftAI(ctx,raw(ctx,args)));
     add('ticketdesign','Edita el aspecto del panel de tickets','>ticketdesign [plantilla | reset]',{...opts,category:'Tickets',params:[{type:3,name:'opciones',description:'Plantilla opcional o reset',required:false}]},async(ctx,args)=>{
-        const cfg=store.guild(ctx.guild.id), source=raw(ctx,args);
-        if(source==='reset') {
+        const cfg=store.guild(ctx.guild.id), source=ctx.isSlash ? args[1] : raw(ctx,args);
+        if((ctx.isSlash ? args[0] : source)==='reset') {
             store.patchGuild(ctx.guild.id, { ticketTemplate: null, ticketPanelTheme: null });
             return ctx.reply('Diseño predeterminado restaurado. Usa /ticketpanel para publicarlo.');
         }

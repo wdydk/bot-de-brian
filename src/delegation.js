@@ -3,6 +3,7 @@
 const { UserError } = require('./core');
 const { P } = require('./permissions');
 const { isProtected } = require('./staff-policy');
+const { automaticRoleIds, ticketRoleIds } = require('./role-policy');
 
 const scopes = new Map([
     [P.ManageMessages, 'manage_messages'], [P.ModerateMembers, 'moderate_members'],
@@ -27,19 +28,22 @@ function guardGrantRole(role, member) {
     }
 }
 function guardSelfAssignable(roleId, cfg) {
-    if ([cfg.autorole, cfg.birthday?.roleId, ...Object.values(cfg.personalRoles || {}), cfg.boosts?.roleId, cfg.verification?.roleId, cfg.verification?.removeRoleId, ...Object.values(cfg.levelRoles || {}), ...Object.values(cfg.roleButtons)].includes(roleId)) {
+    if (automaticRoleIds(cfg).has(roleId)) {
         throw new UserError('Ese rol se entrega automáticamente o con un botón. Usa un rol de staff que se asigne manualmente.');
     }
 }
 function guardEarnedRole(role, cfg) {
     if (isProtected(cfg,role.id)) throw new UserError('Ese rol pertenece a la jerarquía de staff.');
-    if ([cfg.birthday?.roleId, ...Object.values(cfg.personalRoles || {}), cfg.verification?.roleId, cfg.boosts?.roleId, ...Object.values(cfg.levelRoles || {})].includes(role.id)) {
-        throw new UserError('Ese rol se obtiene mediante verificación, nivel o boost. Elige un rol de bienvenida o voluntario distinto.');
+    if (automaticRoleIds(cfg, 'community').has(role.id)) {
+        throw new UserError('Ese rol se obtiene mediante verificación, nivel, rango, cumpleaños o boost. Elige un rol de bienvenida o voluntario distinto.');
     }
 }
-function guardCommunityRole(role, cfg) {
-    if (role && (isProtected(cfg,role.id) || cfg.delegatedRoles[role.id]?.length || cfg.supportRole === role.id)) {
-        throw new UserError('Ese rol da acceso a moderación o soporte. Asigna los roles de staff desde Discord.');
+function isReservedRole(cfg, id, ticketRoles) {
+    return isProtected(cfg,id) || Boolean(cfg.delegatedRoles?.[id]?.length) || cfg.snipeRole === id || ticketRoles.has(id);
+}
+function guardCommunityRole(role, cfg, tickets) {
+    if (role && isReservedRole(cfg, role.id, ticketRoleIds(cfg, role.guild?.id, tickets))) {
+        throw new UserError('Ese rol da acceso a moderación, arbitraje o soporte. Asigna los roles de staff desde Discord.');
     }
 }
 function readScopes(input, removable = []) {
@@ -112,4 +116,4 @@ function installAccess({ add, store, getRole, privateReply, log }) {
         return ctx.reply(`Permisos de Timmy para <@&${role.id}>: ${result}.`);
     });
 }
-module.exports = { delegated, guardCommunityRole, guardEarnedRole, guardSelfAssignable, accessArguments, installAccess, readScopes, guardGrantRole };
+module.exports = { delegated, isReservedRole, guardCommunityRole, guardEarnedRole, guardSelfAssignable, accessArguments, installAccess, readScopes, guardGrantRole };

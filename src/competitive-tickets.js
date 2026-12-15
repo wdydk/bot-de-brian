@@ -1,4 +1,5 @@
 'use strict';
+const {guardSelfAssignable}=require('./delegation');
 const {EmbedBuilder,ActionRowBuilder,ButtonBuilder,ButtonStyle,ModalBuilder,TextInputBuilder,TextInputStyle,ChannelType,MessageFlags}=require('discord.js');
 const {UserError,Serial,ExpiringCache}=require('./core');
 const {randomUUID}=require('node:crypto');
@@ -38,6 +39,7 @@ class CompetitiveTickets{
         const guild=ctx.guild,ch=await guild.channels.fetch(s.ticketPanelChannel),parent=await guild.channels.fetch(s.ticketCategory),ref=await guild.roles.fetch(s.refereeRole);
         const me=await guild.members.fetchMe({force:true});
         if(!ref||ref.id===guild.id||ref.managed||parent?.type!==ChannelType.GuildCategory||ch?.type!==ChannelType.GuildText||!ch.permissionsFor(me)?.has([P.ViewChannel,P.SendMessages,P.EmbedLinks,P.ReadMessageHistory])||!me.permissions.has([P.ManageChannels,P.ManageRoles]))throw new UserError('Revisa categoría, canal, rol Referee y permisos Gestionar canales/roles de Timmy.');
+        guardSelfAssignable(ref.id,this.store.guild(guild.id));
         const data={embeds:[new EmbedBuilder().setColor(0x5865f2).setTitle('TIMMY · TSB Competitive Tickets')
             .setDescription('**Retar a un Top** — Phase '+(s.challengePhase??2)+' o superior y perfil verificado.\n**Reportar** — describe el incidente y adjunta pruebas.\n**Verificar un set** — ambos jugadores registrados, marcador y video.\n\nLos árbitros revisan los casos. En los tickets puedes adjuntar MP4; escribe "analizar video" al subirlo si autorizas enviarlo a Gemini para una revisión preliminar. Sin esa indicación, solo lo revisará el personal. No publiques datos privados.')],
             components:[row(button('open:challenge','Retar a un Top',ButtonStyle.Primary),button('open:report','Reportar',ButtonStyle.Danger),button('open:proof','Verificar set',ButtonStyle.Success))],allowedMentions:noMentions};
@@ -249,6 +251,7 @@ class CompetitiveTickets{
             }
             const parent=await guild.channels.fetch(s.ticketCategory),ref=await guild.roles.fetch(s.refereeRole),me=await guild.members.fetchMe();
             if(parent?.type!==ChannelType.GuildCategory||!ref||ref.id===guild.id||ref.managed||!me.permissions.has([P.ManageChannels,P.ManageRoles]))throw new UserError('El administrador debe revisar la configuración de tickets TSB.');
+            guardSelfAssignable(ref.id,this.store.guild(guild.id));
             const allow=[P.ViewChannel,P.SendMessages,P.ReadMessageHistory,P.AttachFiles,P.EmbedLinks];
             const channel=await guild.channels.create({name:'tsb-'+kind+'-'+uid.slice(-6),type:ChannelType.GuildText,parent:parent.id,
                 permissionOverwrites:[{id:guild.id,deny:[P.ViewChannel]},{id:uid,allow},{id:ref.id,allow},{id:me.id,allow:[...allow,P.ManageChannels]}],

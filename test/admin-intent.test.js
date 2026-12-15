@@ -56,6 +56,23 @@ test('owner designates Admin; only designated Admin can edit lower hierarchy, an
  await assert.rejects(savePolicy({store,guild,member:actor,next:{whitelist:['invalid']}}),/Whitelist/);
  actor.roles.cache.clear();assert.equal(canConfigure(actor,guild,cfg),false);
 });
+test('apagar no admite otros cambios sin validar, revisiones vencidas ni una delegación revocada',async()=>{
+ const {guild,actor,other,cfg,store}=fixture();
+ cfg.staffPolicy={...policyOf(cfg),mode:'enforce',staff:'410000000000000099',mod:role2,channel:'310000000000000099',revision:1};
+ const stop=(next={mode:'off'})=>savePolicy({store,guild,member:actor,next,expected:1});
+ await assert.rejects(stop({mode:'off',minutes:20}),/roles normales/);
+ guild.members.fetch=async()=>other;
+ await assert.rejects(stop(),/Ya no tienes el rol Admin/);
+ guild.members.fetch=async()=>{
+    cfg.staffPolicy={...cfg.staffPolicy,revision:2,minutes:45};
+    return actor;
+ };
+ await assert.rejects(stop(),/configuración cambió/);
+ await assert.rejects(stop(),/configuración cambió/);
+ assert.equal(cfg.staffPolicy.mode,'enforce');
+ assert.equal(cfg.staffPolicy.minutes,45);
+});
+
 test('Gemini returns validated proposal only, and frees active counter',async()=>{
  const ai={available:true,active:0,model:'test',cooldown:new Map(),generate:async()=>({text:JSON.stringify({kind:'plan',actions:[{type:'create_role',name:'Fotos',permissions:['AttachFiles']}]})})};
  const p=await propose(ai,admin,'crea un rol Fotos para imágenes');
