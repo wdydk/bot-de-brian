@@ -148,15 +148,16 @@ function validateCall(response,recentQuery){
 }
 class MusicApprovals{
     constructor(cache){this.cache=cache;}
-    create(ctx,intent){
+    create(ctx,intent,entry){
         const token=randomUUID();
-        this.cache.set(token,{guild:ctx.guild.id,channel:ctx.channel.id,user:ctx.user.id,intent:{command:intent.command,args:[...intent.args]}});
+        this.cache.set(token,{guild:ctx.guild.id,channel:ctx.channel.id,user:ctx.user.id,entry,intent:{command:intent.command,args:[...intent.args]}});
         return token;
     }
     take(ctx,token,cancel=false){
         const p=this.cache.get(token);
         if(!p||p.guild!==ctx.guild?.id||p.channel!==ctx.channel?.id||p.user!==ctx.user?.id)throw new UserError('Esta solicitud no es tuya o ya expiró.');
         this.cache.delete(token);
+        if(cancel&&p.entry)p.entry.query=null;
         return cancel?null:p.intent;
     }
 }

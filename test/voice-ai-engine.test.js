@@ -198,6 +198,54 @@ test('a long pilot utterance preserves its reservation and lets the next turn co
     assert.equal(state.peer.terminated, false);
 });
 
+test('clearing unconfirmed noise blocks new uploads until acknowledgement and preserves unknown charges', async t => {
+    const { state, open } = harness(t);
+    const dialogue = await open();
+    dialogue.append(PCM);
+    dialogue.endUtterance();
+    assert.equal(dialogue.discardUnconfirmed(), true);
+    assert.equal(dialogue.clearing, true);
+    assert.equal(dialogue.append(PCM), false);
+    assert.equal(dialogue.discardUnconfirmed(), false);
+    assert.equal(state.peer.matching('input_audio_buffer.clear').length, 1);
+    state.peer.emitEvent('input_audio_buffer.speech_started', { item_id: 'stale' });
+    assert.ok(!state.events.some(e => e.type === 'speech_started'));
+    state.peer.emitEvent('input_audio_buffer.cleared');
+    assert.equal(dialogue.clearing, false);
+    speak(state, 2);
+    assert.equal(state.peer.matching('response.create').length, 1);
+    assert.equal(state.ledger.totals().heldUsd, 0.1);
+    assert.ok(state.ledger.totals().estimatedUsd > 0);
+});
+
+test('a late commit after a clear cannot consume a new reservation or trigger a response', async t => {
+    const { state, open } = harness(t);
+    const dialogue = await open();
+    dialogue.append(PCM);
+    dialogue.endUtterance();
+    dialogue.discardUnconfirmed();
+    state.peer.emitEvent('input_audio_buffer.speech_started', { item_id: 'stale' });
+    state.peer.emitEvent('input_audio_buffer.cleared');
+    assert.equal(dialogue.append(PCM), true);
+    state.peer.emitEvent('input_audio_buffer.committed', { item_id: 'stale' });
+    assert.equal(state.events.at(-1).code, 'VOICE_DIALOGUE_LATE_INPUT');
+    assert.equal(state.peer.matching('response.create').length, 0);
+    assert.equal(state.ledger.totals().heldUsd, 0.2);
+});
+
+test('a committed or live input is never cleared while waiting for a response', async t => {
+    const { state, open } = harness(t);
+    const dialogue = await open();
+    dialogue.append(PCM);
+    state.peer.emitEvent('input_audio_buffer.speech_started', { item_id: 'user-1' });
+    assert.equal(dialogue.discardUnconfirmed(), false);
+    commit(state.peer, 1);
+    assert.equal(dialogue.discardUnconfirmed(), false);
+    assert.equal(state.peer.matching('input_audio_buffer.clear').length, 0);
+    complete(state, 1);
+    assert.equal(state.ledger.totals().heldUsd, 0);
+});
+
 test('playback extends the inactivity interval and noise without VAD does not', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const { state, open } = harness(t);

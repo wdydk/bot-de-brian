@@ -1,12 +1,36 @@
 'use strict';
 
 const { open, rm } = require('node:fs/promises');
+const { join } = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
 const { UserError } = require('./core');
 const { parseTikTokLink, TikTokFileTooLarge } = require('./tiktok-media');
 
 const api = 'https://api.apify.com/v2';
 const endpoint = api + '/actors/clockworks~tiktok-video-scraper/runs?timeout=90&maxTotalChargeUsd=0.01&waitForFinish=60';
 const dayMs = 24 * 60 * 60 * 1000;
+
+// Commit before the paid POST. A timeout or crash may still mean a billed run.
+function reserveRun(directory, now) {
+    let db;
+    try {
+        if (!directory || !Number.isSafeInteger(now) || now < 0) throw new Error('Invalid budget configuration');
+        db = new DatabaseSync(join(directory, 'tiktok-apify.sqlite'), { timeout: 250 });
+        db.exec('BEGIN IMMEDIATE; CREATE TABLE IF NOT EXISTS reservations (started_at INTEGER NOT NULL) STRICT');
+        db.prepare('DELETE FROM reservations WHERE started_at <= ?').run(now - dayMs);
+        const { changes } = db.prepare(`
+            INSERT INTO reservations (started_at)
+            SELECT ? WHERE (SELECT COUNT(*) FROM reservations) < 10
+        `).run(now);
+        if (changes !== 1) throw new UserError('Se alcanzó el límite de 10 solicitudes de Apify en 24 horas.');
+        db.exec('COMMIT');
+    } catch (error) {
+        if (error instanceof UserError) throw error;
+        throw new UserError('No pude confirmar el límite de consumo de Apify. No se solicitó la descarga.');
+    } finally {
+        db?.close(); // Rolls back any transaction that could not be committed.
+    }
+}
 
 function resourceId(value) {
     return typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value);
@@ -57,11 +81,11 @@ async function boundedJSON(response) {
 }
 
 class ApifyTikTok {
-    constructor({ token = process.env.APIFY_TOKEN, fetcher = (...args) => fetch(...args), now = Date.now } = {}) {
+    constructor({ token = process.env.APIFY_TOKEN, fetcher = (...args) => fetch(...args), now = Date.now, directory } = {}) {
         this.token = typeof token === 'string' ? token.trim() : '';
         this.fetcher = fetcher;
         this.now = now;
-        this.runs = [];
+        this.directory = directory;
         this.active = false;
     }
 
@@ -80,6 +104,7 @@ class ApifyTikTok {
     }
 
     async runActor(post) {
+        reserveRun(this.directory, this.now());
         const signal = AbortSignal.timeout(105000);
         let { data: run } = await this.requestJSON(endpoint, {
             method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
@@ -143,11 +168,7 @@ class ApifyTikTok {
         const canonical = parseTikTokLink(post.url);
         if (!canonical.videoId || canonical.videoId !== post.videoId) throw new UserError('Enlace de video no válido.');
         if (!Number.isSafeInteger(limit) || limit < 1) throw new UserError('Límite de archivo inválido.');
-        const now = this.now();
-        this.runs = this.runs.filter(time => now - time < dayMs);
         if (this.active) throw new UserError('Apify está procesando otra descarga.');
-        if (this.runs.length >= 10) throw new UserError('Se alcanzó el límite de 10 solicitudes de Apify en 24 horas.');
-        this.runs.push(now);
         this.active = true;
         let destination, complete = false;
         try {

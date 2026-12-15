@@ -125,3 +125,19 @@ test('las recomendaciones slash verifican campos y opciones con el esquema regis
     'Abre /embed https://example.com/evento o consulta /guia.'
  ]) assert.equal(validateAnswer(answer,c,{webPaths:['/guia']}),answer);
 });
+
+test('solo el dueño recibe instrucciones para trasladar un torneo',()=>{
+ const {helpEntries}=require('../src/command-help');
+ const {slashOptions}=require('../src/tsb-menu');
+ const {indexCommands}=require('../src/command-catalog');
+ for(const owner of [false,true]){
+  const c=make({owner,admin:true,referee:true});
+  assert.equal(helpEntries(c).find(e=>e.name==='tsb torneo').usage.includes('trasladar'),owner);
+  const slash=indexCommands([...c.prefix.values()],[{name:'tsb',options:slashOptions}],c.allowedTsb,owner);
+  const choices=slash.slash.get('tsb').options.find(o=>o.name==='operacion').choices;
+  assert.equal(choices.some(c=>c.value==='trasladar'),owner);
+  for(const text of ['>tsb torneo trasladar CONFIRMAR','/tsb accion:torneo operacion:trasladar']){
+   assert.equal(validateAnswer(text,slash)===text,owner);
+  }
+ }
+});

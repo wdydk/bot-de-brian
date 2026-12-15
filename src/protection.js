@@ -3,6 +3,19 @@
 const { ExpiringCache, Serial, UserError } = require('./core');
 const { P } = require('./permissions');
 
+function sendState(channel, guildId) {
+    const overwrite = channel.permissionOverwrites.cache.get(guildId);
+    return overwrite?.allow.has(P.SendMessages) ? true : overwrite?.deny.has(P.SendMessages) ? false : null;
+}
+
+async function readChannel(guild, id) {
+    const channel = await guild.channels.fetch(id, { force: true });
+    if (!channel?.permissionOverwrites?.cache || channel.id !== id || (channel.guildId && channel.guildId !== guild.id)) {
+        throw new UserError('No pude comprobar los permisos del canal.');
+    }
+    return channel;
+}
+
 class Protection {
     constructor(store, log, welcomeRole) {
         this.store = store; this.log = log; this.welcomeRole = welcomeRole;
@@ -77,27 +90,61 @@ class Protection {
             this.schedule(guild);
         });
     }
-    async lock(ctx, channel, locked) {
+    async lock(ctx, channel, locked, { skipExisting = false } = {}) {
         return this.serial.run('lock:' + channel.id, async () => {
             const cfg = this.store.guild(ctx.guild.id), key = ctx.guild.id;
-            const me = await ctx.guild.members.fetchMe();
-            if (!channel.permissionsFor(me)?.has(P.ManageRoles)) throw new UserError('Timmy necesita Gestionar roles en ese canal para editar sus permisos.');
             const exists = Object.hasOwn(cfg.locks, channel.id);
-            if (locked === exists) throw new UserError(locked ? 'Este canal ya tiene un bloqueo registrado.' : 'Este canal no tiene un bloqueo de Timmy.');
-            if (locked) {
-                const overwrite = channel.permissionOverwrites.cache.get(key);
-                const previous = overwrite?.allow.has(P.SendMessages) ? true : overwrite?.deny.has(P.SendMessages) ? false : null;
-                this.store.patchGuild(key, { locks: { ...cfg.locks, [channel.id]: previous } });
-                try { await channel.permissionOverwrites.edit(key, { SendMessages: false }); }
-                catch (err) {
-                    // Keep the original overwrite recoverable if Discord applied an ambiguous request.
-                    throw new UserError('Discord no confirmó el bloqueo. Usa Desbloquear para restaurar el permiso anterior.');
-                }
-            } else {
-                if(!channel.permissionOverwrites.cache.get(key)?.deny.has(P.SendMessages))throw new UserError('El permiso cambió desde el bloqueo. Revisa manualmente antes de restaurar.');
-                await channel.permissionOverwrites.edit(key, { SendMessages: cfg.locks[channel.id] });
-                const next = { ...cfg.locks }; delete next[channel.id]; this.store.patchGuild(key, { locks: next });
+            if (!exists && !locked) {
+                if (skipExisting) return null;
+                throw new UserError('Este canal no tiene un bloqueo de Timmy.');
             }
+            const me = await ctx.guild.members.fetchMe();
+            const live = await readChannel(ctx.guild, channel.id).catch(() => null);
+            if (!live) throw new UserError('No pude comprobar el permiso actual. Revisa el acceso de Timmy y vuelve a intentarlo.');
+            if (!live.permissionsFor(me)?.has(P.ManageRoles)) throw new UserError('Timmy necesita Gestionar roles en ese canal para editar sus permisos.');
+            const clear = () => {
+                const locks = { ...cfg.locks };
+                delete locks[channel.id];
+                this.store.patchGuild(key, { locks });
+            };
+            const current = sendState(live, key), previous = exists ? cfg.locks[channel.id] : current;
+            if (exists && current !== false) {
+                // A prior operation was interrupted or someone edited the channel.
+                // Never overwrite an unrelated manual change during reconciliation.
+                clear();
+                if (current !== previous) {
+                    throw new UserError('El permiso cambió manualmente. Conservé el cambio y retiré el registro antiguo. Revisa el canal antes de volver a bloquearlo.');
+                }
+                if (!locked) return 'El permiso anterior ya estaba restaurado. Retiré el registro de bloqueo.';
+            } else if (exists && locked) {
+                if (skipExisting) return null;
+                throw new UserError('Este canal ya tiene un bloqueo registrado.');
+            }
+            if (locked) this.store.patchGuild(key, { locks: { ...cfg.locks, [channel.id]: current } });
+            const desired = locked ? false : previous;
+            try { await live.permissionOverwrites.edit(key, { SendMessages: desired }); }
+            catch (error) {
+                // An HTTP timeout can occur after Discord applied the overwrite.
+                const after = await readChannel(ctx.guild, channel.id).catch(() => null);
+                if (!after) {
+                    if (locked && [50001, 50013].includes(error.code)) {
+                        clear();
+                        throw new UserError('Discord rechazó el bloqueo. Revisa los permisos de Timmy y vuelve a intentarlo.');
+                    }
+                    throw new UserError('No pude confirmar el cambio. Conservé el permiso anterior. Repite la acción para comprobar el estado o usa /unlock para restaurarlo.');
+                }
+                const observed = sendState(after, key);
+                if (locked && observed === previous) {
+                    clear();
+                    throw new UserError('El bloqueo no se aplicó. Revisa los permisos de Timmy y vuelve a intentarlo.');
+                }
+                if (observed !== desired) {
+                    if (observed === false) throw new UserError('El canal sigue bloqueado. Revisa los permisos de Timmy y repite /unlock.');
+                    clear();
+                    throw new UserError('El permiso cambió durante la operación. Conservé el ajuste actual del canal y retiré el registro de bloqueo.');
+                }
+            }
+            if (!locked) clear();
             await this.log(ctx.guild, locked ? 'Bloqueo de canal' : 'Canal restaurado', {actor:ctx.user,channel});
             return locked ? 'Canal bloqueado para @everyone. Los permisos explícitos de otros roles pueden permitir escribir.' : 'Permiso anterior restaurado.';
         });

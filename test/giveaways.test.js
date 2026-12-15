@@ -223,3 +223,67 @@ test('manual end and reroll update the existing panel and persist a reroll audit
     assert.equal(db.prepare('SELECT count(*) n FROM rerolls WHERE draw=?').get(id).n,1);
     assert.equal(h.edits.length,2);assert.ok(h.edits.every(x=>x.message===message));
 });
+
+test('la duración compuesta se suma completa sin incorporar las unidades del premio', () => {
+    const fields = duration => settings('', { duration, winners: 1, prize: 'VIP de 2 días' });
+    for (const text of ['1 hora 30 minutos','1 hora y 30 minutos','1h30m','1h, 30min','hours: 1 minutes: 30']) {
+        const expected = {ms: 5400000, winners: 1, prize: 'VIP de 2 días'};
+        assert.deepEqual(fields(text), expected);
+        assert.deepEqual(settings(text + ' premio: VIP de 2 días ganadores: 1'), expected);
+    }
+    assert.equal(fields('1 día 1,5 horas y 30 minutos').ms, 26 * 3600000);
+    for (const text of ['1 hora media','1h -5m','1 hora 30 segundos','hoy 1 hora','1 hora y','menos de 2 minutos','1h30']) {
+        assert.throws(() => fields(text), /90 minutos/);
+    }
+});
+
+test('no se publica un sorteo fallido y vencido aunque siga vigente su borrador', async t => {
+    const h = setup(t);
+    let now = Date.now();
+    t.mock.method(Date,'now',() => now);
+    const ch = h.guild.channels.cache.get('555555555555555555'), send = ch.send;
+    for (const swept of [false, true]) {
+        const id = await h.service.prepare(h.ctx, parsePublication('crea un sorteo en #giveaway premio: VIP minutes: 1 winners: 1'));
+        ch.send = async () => { throw Error('sin conexión'); };
+        await assert.rejects(h.service.handle(h.click('publish',id)), /sin conexión/);
+        ch.send = send;
+        now += 81000;
+        if (swept) await h.service.sweep();
+        assert.equal(h.service.find(id).finished, Number(swept));
+        const retry = h.click('publish',id);
+        let update;
+        retry.message.edit = async data => { update = data; };
+        await h.service.handle(retry);
+        assert.match(retry.replies.at(-1), /terminó.*giveaway/);
+        assert.deepEqual(update.components, []);
+        assert.equal(h.service.drafts.get(id), undefined);
+        assert.equal(h.sends.length, 0);
+        assert.equal(h.service.find(id).message, null);
+    }
+});
+
+test('una decisión guardada o el vencimiento durante la consulta del canal detienen los avisos pendientes', async t => {
+    const h = setup(t);
+    const notice = h.guild.channels.cache.get('666666666666666666'), send = notice.send;
+    const db = h.service.db();
+    for (const status of ['finished','result','deadline']) {
+        const id = await h.service.prepare(h.ctx,parsePublication(sentence));
+        notice.send = async () => { throw Error('pendiente'); };
+        await h.service.handle(h.click('publish',id));
+        notice.send = send;
+        const fetch = h.guild.channels.fetch;
+        if (status === 'finished') db.prepare('UPDATE draws SET finished=1 WHERE id=?').run(id);
+        if (status === 'result') db.prepare("UPDATE draws SET result='[]' WHERE id=?").run(id);
+        if (status === 'deadline') h.guild.channels.fetch = async channelId => {
+            if (channelId === notice.id) db.prepare('UPDATE draws SET ends=1 WHERE id=?').run(id);
+            return fetch(channelId);
+        };
+        await h.service.sweep();
+        const retry = h.click('publish',id);
+        await h.service.handle(retry);
+        assert.match(retry.replies.at(-1), /terminó/);
+        assert.equal(h.service.find(id).announced, 0);
+        assert.equal(h.sends.some(s => s.channel === notice.id), false);
+        h.guild.channels.fetch = fetch;
+    }
+});

@@ -112,6 +112,8 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
         let ready = false;
         let attempts = 0;
         let recording;
+        let clearing = false;
+        let clearedInput = false;
         let sourceSpeaking = false;
         let waitingForInputEnd = false;
         let active;
@@ -119,6 +121,7 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
         let truncating;
         let idleTimer;
         const cancellationIds = new Set();
+        const discarded = new Set();
         const committed = new Set();
         const items = new Set();
         const queue = [];
@@ -165,7 +168,7 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
         }
 
         function append(pcm, silence = false) {
-            if (state !== 'ready' || !Buffer.isBuffer(pcm) || !pcm.length || pcm.length % 2 || pcm.length > CHUNK_BYTES) return false;
+            if (state !== 'ready' || clearing || !Buffer.isBuffer(pcm) || !pcm.length || pcm.length % 2 || pcm.length > CHUNK_BYTES) return false;
             if (!silence && waitingForInputEnd) return false;
             if (!recording) {
                 if (silence || attempts === maxTurns) return false;
@@ -202,6 +205,17 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
                 pump();
             }
             return padded;
+        }
+
+        function discardUnconfirmed() {
+            if (state !== 'ready' || clearing || !recording || sourceSpeaking || active || playback || queue.length || truncating) return false;
+            // No usage report exists for this upload. Keep its reservation held and
+            // wait for the server to clear this participant's buffer before reusing it.
+            clearing = true;
+            recording = undefined;
+            waitingForInputEnd = false;
+            send({ type: 'input_audio_buffer.clear' });
+            return true;
         }
 
         function pump() {
@@ -271,11 +285,27 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
                 ready = true;
                 clearTimeout(handshakeTimer);
                 refreshIdle();
-                resolve({ append, endUtterance, playbackComplete, close: () => close() });
+                resolve({ append, endUtterance, discardUnconfirmed, get clearing() { return clearing; }, playbackComplete, close: () => close() });
                 return report('ready');
             }
             if (state !== 'ready') return;
-            if (event.type === 'input_audio_buffer.speech_started') return interrupt();
+            if (event.type === 'input_audio_buffer.cleared') {
+                if (clearing) clearedInput = true;
+                clearing = false;
+                return;
+            }
+            if (event.type === 'input_audio_buffer.speech_started' || event.type === 'input_audio_buffer.speech_stopped') {
+                if (discarded.has(event.item_id)) return;
+                if (clearing || (!recording && event.type === 'input_audio_buffer.speech_started')) {
+                    if (typeof event.item_id === 'string') remember(discarded, event.item_id);
+                    return;
+                }
+            }
+            if (event.type === 'input_audio_buffer.speech_started') {
+                if (committed.has(event.item_id)) return;
+                recording.itemId = event.item_id;
+                return interrupt();
+            }
             if (event.type === 'input_audio_buffer.speech_stopped') {
                 sourceSpeaking = false;
                 refreshIdle();
@@ -283,14 +313,20 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
             }
             if (event.type === 'input_audio_buffer.committed') {
                 if (committed.has(event.item_id)) return;
+                // A late commit already entered the conversation. Retire only this
+                // context instead of attaching it to a future recording/reservation.
+                if (clearing || discarded.has(event.item_id) || (clearedInput && recording?.itemId !== event.item_id)) return close('VOICE_DIALOGUE_LATE_INPUT');
                 if (!recording || typeof event.item_id !== 'string') return close('VOICE_DIALOGUE_UNRESERVED_INPUT');
                 remember(committed, event.item_id);
+                clearedInput = false;
                 queue.push({ itemId: event.item_id, reservation: recording.reservation });
                 recording = undefined;
                 refreshIdle();
                 return pump();
             }
             if (['conversation.item.added', 'conversation.item.done', 'conversation.item.created'].includes(event.type) && event.item?.role === 'user') {
+                if (!committed.has(event.item.id) && (clearing || discarded.has(event.item.id) ||
+                    (clearedInput && recording?.itemId !== event.item.id))) return close('VOICE_DIALOGUE_LATE_INPUT');
                 if (typeof event.item.id !== 'string' || (!items.has(event.item.id) && items.size === maxTurns)) return close('VOICE_DIALOGUE_UNEXPECTED_ITEM');
                 remember(items, event.item.id);
                 return pump();

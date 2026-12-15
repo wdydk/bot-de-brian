@@ -142,10 +142,53 @@ test('guardar diseño no publica; tickets personalizables no cambian los de otro
  await bot.commands.get('ticketoption').handler(h.ctx,['add','alianzas','Alianzas','🤝','¿Qué comunidad representas?']);
  assert.equal(bot.tickets.options(bot.store.guild(A)).length,5);assert.equal(bot.tickets.options(bot.store.guild(B)).length,4);
  let modal;bot.store.guild(A).ticketStyle='buttons';assert.equal(bot.tickets.menu(bot.store.guild(A)).components.length,5);
- await bot.tickets.handle({customId:'tm:ticket:open:alianzas',guild:h.guild,guildId:A,isStringSelectMenu:()=>false,isButton:()=>true,showModal:async m=>{modal=m.toJSON();}});
- assert.equal(modal.title,'Alianzas');assert.equal(modal.components[0].components[0].label,'¿Qué comunidad representas?');
  bot.store.guild(A).ticketTemplate='{embed}$v{title: Soporte de {guild.name}}$v{embed}$v{description: Tus preguntas aquí}';
  await bot.tickets.panel(h.channel,h.member);assert.equal(h.sent[0].embeds.length,2);assert.equal(h.sent[0].components[0].components.length,5);
+ await bot.tickets.handle({customId:'tm:ticket:open:alianzas',guild:h.guild,guildId:A,channelId:h.channel.id,message:{id:bot.store.guild(A).ticketPanelMessage},isStringSelectMenu:()=>false,isButton:()=>true,showModal:async m=>{modal=m.toJSON();}});
+ assert.equal(modal.title,'Alianzas');assert.equal(modal.components[0].components[0].label,'¿Qué comunidad representas?');
+});
+test('ticketoption valida el emoji antes de guardar y genera menús y botones válidos',async t=>{
+ const bot=app(t),h=context(),cfg=bot.store.guild(A);
+ const add=emoji=>bot.commands.get('ticketoption').handler(h.ctx,['add','alianzas','Alianzas',emoji,'¿Qué comunidad representas?']);
+ const id='888888888888888888',role='777777777777777777';
+ const custom={id,name:'alianza',animated:true,available:true};
+ h.guild.members.me={roles:{cache:new Collection()}};
+ h.guild.emojis={fetch:async(key,options)=>{
+  if(key!==id||options.force!==true)throw new Error('unavailable');
+  return custom;
+ }};
+ const initial=cfg.ticketOptions;
+ for(const invalid of ['prueba','🎉🎉',':smile:','<:hola:123>','<:hola:123456789012345678>']){
+  await assert.rejects(add(invalid),/emoji/);
+ }
+ custom.available=false;
+ await assert.rejects(add('<:hola:'+id+'>'),/disponible/);
+ custom.available=true;
+ custom.roles={cache:new Collection([[role,{}]])};
+ await assert.rejects(add(id),/disponible/);
+ assert.equal(cfg.ticketOptions,initial);
+ assert.equal(h.replies.length,0);
+ h.guild.members.me.roles.cache.set(role,{});
+ for(const style of ['menu','buttons']){
+  cfg.ticketStyle=style;
+  const rendered=()=>{
+   const row=bot.tickets.menu(cfg).components;
+   return (style==='menu'?row[0].options:row).at(-1).emoji;
+  };
+  await add('<:anterior:'+id+'>');
+  assert.equal(rendered().name,custom.name);
+  assert.equal(rendered().id,id);
+  assert.equal(rendered().animated,true);
+  await add('👩🏽‍💻');
+  assert.equal(rendered().name,'👩🏽‍💻');
+  await assert.rejects(add('prueba'),/emoji/);
+  assert.equal(rendered().name,'👩🏽‍💻');
+  await add('-');
+  assert.equal(rendered(),undefined);
+ }
+ h.guild.client={application:{emojis:{fetch:async key=>({id:key,name:'tm_apoyo',available:true})}}};
+ await add('<:apoyo:123456789012345678>');
+ assert.equal(cfg.ticketOptions.at(-1).emoji,'<:tm_apoyo:123456789012345678>');
 });
 test('IA de diseño no usa historial de chat ni ejecuta herramientas',async()=>{
  let call;const ai=new Assistant({generate:async x=>{call=x;return {text:'{embed}$v{description: En directo}'};}});

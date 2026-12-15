@@ -1320,3 +1320,20 @@ test('custom XP designer stores exact thresholds, preserves defaults and grants 
  assert.equal(h.normal.roles.cache.has(role2.id),false);
  assert.equal(new Store(h.dir).guild(h.guild.id).levelRoles['xp:250'],role.id);
 });
+
+test('aiconfig y setup actualizan la tarjeta y la IA apagada deja en silencio el ticket',async t=>{
+    const h=harness(t), states=[];
+    h.store.data.tickets[h.channel.id]={guildId:ids.guild,ownerId:ids.member,aiActive:true,messageId:'m',label:'Ayuda',summary:'Ayuda'};
+    h.guild.channels={fetch:async()=>h.channel};
+    h.channel.messages={fetch:async()=>({edit:async payload=>states.push(payload.components[0].toJSON().components[1].label)})};
+    await h.send(h.owner,'>aiconfig off');
+    await h.app.tickets.serial.run('ai:'+ids.guild,async()=>{});
+    assert.deepEqual(states,['IA desactivada en el servidor']);
+    assert.equal(await h.send(h.normal,'Ayuda, quiero hablar con soporte'),'');
+    assert.equal(h.questions.length,0);
+    const home=(await pressSetup(h,h.owner,null)).payload;
+    const page=(await pressSetup(h,h.owner,setupControl(home,'Elige una función'),['assistant'])).payload;
+    await pressSetup(h,h.owner,setupControl(page,'Activar IA'));
+    await h.app.tickets.serial.run('ai:'+ids.guild,async()=>{});
+    assert.deepEqual(states,['IA desactivada en el servidor','IA activa']);
+});

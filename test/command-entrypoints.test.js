@@ -175,7 +175,7 @@ function fixture(t) {
     async function nativeCall(name,values={},who=OWNER,sub=null,group=null,board=null,extra={}){
         now+=45000;replies.length=0;
         const actor=members.get(who);
-        const opts={get:k=>values[k]===undefined?null:{value:values[k]},getString:k=>values[k]??null,getInteger:k=>values[k]??null,getUser:k=>members.get(values[k])?.user,getSubcommand:()=>sub,getSubcommandGroup:()=>group};
+        const opts={getAttachment:k=>values[k]??null,get:k=>values[k]===undefined?null:{value:values[k]},getString:k=>values[k]??null,getInteger:k=>values[k]??null,getUser:k=>members.get(values[k])?.user,getSubcommand:()=>sub,getSubcommandGroup:()=>group};
         const interaction={guild,guildId:G,channel:text,channelId:CHANNEL,user:actor.user,member:actor,commandName:name,options:opts,
             customId:board?'tm:tsbtournament:'+store.guild(G).tsbTournament.id:undefined,message:board?messages.get(board):undefined,
             isButton:()=>Boolean(board),isChatInputCommand:()=>!board,reply:send,editReply:send,followUp:send,
@@ -463,11 +463,14 @@ for(const surface of ['prefix','slash']){
                 if(name==='lockdownall')assert.ok(out.some(p=>p.content?.includes('avisos: OK')));
                 if(name==='marry'){
                     const invitation=out.find(p=>p.components?.length);
-                    values.socialreply=['aceptar '+invitation.components[0].components[0].custom_id.split(':')[3]];
+                    const id=invitation.content.match(/ID de solicitud: `([a-f0-9-]+)`/)[1];
+                    assert.ok(invitation.content.includes('/socialreply accion:aceptar id:'+id));
+                    values.socialreply=['aceptar '+id];
                 }
                 if(name==='adopt'){
                     const invitation=out.find(p=>p.components?.length);
-                    const id=invitation.components[0].components[0].custom_id.split(':')[3];
+                    const id=invitation.content.match(/ID de solicitud: `([a-f0-9-]+)`/)[1];
+                    assert.ok(invitation.content.includes('/socialreply accion:rechazar id:'+id));
                     await invoke('prefix','socialreply',app.commands.get('socialreply'),['aceptar '+id],undefined,CHILD);
                 }
                 if(name==='reactionrole'){
@@ -608,6 +611,74 @@ test('native slash configuration saves role, text and action fields, and blocks 
  out=await nativeCall('color',{valor:'#a2d67c'});assert.equal(out.at(-1).embeds[0].description,'#A2D67C');
  await nativeCall('autorole',{estado:'off'});assert.equal(store.guild(G).autorole,null);
 });
+test('/ask completa solicitudes vacías o pausadas sin responder a mensajes pasivos del ticket', async t => {
+    const {app,store,nativeCall,invoke}=fixture(t);
+    const ticket=store.data.tickets[CHANNEL]={guildId:G,ownerId:OWNER,aiActive:true,category:'soporte'};
+    for (const pregunta of [undefined,'   ']) {
+        const result=await nativeCall('ask',{pregunta});
+        assert.equal(result.length,1);
+        assert.match(result[0].content,/pregunta o adjunta/);
+    }
+    ticket.aiActive=false;
+    for (const who of [OWNER,OTHER]) {
+        const out=await nativeCall('ask',{pregunta:'¿Qué tal?'},who);
+        assert.equal(out.length,1);
+        assert.match(out[0].content,/pausado la IA/);
+    }
+    const prefix=await invoke('prefix','ask',app.commands.get('ask'),['Hola']);
+    assert.match(prefix[0].content,/pausado la IA/);
+    assert.deepEqual(await invoke('bare','ask',null,[],'¿Qué tal?'),[]);
+    assert.equal(ticket.aiActive,false);
+});
+
+test('/autoreact entrega toda la lista sin exceder el límite ni activar menciones', async t => {
+    const {store,nativeCall}=fixture(t),cfg=store.guild(G);
+    const read=async()=> (await nativeCall('autoreact',{accion:'list'}))[0];
+    assert.match((await read()).content,/Sin reacciones/);
+    cfg.reactions=[{trigger:'@everyone',emoji:'🎉'}];
+    const single=await read();
+    assert.equal(single.content,'@everyone → 🎉');
+    assert.deepEqual(single.allowedMentions.parse,[]);
+    cfg.reactions=Array.from({length:25},(_,n)=>({trigger:String(n).padStart(80,'ñ'),emoji:'🎉'}));
+    const reply=await read();
+    assert.ok(reply.content.length<=2000);
+    assert.equal(reply.files[0].name,'reacciones.txt');
+    assert.equal(Buffer.from(reply.files[0].attachment.data).toString(),cfg.reactions.map(r=>r.trigger+' → '+r.emoji).join('\n'));
+});
+
+test('los comandos personalizados reservan rutas y permiten renombrar respuestas y acciones anteriores', async t => {
+    const {app,store,nativeCall,invoke}=fixture(t),cfg=store.guild(G);
+    for (const nombre of ['tsb','PROFILE','phase','bri','kill','filtros','ticketextra','design','ping','ayuda','constructor']) {
+        await nativeCall('responder',{accion:'add',nombre,respuesta:'Hola'});
+        await nativeCall('customcmd',{accion:'timeout',nombre,minutos:10});
+        assert.equal(Object.hasOwn(cfg.custom,nombre.toLowerCase()),false);
+        assert.equal(Object.hasOwn(cfg.customActions,nombre.toLowerCase()),false);
+    }
+    cfg.custom.bri='Anterior';
+    cfg.customActions.tsb={type:'timeout',minutes:7};
+    await nativeCall('responder',{accion:'add',nombre:'mi_saludo',respuesta:'Mi respuesta'});
+    const mover=(nombre,nuevo_nombre,who=OWNER)=>nativeCall('customcmd',{accion:'rename',nombre,nuevo_nombre},who);
+    await mover('bri','mi_saludo');
+    await mover('bri','redes',OTHER);
+    await mover('bri','ping');
+    assert.equal(cfg.custom.bri,'Anterior');
+    assert.equal(cfg.custom.mi_saludo,'Mi respuesta');
+    assert.equal(cfg.custom.redes,undefined);
+    await mover('bri','otro_saludo');
+    await invoke('prefix','customcmd',app.commands.get('customcmd'),['rename','tsb','sancion']);
+    const saved=new Store(store.directory).guild(G);
+    assert.deepEqual(saved.custom,{mi_saludo:'Mi respuesta',otro_saludo:'Anterior'});
+    assert.deepEqual(saved.customActions,{sancion:{type:'timeout',minutes:7}});
+    const guild=app.client.guilds.cache.get(G);
+    const ctx={user:{id:OWNER},guild,member:await guild.members.fetch(OWNER),channel:guild.channels.cache.get(CHANNEL)};
+    const catalog=require('../src/command-catalog').catalog({ctx,cfg,definitions:app.definitions,slashDefinitions:app.slashDefinitions(),canShow:()=>true,canConfigure:()=>true,isAdmin:()=>true});
+    assert.equal(catalog.prefix.get('mi_saludo').usage,'>mi_saludo');
+    assert.equal((await invoke('prefix','otro_saludo',null,[]))[0].content,'Anterior');
+    cfg.custom.kill='Antigua';
+    await nativeCall('responder',{accion:'remove',nombre:'kill'});
+    assert.equal(cfg.custom.kill,undefined);
+});
+
 test('los campos de texto slash conservan las palabras reservadas sin ejecutar acciones destructivas', async t => {
     const {store,nativeCall}=fixture(t);
     const cfg=store.guild(G);

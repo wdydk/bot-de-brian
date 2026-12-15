@@ -11,6 +11,7 @@ const { Birthdays } = require('../src/birthdays');
 const { communitySetup } = require('../src/community-setup');
 const { MusicCatalog } = require('../src/music-catalog');
 const { Roblox } = require('../src/roblox-integration');
+const { chrome, launchBrowser } = require('./browser');
 const A = '11111111111111111', B = '22222222222222222', U = '33333333333333333';
 async function harness(t, {legacyLocal=false, ownerDashboardId, ownerControl, spotifyRequest, robloxRequest}={}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'timmy-web-'));
@@ -68,7 +69,7 @@ async function harness(t, {legacyLocal=false, ownerDashboardId, ownerControl, sp
         assert.notEqual(auth, cookie);
         return { cookie: auth, state, anonymous: cookie, finish };
     }
-    return { web, store, controls, client, request, login, rewards, linked, catalog, roblox, musicCalls };
+    return { web, store, controls, client, request, login, rewards, linked, catalog, roblox, musicCalls, ai };
 }
 test('URL pública rechaza protocolos inseguros, rutas y credenciales en producción', () => {
     for (const url of ['http://localhost:8080', 'https://user:password@example.com', 'https://example.com/path', 'javascript:alert(1)']) assert.equal(publicOrigin({ WEB_BASE_URL: url, NODE_ENV: 'production' }), '');
@@ -285,17 +286,96 @@ test('Roblox mantiene una vinculación pendiente si el estado no coincide y comp
         assert.fail('Ruta Roblox inesperada');
     } });
     const { cookie } = await h.login();
+    const formPolicy=async route=>(await h.request(route,cookie)).headers.get('content-security-policy').match(/form-action ([^;]+)/)[1];
+    assert.equal(await formPolicy('/roblox'),"'self' https://apis.roblox.com");
+    assert.equal(await formPolicy('/musica/spotify'),"'self' https://accounts.spotify.com");
+    assert.equal(await formPolicy('/instalar'),"'self' https://discord.com");
+    assert.equal(await formPolicy('/privacy'),"'self'");
     const csrf = (await (await h.request('/panel/sesion', cookie)).json()).csrf;
     const authorization = await h.request('/roblox', cookie, { method: 'POST', headers: { Origin: 'https://timmy.example' }, body: new URLSearchParams({ csrf }) });
     assert.equal(authorization.status, 303);
+    assert.equal(new URL(authorization.headers.get('location')).origin,'https://apis.roblox.com');
     const state = new URL(authorization.headers.get('location')).searchParams.get('state');
     assert.equal((await h.request('/roblox/callback?code=mock&state=incorrecto', cookie)).status, 403);
     assert.deepEqual(paths, []);
     const callback = '/roblox/callback?code=mock&state=' + state;
     assert.equal((await h.request(callback, cookie)).status, 303);
     assert.equal(h.roblox.linked(U).roblox, '1234');
+    assert.equal(await formPolicy('/roblox'),"'self'");
     assert.equal((await h.request(callback, cookie)).status, 403);
     assert.deepEqual(paths, ['/oauth/v1/token', '/oauth/v1/userinfo', '/oauth/v1/token/revoke']);
+});
+
+test('Chromium mantiene el contraste del editor y permite la redirección OAuth de Roblox', {skip:!chrome,timeout:45000},async t=>{
+    const h=await harness(t,{robloxRequest:async()=>assert.fail('No se debe contactar a Roblox')});
+    const {cookie}=await h.login(),origin='https://timmy.example';
+    const {send,evaluate,sessionId}=await launchBrowser(t,async request=>{
+        const url=new URL(request.url);
+        // Intercept even the cross-origin redirect. No OAuth traffic leaves the test.
+        if(url.origin==='https://apis.roblox.com'&&url.pathname==='/oauth/v1/authorize')
+            return new Response('OAuth simulado',{headers:{'Content-Type':'text/plain'}});
+        if(url.origin!==origin) return new Response(null,{status:404});
+        return h.request(url.pathname+url.search,cookie,{method:request.method,body:request.postData,headers:{Origin:origin}});
+    });
+    async function waitFor(expression) {
+        for(let i=0;i<200;i++){
+            if(await evaluate('document.readyState==="complete" && ('+expression+')')) return;
+            await new Promise(resolve=>setTimeout(resolve,50));
+        }
+        assert.fail('Chrome no llegó al estado esperado '+expression);
+    }
+    function luminance(rgb) {
+        const values=rgb.match(/\d+/g).slice(0,3).map(Number).map(v=>v/255)
+            .map(v=>v<=0.04045?v/12.92:((v+0.055)/1.055)**2.4);
+        return values[0]*0.2126+values[1]*0.7152+values[2]*0.0722;
+    }
+    await send('Page.navigate',{url:origin+'/servers/'+A+'/panel?seccion=welcome'},sessionId);
+    await waitFor('!!document.querySelector("[name=plain]")');
+    for(const personal of ['dark','light']) for(const panel of ['dark','light']){
+        const colors=await evaluate(`(()=>{
+            document.documentElement.dataset.theme='${personal}';
+            document.querySelector('.control-layout').dataset.panelTheme='${panel}';
+            return ['plain','channel','plainImage'].map(name=>{
+                const style=getComputedStyle(document.querySelector('[name='+name+']'));
+                return [style.colorScheme,style.color,style.backgroundColor];
+            });
+        })()`);
+        for(const [scheme,fg,bg] of colors){
+            assert.equal(scheme,panel);
+            const a=luminance(fg),b=luminance(bg);
+            assert.ok((Math.max(a,b)+0.05)/(Math.min(a,b)+0.05)>=4.5,personal+' / '+panel+' '+fg+' '+bg);
+        }
+    }
+    await send('Page.navigate',{url:origin+'/roblox'},sessionId);
+    await waitFor(`!!document.querySelector('form[action="/roblox"] button')`);
+    await evaluate(`document.querySelector('form[action="/roblox"] button').click()`);
+    await waitFor('location.origin==="https://apis.roblox.com" && document.body.innerText.includes("OAuth simulado")');
+});
+
+test('guardar el texto con botones conserva todos sus enlaces en cada editor de mensajes',async t=>{
+    const h=await harness(t),{cookie}=await h.login(),guild=h.client.guilds.cache.get(A),cfg=h.store.guild(A);
+    const {parseTemplate}=require('../src/templates');
+    const channel={id:'55555555555555555',name:'avisos',type:0,permissionsFor:()=>new PermissionsBitField([P.Administrator])};
+    guild.channels={cache:new Map([[channel.id,channel]]),fetch:async()=>channel};
+    guild.members.fetch=async()=>({id:U,user:{id:U,username:'Alex'},guild,permissions:new PermissionsBitField([P.Administrator])});
+    const text='{message: ¡Hola {user.name}!}$v{button: Leer las reglas && https://example.org/reglas && 📜}$v{button: Guía && https://example.org/guia}';
+    const route='/servers/'+A+'/panel';
+    for(const section of ['welcome','goodbye','levels','boosts']){
+        const greeting=section==='welcome'||section==='goodbye';
+        if(greeting) cfg[section]={channelId:channel.id,text};
+        else cfg[section].template=text;
+        const html=await (await h.request(route+'?seccion='+section,cookie)).text();
+        const token=k=>html.match(new RegExp('name="'+k+'" value="([^"]+)"'))[1];
+        const format=html.match(/<select name="format">(.*?)<\/select>/)[1].match(/value="(\w+)" selected/)[1];
+        assert.equal(format,'raw',section);
+        const raw=html.match(/name="raw"[^>]*>([^<]*)<\/textarea>/)[1].replaceAll('&amp;','&');
+        const body=new URLSearchParams({csrf:token('csrf'),section,revision:token('revision'),channel:channel.id,format,raw});
+        if(greeting) body.set('original',token('original'));
+        const result=await h.request(route,cookie,{method:'POST',headers:{Origin:'https://timmy.example'},body});
+        assert.equal(result.status,303,section);
+        const saved=greeting?cfg[section].text:cfg[section].template;
+        assert.deepEqual(parseTemplate(saved),parseTemplate(text),section);
+    }
 });
 
 test('el editor visual conserva campos adicionales, actualiza la plantilla real y rechaza sobrescribir otra versión',async t=>{
@@ -704,6 +784,23 @@ test('default remote mode hides uploads and rejects legacy upload requests even 
 });
 
 
+test('integraciones identifica el proveedor activo y el soporte local sin mostrar credenciales',async t=>{
+    const h=await harness(t),{cookie}=await h.login();
+    const panel=async()=> (await (await h.request('/servers/'+A+'/panel?seccion=integrations',cookie)).text())
+        .split('<h2>Traductor y soporte IA</h2>')[1].split('</section>')[0];
+    Object.assign(h.ai,{available:true,provider:'openai',key:'secret-test-key'});
+    const openai=await panel();
+    assert.match(openai,/envía el texto a OpenAI/);
+    assert.match(openai,/catálogo local de comandos/);
+    assert.doesNotMatch(openai,/Gemini|secret-test-key/);
+    h.ai.provider='gemini';
+    assert.match(await panel(),/envía el texto a Google Gemini/);
+    h.ai.available=false;
+    assert.match(await panel(),/No hay un proveedor/);
+    h.store.guild(A).ai=false;
+    assert.match(await panel(),/IA está desactivada/);
+});
+
 test('legal pages are bilingual, public and linked without exposing private server data',async t=>{
  const h=await harness(t);
  for(const [route,heading] of [['/terms','Terms of Service'],['/privacy','Privacy Policy']]){
@@ -715,6 +812,10 @@ test('legal pages are bilingual, public and linked without exposing private serv
  }
  const privacy=await (await h.request('/privacy')).text();
  for(const term of ['Supabase','OpenAI','Gemini','deletion','transcripts','backups'])assert.ok(privacy.includes(term));
+ for(const lang of ['en','es']){
+  const article=privacy.split('<article lang="'+lang+'"')[1].split('</article>')[0];
+  for(const term of ['/translate','/support','local','TikTok','HTTP 403','URL','Apify'])assert.ok(article.includes(term),lang+' '+term);
+ }
  const home=await (await h.request('/')).text();
  assert.ok(home.includes('href="/terms"'));assert.ok(home.includes('href="/privacy"'));
 });
@@ -777,4 +878,18 @@ test('owner inventory remains private and readable if official invite verificati
  assert.match(page,/No se pudo comprobar la protección oficial/);assert.doesNotMatch(page,/value="prepare-leave"/);
  const csrf=page.match(/name="csrf" value="([^"]+)"/)[1];
  const res=await h.request('/owner',cookie,{method:'POST',headers:{Origin:'https://timmy.example'},body:new URLSearchParams({csrf,action:'prepare-leave',guild:A})});assert.equal(res.status,500);
+});
+
+test('TSB muestra el puesto reservado cuando se pierde el vínculo, sin publicar el perfil',async t=>{
+    const h=await harness(t,{robloxRequest:async()=>assert.fail('consulta externa inesperada')});
+    const {cookie}=await h.login();
+    const guild=h.client.guilds.cache.get(A);
+    guild.channels={fetch:async()=>({permissionsFor:()=>new PermissionsBitField(P.ViewChannel)})};
+    h.store.patchGuild(A,{tsb:{enabled:true,channelId:'top',players:{[U]:{position:1,roblox:'42',username:'PerfilRetirado'}}}});
+    const res=await h.request('/servers/'+A+'/tsb',cookie);
+    assert.equal(res.status,200);
+    const body=await res.text();
+    assert.match(body,/#1<\/td><td colspan="5">Reservado · vínculo pendiente/);
+    assert.match(body,/#2<\/td><td colspan="5">Vacante/);
+    assert.doesNotMatch(body,/PerfilRetirado/);
 });

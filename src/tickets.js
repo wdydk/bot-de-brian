@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const files = require('node:fs/promises');
+const { createHash } = require('node:crypto');
 const path = require('node:path');
 const {
     EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder,
@@ -23,9 +24,30 @@ const panelSources = {
 };
 const validTheme = value => ticketThemes.some(theme => theme.value === value) ? value : 'clasico';
 
-function openingEmbed(ticket) {
-    const {label, summary, aiActive, claimedBy, createdAt} = ticket;
-    const state = aiActive ? 'IA activa' : 'IA pausada';
+function formId(cfg, option) {
+    // The same Discord message can be edited to point at a different team or question.
+    const version = createHash('sha256').update(JSON.stringify([
+        cfg.ticketPanelChannel, cfg.ticketPanelMessage, cfg.ticketCategory, cfg.supportRole, option.label, option.question
+    ])).digest('hex').slice(0, 24);
+    return `tm:ticket:form:${option.key}:${version}`;
+}
+
+function checkPanel(i, cfg, option) {
+    if (!option || !cfg.ticketPanelChannel || !cfg.ticketPanelMessage || i.channelId !== cfg.ticketPanelChannel ||
+        (i.customId.startsWith('tm:ticket:form:') ? i.customId !== formId(cfg, option) || (i.message && i.message.id !== cfg.ticketPanelMessage)
+            : i.message?.id !== cfg.ticketPanelMessage)) {
+        throw new UserError('Este panel o formulario ya no está vigente. Usa /ticket para abrir el panel actual.');
+    }
+}
+
+function aiState(ticket, cfg) {
+    if (!cfg.ai) return 'IA desactivada en el servidor';
+    return ticket.aiActive ? 'IA activa' : 'IA pausada';
+}
+
+function openingEmbed(ticket, cfg) {
+    const {label, summary, claimedBy, createdAt} = ticket;
+    const state = aiState(ticket, cfg);
     const info = summary || '—';
     const embed = new EmbedBuilder();
     if (ticket.openingTheme === 'guiado') {
@@ -41,7 +63,7 @@ function openingEmbed(ticket) {
         return embed.setColor(0x459fd7).setTitle(cut(label,256)).setDescription(info)
             .setFooter({text:claimedBy ? `${state} · En atención` : state});
     }
-    const guidance = aiActive ? 'Escribe tu consulta. La IA está activa; el staff puede pausarla.' : 'La IA está pausada. El equipo seguirá la conversación en este canal.';
+    const guidance = cfg.ai && ticket.aiActive ? 'Escribe tu consulta. La IA está activa y el staff puede pausarla.' : state + '. El equipo seguirá la conversación en este canal.';
     return embed.setColor(0x7c83ff).setTitle(cut(label,256)).setDescription(info).setFooter({text:guidance});
 }
 
@@ -116,7 +138,7 @@ class Tickets {
     preview(member,cfg,{target='panel',panelTheme=cfg.ticketPanelTheme,openingTheme=cfg.ticketOpeningTheme}={}) {
         if (target === 'opening') {
             const sample = {label:'Dudas / soporte',summary:'Necesito ayuda para encontrar las reglas de la comunidad.',aiActive:true,createdAt:Date.now(),openingTheme:validTheme(openingTheme)};
-            return {content:null,embeds:[openingEmbed(sample)],components:[disableTicketControls(this.row(sample).toJSON())],allowedMentions:{parse:[]}};
+            return {content:null,embeds:[openingEmbed(sample,cfg)],components:[disableTicketControls(this.row(sample,cfg).toJSON())],allowedMentions:{parse:[]}};
         }
         const payload = this.panelPayload(member,{...cfg,ticketPanelTheme:panelTheme});
         return {...payload,content:payload.content || null,components:payload.components.map(disableTicketControls)};
@@ -147,21 +169,48 @@ class Tickets {
             return panel;
         });
     }
-    row(ticket) {
+    row(ticket, cfg = this.store.guild(ticket.guildId)) {
         return new ActionRowBuilder().addComponents(
             new ButtonBuilder().setCustomId('tm:ticket:claim').setLabel('Atender').setStyle(ButtonStyle.Primary),
-            new ButtonBuilder().setCustomId('tm:ticket:ai').setLabel(ticket.aiActive ? 'IA activa' : 'IA pausada').setStyle(ButtonStyle.Secondary),
+            new ButtonBuilder().setCustomId('tm:ticket:ai').setLabel(aiState(ticket,cfg)).setDisabled(!cfg.ai).setStyle(ButtonStyle.Secondary),
             new ButtonBuilder().setCustomId('tm:ticket:transcript').setLabel('Transcripción').setStyle(ButtonStyle.Secondary),
             new ButtonBuilder().setCustomId('tm:ticket:close').setLabel('Cerrar').setStyle(ButtonStyle.Danger)
         );
     }
-    transcriptHeader(channel) {
+    updateCard(channel, ticket) {
+        return this.serial.run('card:' + channel.id, async () => {
+            const first = await channel.messages.fetch(ticket.messageId);
+            if (!first || this.get(channel.id) !== ticket) return;
+            const cfg = this.store.guild(ticket.guildId);
+            const components = [this.row(ticket,cfg)];
+            if (ticket.competitive && ticket.category === 'tsb-challenge' && !ticket.invitedAt) {
+                components.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:tsbticket:invite').setLabel('Añadir rival').setStyle(ButtonStyle.Primary)));
+            }
+            await first.edit({...(!ticket.competitive && ticket.label ? {embeds:[openingEmbed(ticket,cfg)]} : {}),components});
+        });
+    }
+    refreshAI(guild) {
+        // Serialize edits and stop obsolete passes if the setting changes again.
+        const enabled = this.store.guild(guild.id).ai;
+        return this.serial.run('ai:' + guild.id, async () => {
+            for (const [channelId, ticket] of Object.entries(this.store.data.tickets)) {
+                if (this.store.guild(guild.id).ai !== enabled) break;
+                if (ticket.guildId !== guild.id || !ticket.messageId) continue;
+                try {
+                    const channel = await guild.channels.fetch(channelId);
+                    if (channel) await this.updateCard(channel, ticket);
+                } catch (error) { console.warn('[TICKETS · IA]', error.code || error.name); }
+            }
+        });
+    }
+    transcriptHeader(channel, verificationDecision) {
         const summary = this.get(channel.id)?.summary;
         return Buffer.from([
             `Ticket ${channel.id} | ${channel.name}`,
             `Exportado ${new Date().toISOString()}.`,
             'Los enlaces de adjuntos pueden caducar. Guarda las pruebas importantes por separado.',
-            ...(summary ? ['', 'Solicitud original', summary] : []), '', ''
+            ...(summary ? ['', 'Solicitud original', summary] : []),
+            ...(verificationDecision ? ['', verificationDecision] : []), '', ''
         ].join('\n'));
     }
     async transcript(channel) {
@@ -177,7 +226,7 @@ class Tickets {
         }
         return Buffer.concat([header, ...pages.reverse()]);
     }
-    async archiveAndDelete(channel, reason) {
+    async archiveAndDelete(channel, reason, verificationDecision) {
         // Discord returns the newest pages first. Spool them privately so even a
         // long ticket only needs one page in memory while assembling the archive.
         const temp = await files.mkdtemp(path.join(this.directory, '.ticket-'));
@@ -192,7 +241,7 @@ class Tickets {
             if (!latest) throw new UserError('No pude leer el historial. El canal sigue abierto. Revisa los permisos e inténtalo de nuevo.');
             const file = await files.open(staging, 'wx', 0o600);
             try {
-                await file.writeFile(this.transcriptHeader(channel));
+                await file.writeFile(this.transcriptHeader(channel, verificationDecision));
                 while (count > 0) {
                     const source = part(--count);
                     await file.writeFile(await files.readFile(source));
@@ -242,6 +291,10 @@ class Tickets {
                 if(guild.roles.everyone.permissions.has(P.Administrator)||support.managed||support.permissions.has(P.Administrator)||!parent.permissionsFor(me)?.has([P.ViewChannel,P.ManageChannels,P.ManageRoles]))throw new UserError('Los permisos del equipo o categoría cambiaron. Contacta al administrador.');
             }
             require('./delegation').guardSelfAssignable(support.id,cfg);
+            if (!extra && interaction.customId) {
+                const current = this.store.guild(guild.id);
+                checkPanel(interaction,current,this.options(current).find(o=>o.key===category));
+            }
             const summary = extra ? extra.summary : interaction.fields.getTextInputValue('detail');
             const channel = await guild.channels.create({
                 name: `ticket-${interaction.user.username.replace(/[^a-z0-9]/gi, '').slice(0, 12) || 'usuario'}`,
@@ -260,8 +313,8 @@ class Tickets {
             this.store.save();
             const first = await channel.send({ content: `<@${interaction.user.id}> <@&${support.id}>`,
                 allowedMentions: { users: [interaction.user.id], roles: [support.id] },
-                embeds: [openingEmbed(ticket)],
-                components: [this.row(ticket)]
+                embeds: [openingEmbed(ticket,cfg)],
+                components: [this.row(ticket,cfg)]
             });
             ticket.messageId = first.id; this.store.save();
             await interaction.editReply({ content: `🎫 Ticket creado: <#${channel.id}>` });
@@ -276,8 +329,8 @@ class Tickets {
         if ((interaction.isStringSelectMenu() && interaction.customId === 'tm:ticket:open') || (interaction.isButton() && interaction.customId.startsWith('tm:ticket:open:'))) {
             const category = interaction.customId === 'tm:ticket:open' ? interaction.values[0] : interaction.customId.split(':')[3];
             const option=this.options(cfg).find(o=>o.key===category);
-            if (!option) throw new UserError('Categoría no válida. Abre el panel actualizado.');
-            const modal = new ModalBuilder().setCustomId(`tm:ticket:form:${category}`).setTitle(option.label);
+            checkPanel(interaction,cfg,option);
+            const modal = new ModalBuilder().setCustomId(formId(cfg,option)).setTitle(option.label);
             modal.addComponents(new ActionRowBuilder().addComponents(new TextInputBuilder().setCustomId('detail')
                 .setLabel(option.question)
                 .setStyle(TextInputStyle.Paragraph).setMaxLength(1000).setMinLength(5).setRequired(true)));
@@ -285,7 +338,8 @@ class Tickets {
         }
         if (interaction.isModalSubmit()) {
             const category = interaction.customId.split(':')[3];
-            if (!this.options(cfg).some(o=>o.key===category)) throw new UserError('Categoría no válida.');
+            if (!interaction.customId.startsWith('tm:ticket:form:')) throw new UserError('Formulario de ticket no válido.');
+            checkPanel(interaction,cfg,this.options(cfg).find(o=>o.key===category));
             await interaction.deferReply({ flags: MessageFlags.Ephemeral });
             await this.open(interaction, category); return true;
         }
@@ -313,15 +367,13 @@ class Tickets {
             if (action === 'claim') {
                 if (ticket.claimedBy && ticket.claimedBy !== member.id) throw new UserError(`Ya lo atiende <@${ticket.claimedBy}>.`);
                 ticket.claimedBy = member.id; ticket.aiActive = false;
-            } else ticket.aiActive = !ticket.aiActive;
-            this.store.save();
-            const first = await interaction.channel.messages.fetch(ticket.messageId).catch(() => null);
-            if (first) {
-                const components=[this.row(ticket)];
-                if(ticket.competitive&&ticket.category==='tsb-challenge'&&!ticket.invitedAt)components.push(new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:tsbticket:invite').setLabel('Añadir rival').setStyle(ButtonStyle.Primary)));
-                await first.edit({...(!ticket.competitive && ticket.label ? {embeds:[openingEmbed(ticket)]} : {}),components});
+            } else {
+                if (!this.store.guild(interaction.guildId).ai) throw new UserError('La IA está desactivada en este servidor. Un administrador puede activarla en /setup.');
+                ticket.aiActive = !ticket.aiActive;
             }
-            await interaction.editReply({ content: action === 'claim' ? 'Ticket asignado a ti. IA pausada.' : `IA ${ticket.aiActive ? 'activada' : 'pausada'}.` });
+            this.store.save();
+            await this.updateCard(interaction.channel,ticket).catch(error=>console.warn('[TICKETS · IA]', error.code || error.name));
+            await interaction.editReply({ content: (action === 'claim' ? 'Ticket asignado a ti. ' : '') + aiState(ticket,this.store.guild(interaction.guildId)) + '.' });
             if (action === 'claim') await interaction.channel.send(`🙋 <@${member.id}> atenderá tu ticket.`);
         } else if (action === 'confirm') {
             if (interaction.customId.split(':')[3] !== member.id) throw new UserError('Esta confirmación pertenece a otra persona.');

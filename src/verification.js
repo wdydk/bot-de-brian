@@ -16,6 +16,10 @@ const input = (key, label, max) => new TextInputBuilder().setCustomId(key).setLa
     .setStyle(TextInputStyle.Paragraph).setMaxLength(max).setRequired(true);
 const silent = { parse: [], repliedUser: false };
 const hidden = { flags: MessageFlags.Ephemeral };
+const canNotify = (entry, now) => Number.isSafeInteger(entry?.notifyAt) && entry.notifyAt <= now &&
+    ['aprobada', 'denegada'].includes(entry.status);
+const canArchive = (settings, entry, now) => settings.autoClose && entry?.status === 'aprobada' &&
+    Number.isSafeInteger(entry.closeAt) && entry.closeAt <= now;
 
 function verificationPanel(settings, nonce) {
     const card = new EmbedBuilder().setColor(settings.color || '#84B9A6')
@@ -118,21 +122,40 @@ class Verification {
         });
     }
     async archive(guild,channel,reason){
-        await this.tickets.archiveAndDelete(channel,reason);
+        const entry = this.store.guild(guild.id).verificationTickets[channel.id];
+        const decision = entry?.reviewedBy && entry.notice
+            ? 'Verificación de ' + entry.userId + ' · Revisión de ' + entry.reviewedBy + '\n' + entry.notice
+            : undefined;
+        await this.tickets.archiveAndDelete(channel,reason,decision);
         this.record(guild,channel.id,null);
+    }
+    async notify(guild, id, channel, entry, now) {
+        const next = { ...entry };
+        try {
+            const closing = this.store.guild(guild.id).verification.autoClose && Number.isSafeInteger(entry.closeAt);
+            await this.decisionCard(channel, entry, entry.status, entry.notice, {id:entry.reviewedBy}, closing);
+            delete next.notifyAt;
+        } catch (error) {
+            console.warn('[VERIFICACIÓN · AVISO]', error.code || error.name);
+            next.notifyAt = now + (entry.closeAt > now ? 10000 : 300000);
+        }
+        if (this.store.guild(guild.id).verificationTickets[id] === entry) this.record(guild, id, next);
+        return !next.notifyAt;
     }
     async sweep(guild,now=Date.now()){
         const cfg=this.store.guild(guild.id);
-        if(!cfg.verification.enabled||!cfg.verification.autoClose)return;
+        if(!cfg.verification.enabled)return;
         for(const [id,record] of Object.entries(cfg.verificationTickets)){
-            if(record.status!=='aprobada'||!Number.isSafeInteger(record.closeAt)||record.closeAt>now)continue;
+            if(!canNotify(record,now)&&!canArchive(cfg.verification,record,now))continue;
             await this.serial.run(id,async()=>{
                 const fresh=this.store.guild(guild.id),entry=fresh.verificationTickets[id];
-                if(!fresh.verification.enabled||!fresh.verification.autoClose||entry?.status!=='aprobada'||!Number.isSafeInteger(entry.closeAt)||entry.closeAt>now)return;
+                if(!fresh.verification.enabled||(!canNotify(entry,now)&&!canArchive(fresh.verification,entry,now)))return;
                 try{
                     const channel=await guild.channels.fetch(id,{force:true});
                     if(!channel){this.record(guild,id,null);return;}
                     if(channel.guild?.id!==guild.id||channel.type!==ChannelType.GuildText)return;
+                    if(canNotify(entry,now))await this.notify(guild,id,channel,entry,now);
+                    if(!fresh.verification.enabled||!canArchive(fresh.verification,fresh.verificationTickets[id],now))return;
                     await this.archive(guild,channel,'Verificación aprobada · cierre automático');
                     await this.log(guild,'Verificación cerrada automáticamente',{target:entry.userId,detail:'Transcripción privada archivada',channel}).catch(()=>{});
                 }catch(error){
@@ -140,7 +163,9 @@ class Verification {
                     console.warn('[VERIFICACIÓN · CIERRE]',error.code||error.name);
                     // Keep the ticket and retry with a bounded delay if archiving/deletion fails.
                     const current=this.store.guild(guild.id).verificationTickets[id];
-                    if(current?.status==='aprobada')this.record(guild,id,{...current,closeAt:now+300000});
+                    if(current)this.record(guild,id,{...current,
+                        ...(canNotify(current,now)&&{notifyAt:now+300000}),
+                        ...(canArchive(fresh.verification,current,now)&&{closeAt:now+300000})});
                 }
             });
         }
@@ -163,14 +188,15 @@ class Verification {
             .setTitle(status==='aprobada'?'Verificación aprobada':'Verificación denegada')
             .setColor(status==='aprobada'?0x23a559:0xed4245)
             .setDescription('<@'+entry.userId+'> '+notice+'\n\n**Revisado por:** <@'+actor.id+'>')
-            .setFooter({text:autoClose?'Se archivará la transcripción y se cerrará en 30 segundos.':'El equipo puede cerrar y guardar la transcripción.'});
+            .setFooter({text:autoClose?'Se archivará la transcripción antes del cierre automático.':'El equipo puede cerrar y guardar la transcripción.'});
         const fields=original?.embeds?.[0]?.fields;
         if(fields?.length)card.addFields(fields.map(({name,value,inline})=>({name,value,inline:Boolean(inline)})));
         const payload={embeds:[card],components:[row(button('close','Cerrar y guardar transcripción'))],allowedMentions:silent};
         if(original?.edit){
             try{await original.edit(payload);return;}catch(error){console.warn('[VERIFICACIÓN · PANEL]',error.code||error.name);}
         }
-        await channel.send(payload);
+        // Discord may have accepted a fallback message before the response was lost.
+        await channel.send({...payload, nonce:'v'+channel.id, enforceNonce:true});
     }
     async handle(i) {
         if (!i.customId?.startsWith('tm:verify:')) return false;
@@ -239,11 +265,16 @@ class Verification {
             }
             const status = action === 'approve' ? 'aprobada' : 'denegada';
             const autoClose=status==='aprobada'&&cfg.verification.autoClose===true;
-            this.record(i.guild, id, { ...entry, status });
-            await this.decisionCard(i.channel,entry,status,notice,actor,autoClose);
-            if(autoClose)this.record(i.guild,id,{...entry,status,closeAt:Date.now()+30000});
+            // Persist both deadlines with the decision, before any Discord notification.
+            const now = Date.now();
+            const decision = { ...entry, status, reviewedBy:actor.id, notice, notifyAt:now,
+                ...(autoClose && {closeAt:now+30000}) };
+            this.record(i.guild, id, decision);
+            const delivered = await this.notify(i.guild, id, i.channel, decision, now);
             await this.log(i.guild, 'Verificación ' + status, {actor,actorLabel:'Revisado por',target:entry.userId,channel:i.channel});
-            await i.editReply({ content: 'Decisión guardada.' });
+            await i.editReply({ content: 'Decisión guardada.' +
+                (delivered ? '' : ' No pude publicar el aviso. Volveré a intentarlo.') +
+                (autoClose ? ' El cierre automático sigue programado.' : '') });
         });
         return true;
     }

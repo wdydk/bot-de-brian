@@ -5,10 +5,10 @@ const {UserError,ExpiringCache}=require('./core');
 const {avatarData}=require('./score-image');
 const MAX_INPUT=12*1024*1024,MAX_OUTPUT=7*1024*1024,MAX_STICKER=512*1024;
 const effects={normal:'Normal',shake:'Vibración',zoom:'Zoom',rotate:'Rotación',bounce:'Rebote',flash:'Parpadeo suave',reverse:'Reversa'};
-const operations={gif:'Convertir a GIF',mp4:'Convertir a MP4',sticker:'Sticker PNG',compress:'Comprimir',background:'Quitar fondo uniforme',speechbubble:'Globo de diálogo transparente'};
+const operations={gif:'Convertir a GIF (máx. 10 s)',mp4:'Convertir a MP4',sticker:'Sticker PNG',compress:'Comprimir',background:'Quitar fondo uniforme',speechbubble:'Globo de diálogo transparente'};
 const fail=s=>{throw new UserError(s);};
 const choice=(name,description,values,required=false)=>({type:3,name,description,required,choices:Object.entries(values).map(([value,name])=>({name,value}))});
-const options=[{type:11,name:'archivo',description:'Adjunta una imagen o un video',required:true},choice('efecto','Efecto del GIF',effects),{type:4,name:'segundos',description:'Duración máxima (1–10 segundos)',required:false,min_value:1,max_value:10}];
+const options=[{type:11,name:'archivo',description:'Adjunta una imagen o un video',required:true},choice('efecto','Efecto del GIF',effects),{type:4,name:'segundos',description:'Recorta a 1–10 s. Omite para conservar el video al comprimir o convertir a MP4',required:false,min_value:1,max_value:10}];
 const mediaOptions=[choice('accion','Operación multimedia',operations,true),...options.map(o=>({...o})),choice('fondo','Color de fondo uniforme (opcional)',{auto:'Automático',white:'Blanco',black:'Oscuro (#000000)',green:'Verde',blue:'Azul'})];
 function request(text,botId,{addressRequired=true}={}){
  let s=String(text||'').normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
@@ -73,17 +73,28 @@ async function download(attachment,fetcher=globalThis.fetch){
   return Buffer.concat(parts);
  }catch(e){if(e instanceof UserError)throw e;fail('No pude descargar el archivo de Discord.');}
 }
-function run(binary,args,{timeout=18000,limit=128*1024}={}){
+function run(binary,args,{timeout=18000,limit=128*1024,background=false}={}){
  return new Promise((resolve,reject)=>{
   const child=spawn(binary,args,{stdio:['ignore','pipe','pipe'],shell:false,windowsHide:true});
-  let out=[],bytes=0,done=false,failed=false;
+  let out=[],bytes=0,done=false,failure;
   const finish=(err,value)=>{if(done)return;done=true;clearTimeout(timer);err?reject(err):resolve(value);};
-  const abort=()=>{failed=true;child.kill('SIGKILL');};
-  const timer=setTimeout(abort,timeout);
+  const abort=reason=>{failure=reason;child.kill('SIGKILL');};
+  const timer=setTimeout(()=>abort('tiempo'),timeout);
+  const technical=(reason,message)=>{
+   if(background)console.warn('[MEDIA] Quitar fondo:',reason);
+   finish(new UserError(message));
+  };
   child.stderr.resume();
-  child.stdout.on('data',chunk=>{bytes+=chunk.length;if(bytes>limit)abort();else out.push(chunk);});
-  child.on('error',()=>finish(new UserError('El motor multimedia no está disponible.')));
-  child.on('close',code=>code===0&&!failed?finish(null,Buffer.concat(out)):finish(new UserError(failed?'El procesamiento superó el tiempo o los recursos permitidos.':'No pude procesar ese archivo. Comprueba que no esté dañado.')));
+  child.stdout.on('data',chunk=>{bytes+=chunk.length;if(bytes>limit)abort('recursos');else out.push(chunk);});
+  child.on('error',()=>technical('inicio','El motor multimedia no está disponible.'));
+  child.on('close',code=>{
+   if(done)return;
+   if(failure)return technical(failure,failure==='tiempo'?'El procesamiento superó el tiempo permitido.':'El procesamiento superó los recursos permitidos.');
+   if(code===0)return finish(null,Buffer.concat(out));
+   if(background&&code===42)return finish(new UserError('No detecté un fondo uniforme que pueda separar del objeto. Prueba con otro color o imagen.'));
+   if(background)return technical('motor','Falló la herramienta para quitar el fondo. Inténtalo más tarde.');
+   finish(new UserError('No pude procesar ese archivo. Comprueba que no esté dañado.'));
+  });
  });
 }
 const ffmpeg=()=>process.env.FFMPEG_PATH||'ffmpeg';
@@ -103,9 +114,9 @@ function filters(type,req,format,seconds){
  if(format==='sticker')return base+',format=rgba,pad=320:320:(ow-iw)/2:(oh-ih)/2:color=black@0';
  if(format==='webp')return base+',format=rgba';
  const fps=req.action==='compress'?10:12;
- let chain=base;
- if(type.still)chain+=',tpad=stop_mode=clone:stop_duration='+seconds;
- chain+=',fps='+fps+',trim=duration='+seconds+',setpts=PTS-STARTPTS';
+ // For videos discard excess frames before resizing. Still images need padding first.
+ let chain=type.still?base+',tpad=stop_mode=clone:stop_duration='+seconds+',fps='+fps:'fps='+fps+','+base;
+ chain+=',trim=duration='+seconds+',setpts=PTS-STARTPTS';
  if(req.effect==='zoom')chain+=',pad='+size+':'+size+':(ow-iw)/2:(oh-ih)/2,zoompan=z=\'1.05+0.12*(1-cos(2*PI*on/'+(seconds*fps)+'))\':x=\'iw/2-iw/zoom/2\':y=\'ih/2-ih/zoom/2\':d=1:s='+size+'x'+size+':fps='+fps;
  if(req.effect==='rotate')chain+=',pad='+size+':'+size+':(ow-iw)/2:(oh-ih)/2,rotate=2*PI*t/'+seconds+':ow=iw:oh=ih:c=black';
  if(req.effect==='shake'||req.effect==='bounce'){
@@ -117,7 +128,7 @@ function filters(type,req,format,seconds){
  if(req.effect==='reverse'&&!type.still)chain+=',reverse,setpts=PTS-STARTPTS';
  return chain;
 }
-async function convert(buffer,input){
+async function convert(buffer,input,onGifClip){
  const req=validate(input),type=magic(buffer);
  if(!type||buffer.length>MAX_INPUT)fail('Formato no compatible. Usa PNG, JPG, WebP, GIF, MP4 o WebM de hasta 12 MB.');
  const temp=await fs.mkdtemp(path.join(os.tmpdir(),'timmy-media-'));
@@ -127,30 +138,49 @@ async function convert(buffer,input){
   if(req.action==='background'&&!type.still)fail('Quitar fondo requiere una imagen estática.');
   if(req.action==='speechbubble'&&!type.still&&type.ext!=='gif')fail('Speechbubble requiere una imagen PNG, JPG, WebP o GIF.');
   const format=req.action==='compress'?(type.still?'webp':type.ext==='gif'?'gif':'mp4'):['background','speechbubble'].includes(req.action)?'png':req.action;
-  const seconds=req.seconds??(type.still?3:Number.isFinite(meta.duration)&&meta.duration>0?Math.min(10,Math.max(1,Math.ceil(meta.duration))):3);
+  const timed=format==='mp4'||format==='gif';
+  const preserve=timed&&!type.still&&req.seconds===undefined&&req.action!=='gif';
+  const known=Number.isFinite(meta.duration)&&meta.duration>0;
+  if(preserve&&!known)fail('No pude comprobar la duración del original. Para crear un clip indica entre 1 y 10 segundos.');
+  const gifSeconds=known?Math.min(10,Math.ceil(meta.duration)):10;
+  const seconds=req.seconds??(type.still?3:preserve?60:gifSeconds);
+  if(req.action==='gif'&&!type.still&&req.seconds===undefined&&(!known||meta.duration>10)){
+   await onGifClip?.('El GIF incluirá solo los primeros 10 segundos del archivo.');
+  }
   const ext=format==='sticker'?'png':format,output=path.join(temp,'output.'+ext),cap=format==='sticker'?MAX_STICKER:MAX_OUTPUT;
   const common=['-hide_banner','-loglevel','error','-nostdin','-y','-max_alloc','67108864','-threads','1','-filter_threads','1','-filter_complex_threads','1',...inputArgs(type,source)];
   if(format==='png'){
    // Decode only the first frame to a bounded image before the Pillow operation.
    const flat=path.join(temp,'flat.png');
-   await run(ffmpeg(),[...common,'-map','0:v:0','-vf','scale=1024:1024:force_original_aspect_ratio=decrease','-frames:v','1','-an','-threads','1',flat]);
-   try{await run(process.env.SCORE_PYTHON||'/usr/bin/python3',req.action==='speechbubble'?[path.join(__dirname,'media-memes.py'),'speechbubble',flat,output]:[path.join(__dirname,'media-background.py'),flat,output,req.background],{timeout:8000});}
-   catch{fail(req.action==='speechbubble'?'No pude crear el globo transparente.':'No detecté un fondo uniforme. El recorte de fondos complejos requiere otro modelo.');}
+   const scale=req.action==='background'?"scale='min(1024,iw)':'min(1024,ih)'":'scale=1024:1024';
+   await run(ffmpeg(),[...common,'-map','0:v:0','-vf',scale+':force_original_aspect_ratio=decrease','-frames:v','1','-an','-threads','1',flat]);
+   const python=process.env.SCORE_PYTHON||'/usr/bin/python3';
+   if(req.action==='background'){
+    await run(python,[path.join(__dirname,'media-background.py'),flat,output,req.background],{timeout:8000,background:true});
+   }else{
+    try{await run(python,[path.join(__dirname,'media-memes.py'),'speechbubble',flat,output],{timeout:8000});}
+    catch{fail('No pude crear el globo transparente.');}
+   }
   }else{
    const vf=filters(type,req,format,seconds),args=[...common];
    if(format==='gif')args.push('-filter_complex','[0:v:0]'+vf+',split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer[v]','-map','[v]','-an','-loop','0','-t',String(seconds));
    else if(format==='mp4')args.push('-map','0:v:0','-map','0:a:0?','-vf',vf,'-t',String(seconds),'-c:v','libx264','-preset','veryfast','-crf',req.action==='compress'?'30':'25','-pix_fmt','yuv420p','-c:a','aac','-b:a','96k','-movflags','+faststart');
    else if(format==='webp')args.push('-map','0:v:0','-vf',vf,'-frames:v','1','-an','-c:v','libwebp','-quality','65');
    else args.push('-map','0:v:0','-vf',vf,'-frames:v','1','-an','-c:v','png','-compression_level','9');
-   args.push('-threads','1','-fs',String(cap+1),output);await run(ffmpeg(),args);
+   args.push('-threads','1','-fs',String(cap+1),output);
+   // Only full conversions beyond the original 10 s clip limit need extra time (43 s at 60 s).
+   const extraSeconds=preserve?Math.max(0,Math.ceil(meta.duration)-10):0;
+   await run(ffmpeg(),args,{timeout:18000+500*extraSeconds});
   }
   const stat=await fs.stat(output).catch(()=>null);
   if(!stat||stat.size<12||stat.size>cap)fail(format==='sticker'?'El sticker supera 512 KB. Prueba con una imagen más sencilla.':'El resultado supera 7 MB. Prueba con menos segundos.');
   const result=await fs.readFile(output),outType=magic(result);
   if(!outType||outType.ext!==ext)fail('No se pudo generar un archivo válido.');
-  await inspect(outType,output);
+  const {duration}=await inspect(outType,output);
+  // Allow for frame rounding at 10–12 fps, but never report a truncated conversion as complete.
+  if(preserve&&(!Number.isFinite(duration)||duration+0.15<meta.duration))fail('No pude conservar la duración completa del video. Prueba con un clip de 1 a 10 segundos.');
   if(req.action==='compress'&&result.length>=buffer.length)fail('El archivo original ya es más pequeño que el resultado comprimido.');
-  return {buffer:result,name:'timmy-'+req.action+'.'+ext};
+  return {buffer:result,name:'timmy-'+req.action+'.'+ext,...(timed&&Number.isFinite(duration)?{duration}:{})};
  }finally{await fs.rm(temp,{recursive:true,force:true});}
 }
 async function sourceAttachment(ctx){
@@ -219,8 +249,9 @@ class MediaCenter{
   if(this.rate.get(ctx.user.id)||this.active>=1)fail('El centro multimedia está ocupado. Inténtalo en unos segundos.');
   this.active++;this.rate.set(ctx.user.id,true);
   try{
-   const data=await download(attachment),result=await convert(data,req);
-   return await ctx.reply({content:req.action==='sticker'?'Listo · PNG de 320 × 320 para subir como sticker.':'Listo · '+operations[req.action],files:[{attachment:result.buffer,name:result.name}],allowedMentions:{parse:[]}});
+   const data=await download(attachment),result=await convert(data,req,message=>ctx.reply(message));
+   const duration=result.duration===undefined?'':' · '+result.duration.toLocaleString('es',{maximumFractionDigits:2})+' s';
+   return await ctx.reply({content:req.action==='sticker'?'Listo · PNG de 320 × 320 para subir como sticker.':'Listo · '+operations[req.action]+duration,files:[{attachment:result.buffer,name:result.name}],allowedMentions:{parse:[]}});
   }finally{this.active--;}
  }
  async meme(ctx,args){

@@ -60,6 +60,27 @@ test('retries unsupported reasoning once with the default and the original deadl
  assert.equal(calls[0][1],calls[1][1]);
 });
 
+test('omits unsupported reasoning parameter once for both low and none under the original deadline',async()=>{
+ for(const reasoningEffort of ['low','none']){
+  const calls=[];
+  const generate=createOpenAIGenerate('test-key',async(url,options)=>{
+   const body=JSON.parse(options.body);
+   calls.push({body,signal:options.signal});
+   return Object.hasOwn(body,'reasoning_effort')
+    ? Response.json({error:{param:'reasoning_effort',code:'unsupported_parameter'}},{status:400})
+    : Response.json({choices:[{finish_reason:'stop',message:{content:'Respuesta'}}]});
+  });
+  const result=await generate({model:'test',contents:'Pregunta',config:{reasoningEffort,maxOutputTokens:1800}});
+  assert.equal(result.text,'Respuesta');
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].body.reasoning_effort,reasoningEffort);
+  const expected={...calls[0].body};
+  delete expected.reasoning_effort;
+  assert.deepEqual(calls[1].body,expected);
+  assert.equal(calls[0].signal,calls[1].signal);
+ }
+});
+
 test('rejects unrelated request failures and never retries the fallback itself',async()=>{
  const generateWithError=(param,code)=>{
   let calls=0;

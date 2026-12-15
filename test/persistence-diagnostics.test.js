@@ -56,7 +56,13 @@ test('credential checks do not expose values and reject anon, wrong project, exp
     assert.equal(validateSettings(config.url,jwt({role:'service_role',ref:'example'}),'test').id,'test');
 });
 test('malformed remote response cannot masquerade as empty state',async()=>{
-    const result=await request(req,{...config,fetcher:reply(200,{})});
-    assert.equal(result.ok,false);
-    assert.match(describe('load',result.diagnostic),/Respuesta inesperada/);
+    const row = {revision:7,payload:{version:3,guilds:{old:{}},tickets:{a:{owner:'legacy'}}}};
+    for (const data of [{}, null, [null], [false], [0], [''], [[]], [{}], [row,row],
+        [{...row,revision:0}], [{revision:1,payload:{version:3,guilds:{a:null},tickets:{}}}]]) {
+        const result=await request(req,{...config,fetcher:reply(200,data)});
+        assert.equal(result.ok,false);
+        assert.match(describe('load',result.diagnostic),/Respuesta inesperada/);
+    }
+    assert.deepEqual(await request(req,{...config,fetcher:reply(200,[])}), {ok:true,value:null});
+    assert.deepEqual(await request(req,{...config,fetcher:reply(200,[row])}), {ok:true,value:row});
 });

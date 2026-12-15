@@ -144,8 +144,11 @@ function fixture(t, options = {}) {
         }, ...options, async connectDialogue(params) {
             engine = params;
             const inputs = [];
-            engines.push({ params, inputs });
+            const context = { params, inputs, discards: 0, clearing: false };
+            engines.push(context);
             return {
+                get clearing() { return context.clearing; },
+                discardUnconfirmed() { context.clearing = true; context.discards++; return true; },
                 append(pcm) { input.push(pcm); inputs.push(pcm); }, endUtterance() { ends++; }, playbackComplete() {}, close() {}
             };
         }
@@ -378,6 +381,64 @@ test('a stale voice session does not send a leave or destroy a successor adapter
 });
 
 const rolePolicy = { mode: 'roles', roles: [ROLE_ID], channels: [ROOM_ID], limitUsd: 20, wake: false };
+
+test('unconfirmed noise releases a shared turn, late events cannot take another listener’s turn', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const state = fixture(t, { config: rolePolicy, publicRoom: true });
+    addParticipant(state, CREATOR_ID, [ROLE_ID]);
+    addParticipant(state, OTHER_ID, [ROLE_ID]);
+    await state.join();
+    await state.click(CREATOR_ID);
+    await state.click(OTHER_ID);
+    const [first, second] = state.engines;
+    state.receiver.emit('data', packet());
+    state.endSpeech(CREATOR_ID);
+    t.mock.timers.tick(600);
+    state.receiver.emit('data', packet());
+    t.mock.timers.tick(600);
+    assert.equal(first.discards, 0);
+    state.endSpeech(CREATOR_ID);
+    t.mock.timers.tick(1_100);
+    assert.equal(first.discards, 1);
+    assert.equal(state.sessions.list()[0].speakerId, undefined);
+    state.receiver.emit('data', packet());
+    assert.equal(first.inputs.length, 2);
+    state.receivers.get(OTHER_ID).emit('data', packet());
+    state.endSpeech(OTHER_ID);
+    second.params.onEvent({ type: 'speech_started' });
+    first.params.onEvent({ type: 'speech_started' });
+    first.params.onAudio({ itemId: 'late', responseId: 'stale', pcm: Buffer.alloc(960) });
+    first.params.onEvent({ type: 'closed', code: 'VOICE_DIALOGUE_LATE_INPUT' });
+    t.mock.timers.tick(1_100);
+    assert.equal(state.player.resource, undefined);
+    assert.equal(state.sessions.list()[0].speakerId, OTHER_ID);
+    assert.equal(second.inputs.length, 1);
+    assert.equal(second.discards, 0);
+    assert.equal(second.params.signal.aborted, false);
+});
+
+test('noise during playback waits for the audible response to finish before freeing the turn', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const state = fixture(t, { config: rolePolicy, publicRoom: true });
+    addParticipant(state, CREATOR_ID, [ROLE_ID]);
+    await state.join();
+    await state.click(CREATOR_ID);
+    state.receiver.emit('data', packet());
+    state.endSpeech(CREATOR_ID);
+    state.engine.onEvent({ type: 'response_started' });
+    state.engine.onAudio({ itemId: 'item', responseId: 'response', pcm: Buffer.alloc(960) });
+    state.receiver.emit('data', packet());
+    state.endSpeech(CREATOR_ID);
+    state.engine.onEvent({ type: 'audio-done', itemId: 'item' });
+    state.engine.onEvent({ type: 'response_done' });
+    t.mock.timers.tick(1_100);
+    assert.equal(state.engines[0].discards, 0);
+    assert.ok(state.player.resource.read());
+    state.player.stop();
+    t.mock.timers.tick(1_100);
+    assert.equal(state.engines[0].discards, 1);
+    assert.equal(state.sessions.list()[0].speakerId, undefined);
+});
 
 test('only an authorized participant who accepted is subscribed and each turn stays in its own context', async t => {
     const state = fixture(t, { config: rolePolicy, publicRoom: true });

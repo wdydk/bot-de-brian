@@ -6,7 +6,7 @@ const { UserError, integer, idOf, Serial, updateKnowledge } = require('./core');
 const { P } = require('./permissions');
 const { policyOf, roleIds, savePolicy } = require('./staff-policy');
 const { guardSelfAssignable } = require('./delegation');
-const { validateCustom,saveCustom } = require('./custom-commands');
+const { validateCustom,saveCustom,removeCustom } = require('./custom-commands');
 const { design,validateDesign,presets }=require('./dashboard-design');
 const {libraryView}=require('./music-library-view');
 const publicCenter=require('./public-center');
@@ -48,7 +48,14 @@ function editor(source) {
     const first = model.embeds[0];
     const simpleImage=model.content && model.embeds.length===1 && Object.keys(first).every(k=>k==='image') && !model.buttons.length;
     const card=!model.content && model.embeds.length===1 && first.image && Object.keys(first).every(k=>['image','title','description'].includes(k)) && !model.buttons.length;
-    return `<section class="editor-block"><h2>Mensaje</h2><label>Formato<select name="format"><option value="simple" ${!first||simpleImage?'selected':''}>Texto simple</option><option value="embed" ${first&&!simpleImage&&!card?'selected':''}>Embed enriquecido</option><option value="card" ${card?'selected':''}>Tarjeta con imagen</option><option value="raw">Plantilla completa</option></select></label>
+    // Plain text cannot store buttons. The visual editor only displays one embed
+    // and its single-line inputs would strip line breaks on an unchanged save.
+    const singleLine=[first?.title,first?.author?.text,first?.footer?.text,
+        ...(first?.fields||[]).flatMap(f=>[f.name,f.value]),...model.buttons.map(b=>b.label)];
+    const needsRaw=(!first&&model.buttons.length>0)||model.embeds.length>1||singleLine.some(s=>/[\r\n]/.test(s));
+    const format=needsRaw?'raw':(!first||simpleImage)?'simple':card?'card':'embed';
+    const selected=key=>format===key?'selected':'';
+    return `<section class="editor-block"><h2>Mensaje</h2><label>Formato<select name="format"><option value="simple" ${selected('simple')}>Texto simple</option><option value="embed" ${selected('embed')}>Embed enriquecido</option><option value="card" ${selected('card')}>Tarjeta con imagen</option><option value="raw" ${selected('raw')}>Plantilla completa</option></select></label>
         <div data-edit="simple">${area('plain','Mensaje de texto',model.content,2000)}${input('plainImage','Imagen opcional (URL)',simpleImage?first.image:'',2048)}${upload('plainImage')}</div>
         <div data-edit="embed">${area('outside','Mensaje encima del embed',model.content,2000)}${input('author','Nombre del autor',first?.author?.text,256)}${input('title','Título',first?.title,256)}${area('description','Descripción',first?.description,4096)}
         <div class="form-pair"><label>Color<input type="color" name="color" value="${esc('#'+(first?.color || 'aa93ff').replace(/^#/,''))}"></label>${input('image','Imagen o GIF (URL)',first?.image,2048)}${upload('image')}</div>
@@ -78,7 +85,15 @@ function valueFromForm(form,original) {
     if (form.has('footer')) model.embeds[0].footer = {...model.embeds[0].footer,text:get('footer')};
     return serializeTemplate(model);
 }
-function settingsView({guild,cfg,section,session,url,rewards,draft,music,musicOwner=false,security,communityExpansion,lavalinkStatus}) {
+function translationAndSupport(enabled,provider) {
+    const name=provider==='openai'?'OpenAI':provider==='gemini'?'Google Gemini':null;
+    const status=name?'El proveedor de IA configurado es '+name+'.':'No hay un proveedor de IA disponible.';
+    if(!enabled) return '<p>'+status+' La IA está desactivada en este servidor. <code>/translate</code> está deshabilitado y <code>/support</code> muestra enlaces de ayuda.</p>';
+    const support='<code>/support</code> intenta responder primero con el catálogo local de comandos.';
+    if(!name) return '<p>'+status+' <code>/translate</code> está deshabilitado. '+support+'</p>';
+    return '<p><code>/translate</code> envía el texto a '+name+' para traducirlo. '+support+' Si el catálogo no basta, Timmy puede enviar la pregunta y el catálogo a '+name+'.</p><p>Evita compartir secretos o datos personales. <a href="/privacy">Consulta la política de privacidad</a>.</p>';
+}
+function settingsView({guild,cfg,section,session,url,rewards,draft,music,musicOwner=false,security,communityExpansion,lavalinkStatus,aiProvider}) {
     const base='/servers/'+guild.id+'/panel';
     const go=k=>base+'?seccion='+k;
     const form=(content,revision,preview=false)=>`<form class="module-form" data-user="${esc(session.user.id)}" method="post" action="${base}" ${preview?'data-composer':''}>${hidden('csrf',session.csrf)}${hidden('section',section)}${hidden('revision',revision)}<div class="save-row">${preview?'<button class="quiet" type="button" data-jump>Vista previa</button>':''}<button class="button" type="submit">Guardar cambios</button><span role="status" data-save-status></span></div>${content}</form>`;
@@ -89,7 +104,7 @@ function settingsView({guild,cfg,section,session,url,rewards,draft,music,musicOw
     const toggle=value=>`<label class="checkline"><input name="enabled" type="checkbox" ${value?'checked':''}> Módulo activo</label>`;
     const preview=`<aside class="panel-preview"><h3>Vista previa</h3><div class="preview-author"><span class="tm-icon">T</span><strong>Timmy Max</strong></div><p data-preview-outside></p><div class="preview-body"><span data-preview-avatar hidden aria-label="Avatar de ejemplo">A</span><img data-preview-thumb alt="Miniatura" hidden referrerpolicy="no-referrer"><small data-preview-author></small><strong data-preview-title></strong><p data-preview-text></p><div data-preview-extras></div><img data-preview-image alt="Imagen del embed" hidden referrerpolicy="no-referrer"><small data-preview-footer></small></div><small>Ejemplo con Alex</small>${section==='birthday'?'':`<details><summary>Probar en Discord</summary>${choices('testChannel','Canal de prueba',channels,null,'Selecciona un canal')}<button class="quiet" type="button" data-test>Enviar prueba</button><p role="status" data-test-status></p></details>`}</aside>`;
     let body;
-    if(section==='integrations')body='<section class="editor-block"><h2>Roblox Integration</h2><p>Consulta perfiles públicos con /roblox ID. Vinculación voluntaria mediante OAuth oficial, sin roles automáticos.</p><a href="/roblox">Administrar mi cuenta Roblox</a><h2>Traductor y soporte IA</h2><p>/translate es texto · /support pregunta. La IA debe estar activa en el servidor. No envíes secretos: el texto se procesa mediante Gemini.</p><a href="/support">Soporte humano oficial</a></section>';
+    if(section==='integrations')body='<section class="editor-block"><h2>Roblox Integration</h2><p>Consulta perfiles públicos con /roblox ID. Vinculación voluntaria mediante OAuth oficial, sin roles automáticos.</p><a href="/roblox">Administrar mi cuenta Roblox</a><h2>Traductor y soporte IA</h2>'+translationAndSupport(cfg.ai,aiProvider)+'<a href="/support">Soporte humano oficial</a></section>';
     else if(section==='voiceMaster'||section==='social'){
         const owner=session.user.id===guild.ownerId,p=require('./voice-master').config(cfg);
         const h=(content)=>'<form method="post" action="'+base+'" class="editor-block">'+hidden('csrf',session.csrf)+hidden('section',section)+content+'<button class="button">Guardar</button></form>';
@@ -127,7 +142,7 @@ function settingsView({guild,cfg,section,session,url,rewards,draft,music,musicOw
         const item=draft||{name:key,type:selected?.type||'text',text:cfg.custom[key]||'',minutes:selected?.minutes||10};
         const links=names.map(n=>'<a class="pill" href="'+go(section)+'&amp;comando='+encodeURIComponent(n)+'">'+esc(cfg.prefix+n)+'</a>').join(' ');
         body='<section class="editor-block"><h2>Creador de comandos</h2><p>Respuestas y acciones de timeout. Los comandos de moderación siempre comprueban los permisos del usuario que los ejecuta.</p><div class="chips">'+links+' <a href="'+go(section)+'">Nuevo comando</a></div></section>'+
-            form('<section class="editor-block"><h2>'+(draft?'Revisa el borrador de IA':'Editor manual')+'</h2>'+input('name','Nombre sin prefijo',item.name,24)+choices('type','Tipo',[{id:'text',name:'Respuesta de texto'},{id:'timeout',name:'Timeout de moderación'}],item.type,'Elige tipo')+area('copy','Respuesta (solo tipo texto)',item.text,1800)+input('minutes','Minutos (solo timeout)',item.minutes||10,4)+'<p>Para timeout: escribe el comando, menciona al usuario e indica el motivo. No se ejecutan scripts.</p><div class="custom-preview"><h3>Vista previa y prueba segura</h3><p>Comprueba el borrador sin publicar ni ejecutar sanciones.</p><button type="button" class="quiet" data-custom-test>Probar comando</button><pre data-custom-result role="status"></pre></div><label><input type="checkbox" name="remove"> Eliminar el comando seleccionado al guardar</label></section>',versions([cfg.custom,actions]))+
+            form('<section class="editor-block"><h2>'+(draft?'Revisa el borrador de IA':'Editor manual')+'</h2>'+(!draft&&names.includes(key)?hidden('original',key)+'<p>Al cambiar el nombre y guardar, se renombra el comando seleccionado.</p>':'')+input('name','Nombre sin prefijo',item.name,24)+choices('type','Tipo',[{id:'text',name:'Respuesta de texto'},{id:'timeout',name:'Timeout de moderación'}],item.type,'Elige tipo')+area('copy','Respuesta (solo tipo texto)',item.text,1800)+input('minutes','Minutos (solo timeout)',item.minutes||10,4)+'<p>Para timeout: escribe el comando, menciona al usuario e indica el motivo. No se ejecutan scripts.</p><div class="custom-preview"><h3>Vista previa y prueba segura</h3><p>Comprueba el borrador sin publicar ni ejecutar sanciones.</p><button type="button" class="quiet" data-custom-test>Probar comando</button><pre data-custom-result role="status"></pre></div><label><input type="checkbox" name="remove"> Eliminar el comando seleccionado al guardar</label></section>',versions([cfg.custom,actions]))+
             '<form method="post" action="'+base+'" class="editor-block">'+hidden('csrf',session.csrf)+hidden('section','custom')+hidden('intent','custom-draft')+'<h2>Crear con IA</h2>'+area('prompt','Describe tu comando', '',1000)+'<button class="button" type="submit">Generar borrador</button><p>La IA no guarda ni ejecuta comandos. Revisa y guarda el resultado manualmente.</p></form>';
     } else if(section==='design') {
         const p=design(cfg);
@@ -192,9 +207,10 @@ async function saveSettings({form,guild,member,store,community,birthdays,rewards
         if(section==='design') {const old=design(cfg);if(String(old.revision)!==revision)throw new UserError('El diseño cambió. Recarga.');return store.patchGuild(guild.id,{dashboardDesign:{...validateDesign({accent:get('accent'),theme:get('theme'),banner:get('banner'),compact:form.has('compact')}),revision:old.revision+1}});}
         if(section==='custom') {
             if(revision!==versions([cfg.custom,cfg.customActions||{}])) throw new UserError('Los comandos cambiaron. Recarga la página.');
-            const remove=form.has('remove');
-            const item=validateCustom(get('name'),remove?'text':get('type'),remove?'remove':get('copy'),get('minutes'),definitions);
-            return saveCustom(store,guild.id,item,remove);
+            const original=get('original');
+            if(form.has('remove')) return removeCustom(store,guild.id,original||get('name'));
+            const item=validateCustom(get('name'),get('type'),get('copy'),get('minutes'),definitions);
+            return saveCustom(store,guild.id,item,original);
         }
         if(section==='staff') {
             if(member.id!==guild.ownerId) throw new UserError('Solo el dueño puede cambiar la jerarquía desde el panel web.');

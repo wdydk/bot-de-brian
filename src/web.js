@@ -219,13 +219,15 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
         if(!id(allowed)||!configured)throw new WebError(404,'Esta página no existe.');
         await verifyDiscordIdentity(session, sid, allowed);
     }
-    const siteCSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self' https://accounts.spotify.com; frame-ancestors 'none'; base-uri 'none'";
+    // Chromium also checks form-action on a form's redirect to an OAuth provider.
+    const siteCSP = formOrigin => "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: https:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; form-action 'self'"+
+        (formOrigin?' '+formOrigin:'')+"; frame-ancestors 'none'; base-uri 'none'";
     async function handler(req, res) {
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Referrer-Policy', 'no-referrer');
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('X-Frame-Options', 'DENY');
-        res.setHeader('Content-Security-Policy', siteCSP);
+        res.setHeader('Content-Security-Policy', siteCSP());
         res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
         if (secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
         let sid = sessionId(req), session = sessions.get(sid);
@@ -490,6 +492,7 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                     return redirect(res,'/roblox');
                 }
                 const linked=roblox.linked(session.user.id),ready=roblox.ready();
+                if(ready&&!linked) res.setHeader('Content-Security-Policy',siteCSP('https://apis.roblox.com'));
                 return reply(res,200,layout('Roblox','<section class="plain"><h1>Tu cuenta Roblox</h1><p>Vincula tu identidad con OAuth oficial o mediante un código temporal en la descripción de Roblox. Guardamos tu ID de Roblox y la fecha, no contraseñas ni tokens. No entrega roles automáticamente.</p><p>Sin OAuth: en Discord usa <code>&gt;robloxlink TU_USUARIO</code>, añade el código a tu descripción de Roblox, guarda y usa <code>&gt;robloxlink verify</code>. Puedes retirar el código después.</p>'+(linked?'<p>Vinculado: '+escape(linked.roblox)+'</p>':'')+(linked||ready?'<form method="post" action="/roblox'+(linked?'/quitar':'')+'"><input type="hidden" name="csrf" value="'+escape(session.csrf)+'"><button class="button">'+(linked?'Desvincular':'Vincular Roblox')+'</button></form>':'<p>OAuth no está configurado. Puedes vincular tu cuenta mediante el código de descripción en Discord.</p>')+'</section>',session));
             }
             if (route==='/musica/spotify' || route==='/musica/spotify/callback') {
@@ -515,6 +518,7 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                     return redirect(res,'/musica/spotify');
                 }
                 const linked=catalog.linked(session.user.id);
+                res.setHeader('Content-Security-Policy',siteCSP('https://accounts.spotify.com'));
                 const csrf='<input type="hidden" name="csrf" value="'+escape(session.csrf)+'">';
                 const linkForm='<form method="post" action="/musica/spotify">'+csrf+'<button class="button">'+(linked?'Actualizar permisos':'Vincular Spotify')+'</button></form>';
                 const unlinkForm=linked?'<form method="post" action="/musica/spotify/quitar">'+csrf+'<button class="quiet">Desvincular Spotify</button></form>':'';
@@ -540,16 +544,17 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                 const tournamentVisible=!tournament||(tournament.channelId?Boolean(tournamentChannel?.permissionsFor(member)?.has(P.ViewChannel)):isAdmin(member,guild));
                 const tournamentHTML=tournamentVisible?bracket(tournament,s.players,escape):'<section class="tm-tournament"><h2>Torneos TSB</h2><p>No tienes acceso al cuadro del torneo.</p></section>';
                 if(url.searchParams.get('cuadro')==='1')return reply(res,200,tournamentHTML);
-                const entries=tsbStandings(s).filter(([uid,p])=>roblox?.linked(uid)?.roblox===p.roblox&&p.roblox);
+                const occupied=tsbStandings(s);
+                const entries=occupied.filter(([uid,p])=>roblox?.linked(uid)?.roblox===p.roblox&&p.roblox);
                 const avatars=roblox?await roblox.avatars(entries.map(([,p])=>p.roblox)):new Map();
                 const slots=new Map(entries.map(([uid,p])=>[p.position,[uid,p]]));
                 const table=Array.from({length:10},(_,i)=>{
                     const entry=slots.get(i+1);
-                    if(!entry)return '<tr><td>#'+(i+1)+'</td><td colspan="5">Vacante</td></tr>';
+                    if(!entry)return '<tr><td>#'+(i+1)+'</td><td colspan="5">'+(occupied.some(([,p])=>p.position===i+1)?'Reservado · vínculo pendiente':'Vacante')+'</td></tr>';
                     const [uid,p]=entry,avatar=avatars.get(p.roblox);
                     return '<tr><td>#'+(i+1)+'</td><td>'+(avatar?'<img class="tsb-avatar" src="'+escape(avatar)+'" width="48" height="48" alt="" loading="lazy">':'')+'<a href="https://www.roblox.com/users/'+escape(p.roblox)+'/profile" rel="noopener noreferrer">'+escape(p.displayName||p.username)+'</a><br><small>'+escape(p.username)+' · '+escape(guild.members.cache.get(uid)?.displayName||'Miembro')+'</small></td><td>'+escape(tsbPhase(p))+'</td><td>'+escape(p.host||'Sin elegir')+'<br>'+escape(tsbFlag(p.country))+'</td><td>'+escape(p.status||'Disponible')+'</td><td>'+escape(p.wins)+'V / '+escape(p.losses)+'D</td></tr>';
                 }).join('');
-                return reply(res,200,layout('TSB Competitive','<section class="plain"><span class="eyebrow">TIMMY MAX / COMPETITIVE</span><h1>'+escape(guild.name)+' · Top 10</h1><p>Phase 0 es la máxima · '+entries.length+' puestos ocupados · Puestos asignados por árbitros</p><div class="tsb-table-wrap"><table class="tsb-table"><thead><tr><th>Top</th><th>Jugador</th><th>Rank</th><th>Host / País</th><th>State</th><th>V/D</th></tr></thead><tbody>'+table+'</tbody></table></div><p>En Discord usa <code>&gt;profile</code> para crear y verificar tu perfil. Un árbitro decide el rango y el puesto.</p>'+ '<div data-tournament-live>'+tournamentHTML+'</div></section>',session,configured));
+                return reply(res,200,layout('TSB Competitive','<section class="plain"><span class="eyebrow">TIMMY MAX / COMPETITIVE</span><h1>'+escape(guild.name)+' · Top 10</h1><p>Phase 0 es la máxima · '+occupied.length+' puestos ocupados · Puestos asignados por árbitros</p><div class="tsb-table-wrap"><table class="tsb-table"><thead><tr><th>Top</th><th>Jugador</th><th>Rank</th><th>Host / País</th><th>State</th><th>V/D</th></tr></thead><tbody>'+table+'</tbody></table></div><p>En Discord usa <code>&gt;profile</code> para crear y verificar tu perfil. Un árbitro decide el rango y el puesto.</p>'+ '<div data-tournament-live>'+tournamentHTML+'</div></section>',session,configured));
             }
             const publicGuild=route.match(/^\/community\/(\d{17,20})$/)?.[1];
             if(publicGuild){
@@ -575,7 +580,7 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                     throw new WebError(400, 'El plan incluye una función desconocida. Vuelve a /instalar para elegir tus funciones.');
                 }
                 if (route === '/instalar/discord') return redirect(res, discordInvite(inviteURL(), selection));
-                res.setHeader('Content-Security-Policy', siteCSP.replace('https://accounts.spotify.com', 'https://discord.com'));
+                res.setHeader('Content-Security-Policy', siteCSP('https://discord.com'));
                 return reply(res, 200, layout('Instala Timmy', installPage(selection), session, configured,
                     '<link rel="stylesheet" href="/install.css"><script src="/install.js" defer></script>'));
             }
@@ -647,7 +652,8 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                     const lavalinkStatus=section==='music'&&music?formatLavalinkInfo(await lavalinkInfo({env}),env):null;
                     const musicOwner=section==='music'&&Boolean(music?.legacyLocal&&music?.library?.managed)&&await isBotOwner(client,session.user.id);
                     res.setHeader('Referrer-Policy', 'same-origin');
-                    return reply(res,200,layout(tabs[section],settingsView({guild,cfg:store.guild(guild.id),section,session,url,rewards,music,musicOwner,security,communityExpansion,lavalinkStatus}),session));
+                    const aiProvider=ai?.available?ai.provider:null;
+                    return reply(res,200,layout(tabs[section],settingsView({guild,cfg:store.guild(guild.id),section,session,url,rewards,music,musicOwner,security,communityExpansion,lavalinkStatus,aiProvider}),session));
                 }
                 const cfg=store.guild(guild.id);let analyticsData;
                 if(cfg.analytics?.enabled&&analytics){try{analyticsData=analytics.summary(guild.id,7);}catch(e){console.warn('[ANALYTICS WEB]',e.code||e.name);}}

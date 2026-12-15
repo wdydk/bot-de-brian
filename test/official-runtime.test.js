@@ -13,10 +13,49 @@ test('directory has real individual guide links and stays within Discord limits'
 });
 test('revision validation, catalogue changes and bounded AI wording',async()=>{
  assert.equal(deployment({RAILWAY_GIT_COMMIT_SHA:sha}),sha);assert.equal(deployment({RAILWAY_GIT_COMMIT_SHA:'invalid'}),null);
- const a=catalogue([{name:'ping',description:'a'}]),b=catalogue([{name:'ping',description:'b'},{name:'help'}]);
+ const slash=[{name:'ping'},{name:'help'}];
+ const a=catalogue([{name:'ping',description:'a'}],slash),b=catalogue([{name:'ping',description:'b'},{name:'help'}],slash);
  assert.deepEqual(difference(a,b),{added:['help'],removed:[],changed:['ping']});
  assert.ok(facts({catalogue:a,release:'old'},{catalogue:b,release:'new'}).some(x=>x.includes('/help')));
  assert.doesNotMatch(await intro({available:true,generate:async()=>({text:'@everyone malicious'})}),/malicious/);
+});
+test('announcements use registered routes and preserve old digests across upgrades',async t=>{
+ const {createHash}=require('node:crypto');
+ const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+ const {Store}=require('../src/core');
+ const {buildBot}=require('../index');
+ const {publicDefinitions}=require('../src/official-community');
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'timmy-announcement-'));
+ const app=buildBot({store:new Store(dir)});
+ t.after(async()=>{await app.shutdown();fs.rmSync(dir,{recursive:true,force:true});});
+ const defs=publicDefinitions(app.definitions),slash=app.slashDefinitions();
+ const legacy=Object.fromEntries(defs.map(d=>[d.name,createHash('sha256').update(JSON.stringify(
+    [d.description,d.usage,d.category,Boolean(d.adminOnly),String(d.permission||''),Boolean(d.private),d.aliases,d.params]
+ )).digest('hex')]));
+ const snapshot=catalogue(defs,slash);
+ assert.deepEqual(difference(legacy,snapshot),{added:[],changed:[],removed:[]});
+ const music=slash.find(root=>root.name==='musica').options.filter(sub=>Object.hasOwn(legacy,sub.name));
+ assert.ok(music.length>0);
+ for(const sub of music){
+    legacy[sub.name]='old';
+    assert.equal(snapshot[sub.name].route,'/musica '+sub.name);
+ }
+ const lines=facts({catalogue:legacy},{catalogue:snapshot});
+ assert.equal(lines.length,1);
+ for(const sub of music){
+    assert.ok(lines[0].includes('/musica '+sub.name));
+    assert.ok(!lines[0].includes('/'+sub.name));
+ }
+ const removed=facts({catalogue:snapshot},{catalogue:{}});
+ assert.ok(removed[0].includes('/musica play'));
+});
+test('announce route-only changes, prefix commands and removals from an old snapshot',()=>{
+ const defs=[{name:'play'},{name:'diagnostic'}];
+ const before=catalogue(defs,[{name:'play'}]);
+ const after=catalogue(defs,[{name:'musica',options:[{type:1,name:'play'}]}]);
+ assert.deepEqual(facts({catalogue:before},{catalogue:after}),['Comandos modificados: /musica play']);
+ assert.deepEqual(facts({catalogue:{old:'legacy-hash'}},{catalogue:after}),
+    ['Nuevos comandos: >diagnostic, /musica play','Comandos retirados: >old']);
 });
 test('auto announces only one time per deployment, even if delivery is uncertain',async()=>{
  const cfg={officialRuntime:{updates:{channel:'c',owner}}},store={guild:()=>cfg,patchGuild:(_,x)=>Object.assign(cfg,x),data:{guilds:{g:cfg}}};

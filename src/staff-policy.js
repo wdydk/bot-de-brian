@@ -1,4 +1,5 @@
 'use strict';
+const { MAX_CONFIGURED_TIMEOUT_MINUTES } = require('./moderation-records');
 const { AuditLogEvent, ChannelType } = require('discord.js');
 const { UserError, ExpiringCache, Serial, idOf, integer } = require('./core');
 const { P } = require('./permissions');
@@ -34,7 +35,7 @@ function canConfigure(member,guild,cfg) {
 }
 async function validatePolicy(guild,p) {
     if (!['off','audit','enforce'].includes(p.mode)) throw new UserError('Modo inválido.');
-    p.minutes=integer(p.minutes,1,1440);
+    p.minutes=integer(p.minutes,1,MAX_CONFIGURED_TIMEOUT_MINUTES);
     const levels=['staff','mod','admin'];
     for(const level of levels){
         const list=roleIds(p[level]);

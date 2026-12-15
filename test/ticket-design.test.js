@@ -91,3 +91,78 @@ test('el ticket usa el diseño elegido al abrir y actualiza su estado al asignar
     assert.equal(updated.fields.find(field=>field.name==='Estado').value,'IA pausada');
     assert.equal(updated.fields.find(field=>field.name==='Solicitud').value,summary);
 });
+
+test('abrir y enviar una solicitud exige el panel vigente y la misma pregunta', async t => {
+    const {tickets,store,guild,member} = fixture(t);
+    const panel = {id:'500000000000000001'};
+    const settings = {ticketPanelChannel:channelId,ticketPanelMessage:panel.id,ticketCategory:categoryId,supportRole:supportId};
+    const base = {guild,guildId,channelId,message:panel,user:member.user,isButton:()=>true,isStringSelectMenu:()=>false,
+        isModalSubmit:()=>false,customId:'tm:ticket:open:soporte',showModal:async m=>{modal=m.toJSON();}};
+    let modal, created = 0;
+    await assert.rejects(tickets.handle(base), /panel actual/);
+    store.patchGuild(guildId,settings);
+    await assert.rejects(tickets.handle({...base,message:{id:'viejo'}}), /panel actual/);
+    await assert.rejects(tickets.handle({...base,channelId:'otro'}), /panel actual/);
+    await assert.rejects(tickets.handle({...base,customId:'tm:ticket:open',values:['soporte'],message:{id:'viejo'},isStringSelectMenu:()=>true}), /panel actual/);
+    await tickets.handle(base);
+    assert.ok(modal.custom_id.length <= 100);
+    const submit = {...base,isButton:()=>false,isModalSubmit:()=>true,customId:modal.custom_id,
+        fields:{getTextInputValue:()=>'Ayuda con el servidor'},deferReply:async()=>{},editReply:async()=>{}};
+    await assert.rejects(tickets.handle({...submit,customId:'tm:ticket:form:soporte'}), /panel actual/);
+    await assert.rejects(tickets.handle({...submit,channelId:'otro'}), /panel actual/);
+    store.patchGuild(guildId,{ticketPanelMessage:'nuevo'});
+    await assert.rejects(tickets.handle({...submit,message:{id:'nuevo'}}), /panel actual/);
+    store.patchGuild(guildId,{...settings,ticketOptions:[{key:'soporte',label:'Soporte',question:'Otra pregunta'}]});
+    await assert.rejects(tickets.handle(submit), /panel actual/);
+    store.patchGuild(guildId,{ticketOptions:null});
+    let swap = true;
+    guild.channels={fetch:async id=>({id,type:ChannelType.GuildCategory}),create:async()=>{
+        created++;
+        return {id:'ticket',send:async()=>({id:'inicio'})};
+    }};
+    guild.roles={fetch:async id=>({id})};
+    guild.members={fetchMe:async()=>{
+        if(swap) store.patchGuild(guildId,{ticketPanelMessage:'nuevo'});
+        return {id:botId,permissions:new PermissionsBitField(P.ManageChannels)};
+    }};
+    await assert.rejects(tickets.handle(submit), /panel actual/);
+    assert.equal(created,0);
+    swap=false;
+    store.patchGuild(guildId,settings);
+    await tickets.handle(submit);
+    assert.equal(created,1);
+    assert.equal(tickets.get('ticket').summary,'Ayuda con el servidor');
+});
+
+test('la tarjeta refleja el estado del servidor sin perder la pausa de soporte', async t=>{
+    const {tickets,store,guild,member}=fixture(t);
+    store.patchGuild(guildId,{ticketCategory:categoryId,supportRole:supportId,ticketOpeningTheme:'guiado',ai:false});
+    const edits=[];
+    const first={id:'500000000000000001',edit:async data=>edits.push(data)};
+    const channel={id:channelId,send:async data=>{edits.push(data);return first;},messages:{fetch:async()=>first}};
+    guild.channels={fetch:async id=>id===categoryId?{id,type:ChannelType.GuildCategory}:channel,create:async()=>channel};
+    guild.roles={fetch:async id=>({id})};
+    guild.members={fetchMe:async()=>({id:botId,permissions:new PermissionsBitField(P.ManageChannels)}),
+        fetch:async()=>({id:staffId,permissions:new PermissionsBitField(P.ManageChannels)})};
+    await tickets.open({guild,user:member.user,fields:{getTextInputValue:()=>'Necesito ayuda.'},editReply:async()=>{}},'soporte');
+    const verify=(data,label,disabled)=>{
+        assert.equal(data.embeds[0].toJSON().fields.find(f=>f.name==='Estado').value,label);
+        const row=data.components[0].toJSON?.() || data.components[0];
+        const ai=row.components.find(c=>c.custom_id==='tm:ticket:ai');
+        assert.equal(ai.label,label);
+        assert.equal(ai.disabled,disabled);
+    };
+    verify(edits.at(-1),'IA desactivada en el servidor',true);
+    verify(tickets.preview(member,store.guild(guildId),{target:'opening'}),'IA desactivada en el servidor',true);
+    const toggle=()=>tickets.handle({guild,guildId,channel,channelId,user:{id:staffId},customId:'tm:ticket:ai',
+        isStringSelectMenu:()=>false,isButton:()=>true,isModalSubmit:()=>false,deferReply:async()=>{},editReply:async()=>{}});
+    await assert.rejects(toggle(), /desactivada/);
+    const enable=async ai=>{store.patchGuild(guildId,{ai});await tickets.refreshAI(guild);};
+    await enable(true);
+    verify(edits.at(-1),'IA activa',false);
+    await toggle();
+    verify(edits.at(-1),'IA pausada',false);
+    await enable(false);
+    await enable(true);
+    verify(edits.at(-1),'IA pausada',false);
+});

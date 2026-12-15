@@ -396,6 +396,7 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
         if (change && i.isButton()) {
             const { key, page: target } = switches[change[1]];
             store.patchGuild(guildId, { [key]: change[2] === 'on' });
+            if (key === 'ai') void tickets.refreshAI(i.guild).catch(error=>console.warn('[TICKETS · IA]', error.code || error.name));
             page = target;
             notice = 'Ajuste guardado.';
         }

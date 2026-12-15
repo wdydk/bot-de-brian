@@ -1,4 +1,5 @@
 'use strict';
+const { MAX_CONFIGURED_TIMEOUT_MINUTES, MAX_APPEAL_LENGTH } = require('./moderation-records');
 const {UserError}=require('./core');
 const {embedPresets}=require('./embed-presets');
 const o=(type,name,description,required=false,extra={})=>({type,name,description,required,...extra});
@@ -60,14 +61,26 @@ add('knowledge',[
     only(v,'accion','nombre','contenido');
     return [x,need(v.nombre,'nombre'),need(v.contenido,'contenido')];
 });
-add('customcmd',[a(['text','timeout','remove','ai']),t('nombre','Nombre del comando',false,24),t('texto','Respuesta o instrucciones'),i('minutos','Duración del timeout',1,40320)],v=>{const x=v.accion;if(x==='ai'){only(v,'accion','texto');return [x,need(v.texto,'texto')];}const n=need(v.nombre,'nombre'),k=x==='text'?'texto':x==='timeout'?'minutos':null;only(v,'accion','nombre',...(k?[k]:[]));return [x,n,...(k?[need(v[k],k)]:[])];});
+add('customcmd',[
+    a(['text','timeout','remove','ai','rename']),
+    t('nombre','Nombre del comando',false,24), t('texto','Respuesta o instrucciones'),
+    i('minutos','Duración del timeout',1,MAX_CONFIGURED_TIMEOUT_MINUTES),
+    t('nuevo_nombre','Nombre nuevo para la acción rename',false,24)
+],v=>{
+    const x=v.accion;
+    if(x==='ai'){only(v,'accion','texto');return [x,need(v.texto,'texto')];}
+    const n=need(v.nombre,'nombre');
+    const k={text:'texto',timeout:'minutos',rename:'nuevo_nombre'}[x];
+    only(v,'accion','nombre',...(k?[k]:[]));
+    return [x,n,...(k?[need(v[k],k)]:[])];
+});
 add('recuerda',[a([['Guardar','guardar'],['Listar','lista'],['Quitar','quitar']]),t('texto','Regla, nota o frase exacta')],v=>{
     if(v.accion==='lista'){only(v,'accion');return ['lista'];}
     return [v.accion,need(v.texto,'texto')];
 });
 const rs=Array.from({length:10},(_,j)=>r(j?'rol_'+(j+1):'rol'));
-add('staffconfig',[a(['staff','mod','admin','channel','mode','minutes','whitelist','list']),...rs,c(),q('modo','Modo de protección',['off','audit','enforce'],false),i('minutos','Duración de sanción',1,40320),q('whitelist','Acción de whitelist',['add','remove','list'],false),u(),q('estado','Quitar roles del nivel',['off'],false)],v=>{const x=v.accion;if(['staff','mod','admin'].includes(x)){const ks=rs.map(p=>p.name);only(v,'accion','estado',...ks);const ids=pick(v,ks);if(Boolean(ids.length)===Boolean(v.estado))fail('Selecciona roles o Desactivar, no ambos.');return [x,...(v.estado?[v.estado]:ids)];}if(x==='list'){only(v,'accion');return [x];}if(x==='whitelist'){only(v,'accion','whitelist','usuario');const w=v.whitelist||'list';return w==='list'?[x,w]:[x,w,need(v.usuario,'usuario')];}const k={channel:'canal',mode:'modo',minutes:'minutos'}[x];only(v,'accion',k);return [x,need(v[k],k)];});
-add('cases',[a([['Consultar','list'],['Apelar','appeal']],false),t('id','ID del caso',false,100),t('motivo','Motivo de apelación')],v=>{if(v.accion==='appeal')return ['appeal',need(v.id,'id'),need(v.motivo,'motivo')];only(v,'accion');return [];});
+add('staffconfig',[a(['staff','mod','admin','channel','mode','minutes','whitelist','list']),...rs,c(),q('modo','Modo de protección',['off','audit','enforce'],false),i('minutos','Duración de sanción',1,MAX_CONFIGURED_TIMEOUT_MINUTES),q('whitelist','Acción de whitelist',['add','remove','list'],false),u(),q('estado','Quitar roles del nivel',['off'],false)],v=>{const x=v.accion;if(['staff','mod','admin'].includes(x)){const ks=rs.map(p=>p.name);only(v,'accion','estado',...ks);const ids=pick(v,ks);if(Boolean(ids.length)===Boolean(v.estado))fail('Selecciona roles o Desactivar, no ambos.');return [x,...(v.estado?[v.estado]:ids)];}if(x==='list'){only(v,'accion');return [x];}if(x==='whitelist'){only(v,'accion','whitelist','usuario');const w=v.whitelist||'list';return w==='list'?[x,w]:[x,w,need(v.usuario,'usuario')];}const k={channel:'canal',mode:'modo',minutes:'minutos'}[x];only(v,'accion',k);return [x,need(v[k],k)];});
+add('cases',[a([['Consultar','list'],['Apelar','appeal']],false),t('id','ID del caso',false,100),t('motivo','Motivo de apelación',false,MAX_APPEAL_LENGTH)],v=>{if(v.accion==='appeal')return ['appeal',need(v.id,'id'),need(v.motivo,'motivo')];only(v,'accion');return [];});
 const cs=Array.from({length:5},(_,j)=>c(j?'canal_'+(j+1):'canal'));
 add('lockdownall',[a(['lock','unlock']),confirm(true),q('alcance','Todos los canales',['all'],false),...cs],v=>{const ids=pick(v,cs.map(p=>p.name));if(Boolean(v.alcance)===Boolean(ids.length))fail('Selecciona canales o Todos, no ambos.');return [v.accion,v.confirmacion,...(v.alcance?['all']:ids)];});
 add('official',[a(['plan','create','publish','update','auto','voice'],false),confirm(),q('panel','Panel a publicar',['info','setup','directory','status'],false),t('texto','Anuncio confirmado'),q('modo','Estado del servicio',['on','off','status','clean'],false),c('canal',false,[0,2,5]),t('mensaje','ID de mensaje',false,100),t('playlist','ID de playlist local',false,100)],v=>{const x=v.accion||'plan';if(x==='plan'){only(v,'accion');return [x];}if(x==='create'){only(v,'accion','confirmacion');return [x,need(v.confirmacion,'confirmacion')];}if(x==='publish'){only(v,'accion','panel');return [x,need(v.panel,'panel')];}if(x==='update'){only(v,'accion','texto');return [x,need(v.texto,'texto')];}const k=need(v.modo,'modo');if(k==='on'){only(v,'accion','modo','canal',...(x==='voice'?['playlist']:[]));return [x,k,need(v.canal,'canal'),v.playlist].filter(Boolean);}if(k==='clean'&&x==='auto'){only(v,'accion','modo','mensaje');return [x,k,need(v.mensaje,'mensaje')];}only(v,'accion','modo');if(k==='clean')fail('Acción no disponible para voz.');return [x,k];});
