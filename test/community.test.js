@@ -479,7 +479,7 @@ test('/setup reconoce Administrador de Discord aunque el rol Admin de Timmy sea 
         assert.match((await pressSetup(h, h.mod, menu, [section])).payload.content, /Solo el dueño/);
     }
     assert.equal(cfg.staffPolicy.mode, 'audit');
-    assert.match(await h.send(h.mod, '!staffconfig off'), /Solo el dueño/);
+    assert.match(await h.send(h.mod, '!staffconfig mode off'), /Solo el dueño.*Admin designado/);
     h.mod.permissions.remove(P.Administrator);
     await pressSetup(h, h.mod, modal.modal, [], h.guild, { prefix: '?' });
     assert.equal(cfg.prefix, '!');

@@ -156,7 +156,7 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
         const me = ctx.guild.members.me;
         const botStatus = me ? (me.permissions.has(P.BanMembers) ? 'Tengo **Banear miembros**.' : 'A mi rol le falta **Banear miembros**.') : 'Permisos del bot pendientes de comprobar.';
         card.setDescription([
-            'El dueño y los miembros con **Administrador** pueden solicitar baneos.',
+            'Los baneos requieren ser dueño o tener **Administrador**. Si la jerarquía de Timmy está activa, los rangos Staff y Mod no pueden solicitar baneos.',
             ctx.user.id === ctx.guild.ownerId ? 'Discord te identifica como dueño de este servidor.' : 'Tu cuenta tiene **Administrador**.',
             [botStatus, botRoleInfo(me, ctx.guild)].filter(Boolean).join(' '),
             'Baneos ' + (cfg.bansEnabled ? 'activados' : 'desactivados') + '. Para ver el acceso de un rol, selecciónalo abajo.'
@@ -373,7 +373,7 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
         if (action === 'inspect-role' && i.isRoleSelectMenu()) {
             const role = await getRole(ctx, i.values[0], true);
             notice = roleName(role.id) + (role.permissions.has(P.Administrator)
-                ? ' concede **Administrador**. Sus miembros pueden usar /setup y solicitar baneos.'
+                ? ' concede **Administrador**. Sus miembros pueden usar /setup sin un rol adicional de Timmy.'
                 : ' por sí solo no concede **Administrador**.');
             page = 'moderation';
         }

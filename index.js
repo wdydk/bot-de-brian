@@ -1464,7 +1464,10 @@ function buildBot({ store, client, ai } = {}) {
             ctx.delegatedRoles = store.guild(ctx.guild.id).delegatedRoles;
             ctx.staffPolicy = policyOf(store.guild(ctx.guild.id));
         }
-        if (!canUse(d, ctx)) throw new UserError(d.adminOnly ? 'Solo el dueño del servidor o alguien con Administrador puede usar este comando.' : 'No tienes el permiso necesario para esta acción.');
+        if (!canUse(d, ctx)) {
+            if (d.name === 'staffconfig') throw new UserError('Solo el dueño o el Admin designado en Timmy con Administrador de Discord puede configurar la jerarquía.');
+            throw new UserError(d.adminOnly ? 'Solo el dueño del servidor o alguien con Administrador puede usar este comando.' : 'No tienes el permiso necesario para esta acción.');
+        }
         const key = `${ctx.guild?.id || 'dm'}:${ctx.user.id}`;
         if (!fromAsk) {
             if (cooldown.get(key)) throw new UserError('Espera un momento antes del siguiente comando.');
