@@ -19,11 +19,8 @@ class BulkRoles {
         const role = await ctx.guild.roles.fetch(roleId, { force: true });
         requirePermission(bot, P.ManageRoles);
         safeRole(role, bot, actor);
-        guardCommunityRole(role, cfg);
+        guardCommunityRole(role, cfg, this.store.data?.tickets);
         guardEarnedRole(role, cfg);
-        if (role.permissions.toArray().some(name => /^(?:Manage|Administrator|ViewAuditLog|ViewGuildInsights|Ban|Kick|Moderate|Mute|Deafen|MoveMembers|MentionEveryone|PinMessages|BypassSlowmode)/u.test(name))) {
-            throw new UserError('El autorrol masivo solo admite roles sin privilegios administrativos o de moderación.');
-        }
         return {actor, bot, role};
     }
     eligible(target, {actor, bot, role}, operation='add') {
@@ -71,6 +68,8 @@ class BulkRoles {
                 }
                 try {
                     const target = await ctx.guild.members.fetch({user:job.ids[i],force:true});
+                    safeRole(checked.role, checked.bot, checked.actor);
+                    guardCommunityRole(checked.role, this.store.guild(ctx.guild.id), this.store.data?.tickets);
                     if (!this.eligible(target,checked,result.operation)) result.skipped++;
                     else {
                         await target.roles[result.operation](checked.role, 'Timmy: cambio masivo solicitado por ' + ctx.user.id);
@@ -81,7 +80,7 @@ class BulkRoles {
                     else {
                         result.failed++;
                         // Stop if Discord revoked role management or the role disappeared.
-                        if ([50013, 50001, 10011].includes(error.code)) result.stopped = true;
+                        if (error instanceof UserError || [50013, 50001, 10011].includes(error.code)) result.stopped = true;
                     }
                 }
                 result.remaining--;

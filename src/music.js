@@ -25,6 +25,12 @@ const YTDLP = process.env.YTDLP_PATH || 'yt-dlp';
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
 const BASE = ['--ignore-config', '--no-playlist', '--no-colors', '--socket-timeout', '15',
     '--retries', '0', '--extractor-retries', '0', '--js-runtimes', 'node'];
+// Only user controls follow a same-room transport switch. A fresh join uses defaults.
+function playbackSettings(previous) {
+    const settings = { volume: previous?.volume ?? 0.65, loop: previous?.loop ?? 'off' };
+    if (previous?.effects) settings.effects = { ...previous.effects };
+    return settings;
+}
 function requestStatus(session,requestId) {
     if (!session || session.destroyed) return 'failed';
     if (session.current?.track?.requestId === requestId) return 'started';
@@ -265,16 +271,16 @@ class Music {
     }
     async _connect(ctx,officialVoice=null) {
         const voice = officialVoice||await this.access(ctx);
-        let session = this.sessions.get(ctx.guild.id);
-        if (session) {
-            if (session.voiceId !== voice.id) throw new UserError('Ya hay una sesión en otro canal.');
-            if (session.backend !== 'lavalink') { session.text = ctx.channel; return session; }
-            if (session.current || session.queue.length) throw new UserError('Primero usa >stop para cambiar de Lavalink a Audius.');
-            await this._switchVoice(session);
+        const existing = this.sessions.get(ctx.guild.id);
+        if (existing) {
+            if (existing.voiceId !== voice.id) throw new UserError('Ya hay una sesión en otro canal.');
+            if (existing.backend !== 'lavalink') { existing.text = ctx.channel; return existing; }
+            if (existing.current || existing.queue.length) throw new UserError('Primero usa >stop para cambiar de Lavalink a Audius.');
+            await this._switchVoice(existing);
         }
-        session = { guild: ctx.guild, guildId: ctx.guild.id, voiceId: voice.id, text: ctx.channel,
+        const session = { guild: ctx.guild, guildId: ctx.guild.id, voiceId: voice.id, text: ctx.channel,
             voiceLease: this._voiceLease(ctx.guild, voice.id, officialVoice ? 'radio' : 'music'),
-            queue: [], current: null, volume: 0.65, loop: 'off', destroyed: false, idleTimer: null };
+            queue: [], current: null, ...playbackSettings(existing), destroyed: false, idleTimer: null };
         let connection, player;
         try {
             connection = session.connection = joinVoiceChannel({ channelId: voice.id, guildId: ctx.guild.id,
@@ -328,7 +334,7 @@ class Music {
             if (existing.current || existing.queue.length || existing.officialPinned) throw new UserError('Primero usa >stop para cambiar de motor de voz.');
             await this._switchVoice(existing);
         }
-        const s={backend:'lavalink',guild:ctx.guild,guildId:id,voiceId:voice.id,text:ctx.channel,queue:[],current:null,volume:.65,loop:'off',destroyed:false,idleTimer:null,
+        const s={backend:'lavalink',guild:ctx.guild,guildId:id,voiceId:voice.id,text:ctx.channel,queue:[],current:null,...playbackSettings(existing),destroyed:false,idleTimer:null,
             voiceLease:this._voiceLease(ctx.guild,voice.id,'lavalink'),
             player:{state:{status:'idle'},stop(){this.state.status='idle';}}};
         try{
@@ -338,7 +344,7 @@ class Music {
                 onEvent:(token,reason,error)=>this._scheduleFinish(s,token,reason,error),
                 onLost:()=>{this.serial.run(id,()=>{if(this.sessions.get(id)===s){this._destroy(s);return s.text.send({content:'❌ Se desconectó Lavalink. Puedes volver a usar Audius o intentar de nuevo.',allowedMentions:{parse:[]}}).catch(()=>{});}}).catch(()=>{});}});
             s.connection=connection;this.sessions.set(id,s);
-            await connection.connect();this._idleTimer(s);return s;
+            await connection.connect(s.volume);this._idleTimer(s);return s;
         }
         catch(error){this._destroy(s);throw error;}
     }

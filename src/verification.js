@@ -1,7 +1,5 @@
 'use strict';
 
-const fs = require('node:fs');
-const path = require('node:path');
 const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, MessageFlags,
     ModalBuilder, TextInputBuilder, TextInputStyle } = require('discord.js');
 const { randomBytes } = require('node:crypto');
@@ -9,6 +7,7 @@ const { UserError, Serial, cut, ExpiringCache } = require('./core');
 const { isAdmin } = require('./access');
 const { P } = require('./permissions');
 const { checkedRole } = require('./rewards');
+const { guardCommunityRole } = require('./delegation');
 
 const row = (...controls) => new ActionRowBuilder().addComponents(controls);
 const button = (action, label, style = ButtonStyle.Secondary) => new ButtonBuilder()
@@ -119,9 +118,7 @@ class Verification {
         });
     }
     async archive(guild,channel,reason){
-        const body=await this.tickets.transcript(channel);
-        fs.writeFileSync(path.join(this.tickets.directory,channel.id+'.txt'),body,{mode:0o600});
-        await channel.delete(reason);
+        await this.tickets.archiveAndDelete(channel,reason);
         this.record(guild,channel.id,null);
     }
     async sweep(guild,now=Date.now()){
@@ -225,12 +222,16 @@ class Verification {
                     throw new UserError('La configuración cambió. Cierra este ticket y usa el panel actual para una nueva solicitud.');
                 }
                 const target = await i.guild.members.fetch({ user: entry.userId, force: true });
-                const grant = await checkedRole(i.guild, entry.roleId, cfg, actor, 'verification');
-                const remove = entry.removeRoleId && await checkedRole(i.guild, entry.removeRoleId, cfg, actor, 'verification-remove');
+                const grant = await checkedRole(i.guild, entry.roleId, cfg, actor, 'verification', this.store.data?.tickets);
+                const remove = entry.removeRoleId && await checkedRole(i.guild, entry.removeRoleId, cfg, actor, 'verification-remove', this.store.data?.tickets);
+                guardCommunityRole(grant, cfg, this.store.data?.tickets);
                 // Once Discord accepts the grant, retries must finish the same decision.
                 if (entry.status !== 'aprobando') this.record(i.guild, id, { ...entry, status: 'aprobando' });
                 if (!target.roles.cache.has(grant.id)) await target.roles.add(grant, 'Verificación aprobada por ' + actor.id);
-                if (remove && target.roles.cache.has(remove.id)) await target.roles.remove(remove, 'Verificación aprobada por ' + actor.id);
+                if (remove && target.roles.cache.has(remove.id)) {
+                    guardCommunityRole(remove, cfg, this.store.data?.tickets);
+                    await target.roles.remove(remove, 'Verificación aprobada por ' + actor.id);
+                }
                 notice = 'Verificación aprobada. Se te asignó <@&' + grant.id + '>.';
             } else {
                 if (entry.denyReason && action !== 'reason') throw new UserError('Indica el motivo de la denegación.');

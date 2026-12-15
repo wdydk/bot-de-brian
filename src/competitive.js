@@ -3,6 +3,7 @@ const {randomUUID}=require('node:crypto');
 const {EmbedBuilder,escapeMarkdown}=require('discord.js');
 const {UserError,Serial}=require('./core');
 const {isAdmin}=require('./access');
+const {guardSelfAssignable}=require('./delegation');
 const {ensureRankRoles,syncRankRoles}=require('./competitive-ranks');
 const tournaments=require('./tournaments');
 const PHASES=['Elite','Avanzado','Intermedio','Aprendiz','Principiante'];
@@ -76,6 +77,7 @@ class Competitive{
                 if(!role||role.id===ctx.guild.id||role.managed)throw new UserError('Elige un rol normal de árbitro.');
                 if(s.refereeRole!==role.id&&Object.values(this.store.data?.tickets||{}).some(t=>t.competitive&&t.guildId===ctx.guild.id))throw new UserError('Cierra los tickets competitivos abiertos antes de cambiar el rol Referee.');
                 if(Object.values(s.rankRoles||{}).includes(role.id))throw new UserError('No uses un rol de rango como Referee.');
+                guardSelfAssignable(role.id,this.store.guild(ctx.guild.id));
                 s.refereeRole=role.id;
             }else if(key==='channelId'){
                 const ch=await ctx.guild.channels.fetch(value);

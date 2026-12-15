@@ -49,14 +49,18 @@ class BoosterRoles {
                 const options = { name, colors:{primaryColor:color}, reason:'Rol personal de booster '+id };
                 let role = await this.known(i.guild,id);
                 if (role) {
-                    safeRole(role,me); guardCommunityRole(role,this.store.guild(i.guild.id));
+                    safeRole(role,me); guardCommunityRole(role,this.store.guild(i.guild.id),this.store.data?.tickets);
                     if (role.permissions.bitfield !== 0n) throw new UserError('El equipo cambió los permisos del rol. Pide que revise tu rol personal.');
                     await role.edit(options);
                 } else {
                     role = await i.guild.roles.create({ ...options, permissions:[], hoist:false, mentionable:false });
                     try { this.remember(i.guild,id,role.id); } catch (e) { await role.delete('No se pudo guardar el rol personal'); throw e; }
                 }
-                if (!member.roles.cache.has(role.id)) await member.roles.add(role,'Boost activo');
+                if (!member.roles.cache.has(role.id)) {
+                    safeRole(role,me);
+                    guardCommunityRole(role,this.store.guild(i.guild.id),this.store.data?.tickets);
+                    await member.roles.add(role,'Boost activo');
+                }
                 await i.editReply({ content:'Tu rol <@&'+role.id+'> está listo.',allowedMentions:{parse:[]} });
             });
         }
@@ -71,7 +75,7 @@ class BoosterRoles {
             }
             const role = await this.known(guild,id);
             if (role) {
-                safeRole(role,await guild.members.fetchMe()); guardCommunityRole(role,this.store.guild(guild.id));
+                safeRole(role,await guild.members.fetchMe()); guardCommunityRole(role,this.store.guild(guild.id),this.store.data?.tickets);
                 if (role.permissions.bitfield !== 0n) throw new UserError('El rol personal cambió de permisos y requiere revisión.');
                 await role.delete('Fin del rol personal de booster');
             }

@@ -214,7 +214,11 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
         const p=policyOf(cfg);
         card.setTitle('Jerarquía de Staff').setDescription('Staff: '+(roleIds(p.staff).map(roleName).join(', ')||'—')+' · Mod: '+(roleIds(p.mod).map(roleName).join(', ')||'—')+' · Admin: '+(roleIds(p.admin).map(roleName).join(', ')||'—')+'\nAvisos: '+channelName(p.channel)+'\nModo: '+p.mode+' · Timeout: '+p.minutes+' min\nEl dueño y el Admin designado pueden configurar Staff, Mod, avisos, sanciones y whitelist. Solo el dueño cambia el rol Admin.');
         if(canConfigure(ctx.member,ctx.guild,cfg)) {
-            for(const [key,label] of [['staff','Staff'],['mod','Mod'],['admin','Admin']].filter(([key])=>key!=='admin'||ctx.user.id===ctx.guild.ownerId)) rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx,'staff-'+key)).setPlaceholder('Elegir rol '+label).setMinValues(0).setMaxValues(10).setDefaultRoles(...roleIds(p[key]))));
+            for(const [key,label] of [['staff','Staff'],['mod','Mod'],['admin','Admin']]) {
+                if(key==='admin' && ctx.user.id!==ctx.guild.ownerId) continue;
+                const current=roleIds(p[key]).filter(id=>!ctx.guild.roles?.cache||ctx.guild.roles.cache.has(id));
+                rows.push(row(new RoleSelectMenuBuilder().setCustomId(idFor(ctx,'staff-'+key)).setPlaceholder('Elegir rol '+label).setMinValues(0).setMaxValues(10).setDefaultRoles(...current)));
+            }
             rows.push(row(new ChannelSelectMenuBuilder().setCustomId(idFor(ctx,'staff-channel')).setPlaceholder('Elegir canal de avisos').addChannelTypes(ChannelType.GuildText)));
             rows.push(row(button(ctx,'staff-audit','Solo avisos'),button(ctx,'staff-enforce','Sancionar'),button(ctx,'staff-off','Apagar'),button(ctx,'staffwhitelist','Whitelist'),button(ctx,'home','Inicio')));
         }else rows.push(row(button(ctx,'home','Inicio'),close));

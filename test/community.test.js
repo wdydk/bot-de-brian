@@ -6,6 +6,7 @@ const fs = require('node:fs'), os = require('node:os'), path = require('node:pat
 const { EventEmitter } = require('node:events');
 const { ChannelType, Collection, MessageType, PermissionsBitField } = require('discord.js');
 const { Store, knowledgeText } = require('../src/core');
+const { Tickets } = require('../src/tickets');
 const { P } = require('../src/permissions');
 const { buildBot } = require('../index');
 const { Assistant } = require('../src/ai');
@@ -677,10 +678,19 @@ function communityGuild(t) {
     h.channel.type = ChannelType.GuildText; h.channel.guildId = guild.id;
     const channels = new Collection([h.channel, category, dest].map(ch => [ch.id, ch]));
     guild.channels = { cache: channels, fetch: async id => channels.get(id), async create(opts) {
+        const history = new Collection();
         const room = { id: String(610000000000000001n + BigInt(rooms.length)), guild, opts, name: opts.name,
-            send: async data => { logs.push(data); return { id: '711111111111111111' }; },
+            send: async data => {
+                logs.push(data);
+                const msg = { id: String(711111111111111111n + BigInt(history.size)), createdTimestamp: Date.now(),
+                    author: {id: ids.bot, tag: 'Timmy'}, attachments: new Collection(),
+                    edit: async payload => { msg.embeds = payload.embeds.map(e => e.toJSON()); return msg; } };
+                await msg.edit(data);
+                history.set(msg.id, msg);
+                return msg;
+            },
             delete: async () => channels.delete(room.id),
-            messages: { fetch: async () => new Collection() } };
+            messages: { fetch: async arg => typeof arg === 'string' ? history.get(arg) : arg.before ? new Collection() : history } };
         channels.set(room.id, room); rooms.push(room); return room;
     } };
     const click = async (who, page, label, values = []) => (await pressSetup(h, who, setupControl(page, label), values)).payload;
@@ -849,7 +859,9 @@ test('verificación revisada publica un panel, aísla el ticket, entrega y retir
     assert.equal(h.normal.roles.cache.has(grant.id), true); assert.equal(h.normal.roles.cache.has(pending.id), false);
     assert.match((await h.verify(h.mod, room, 'tm:verify:approve')).text, /ya tiene/);
     await h.verify(h.owner, room, 'tm:verify:close');
-    assert.ok(fs.existsSync(path.join(h.dir, 'transcripts', room.id + '.txt')));
+    const transcript = fs.readFileSync(path.join(h.dir, 'transcripts', room.id + '.txt'), 'utf8');
+    assert.match(transcript, /¿Cómo te llamas\?: Papu/);
+    assert.match(transcript, /¿Leíste las reglas\?: Sí/);
     assert.equal(h.cfg.verificationTickets[room.id], undefined);
 });
 test('Ask reconoce el acceso de Discord y envía las consultas creativas al asistente', async t => {
@@ -1224,6 +1236,22 @@ test('desactivar la IA por DM también cubre translate y support', async t => {
     assert.equal(calls.length, 1);
 });
 
+test('/setup deja al Admin designado apagar las sanciones aunque falte un rol',async t=>{
+    const h=harness(t), cfg=h.store.guild(ids.guild);
+    h.role.permissions=new PermissionsBitField([P.Administrator]);
+    h.mod.permissions.add(P.Administrator);
+    const previous={mode:'enforce',staff:'310000000000000002',mod:'310000000000000003',admin:ids.role,
+        channel:h.channel.id,minutes:12,whitelist:[ids.member],revision:5};
+    cfg.staffPolicy=previous;
+    const home=(await pressSetup(h,h.mod)).payload;
+    const hierarchy=(await pressSetup(h,h.mod,setupControl(home,'Elige una función'),['staffpolicy'])).payload;
+    const selector=setupControl(hierarchy,'Elegir rol Staff');
+    assert.deepEqual(selector.default_values||[],[]);
+    const result=(await pressSetup(h,h.mod,setupControl(hierarchy,'Apagar'))).payload;
+    assert.match(result.content,/Jerarquía guardada/);
+    assert.deepEqual(cfg.staffPolicy,{...previous,mode:'off',revision:6});
+});
+
 test('designated Admin manages staff whitelist directly in setup and cannot change Admin designation',async t=>{
     const h=harness(t);
     h.role.permissions=new PermissionsBitField([P.Administrator]);
@@ -1259,12 +1287,14 @@ test('verification automatic closure only archives due approvals and preserves p
  const gid=h.guild.id,id='611111111111111111',pending='622222222222222222',now=Date.now();
  const cfg=h.cfg;cfg.verification.enabled=true;cfg.verification.autoClose=true;
  cfg.verificationTickets={[id]:{userId:h.normal.id,status:'aprobada',closeAt:now-1},[pending]:{userId:h.normal.id,status:'pendiente',closeAt:now-1}};
- const deleted=[];const room={id,guild:h.guild,type:ChannelType.GuildText,delete:async()=>deleted.push(id)};
+ const msg={id:'712345678901234567',createdTimestamp:now,author:{tag:'Timmy',id:ids.bot},content:'private transcript',embeds:[],attachments:new Collection()};
+ const deleted=[];const room={id,guild:h.guild,type:ChannelType.GuildText,delete:async()=>deleted.push(id),
+     messages:{fetch:async arg=>arg.before?new Collection():new Collection([[msg.id,msg]])}};
  h.guild.channels.fetch=async key=>key===id?room:null;
- const verify=new Verification(h.store,{directory:path.join(h.dir,'transcripts'),transcript:async()=> 'private transcript'},async()=>{});
+ const verify=new Verification(h.store,new Tickets({},h.store,async()=>{}),async()=>{});
  await verify.sweep(h.guild,now);
  assert.deepEqual(deleted,[id]);assert.equal(cfg.verificationTickets[id],undefined);assert.ok(cfg.verificationTickets[pending]);
- assert.equal(fs.readFileSync(path.join(h.dir,'transcripts',id+'.txt'),'utf8'),'private transcript');
+ assert.match(fs.readFileSync(path.join(h.dir,'transcripts',id+'.txt'),'utf8'),/private transcript/);
 });
 
 test('custom XP designer stores exact thresholds, preserves defaults and grants through real message events',async t=>{

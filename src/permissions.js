@@ -3,7 +3,9 @@ const { PermissionsBitField: { Flags: P } } = require('discord.js');
 const { UserError } = require('./core');
 const DANGEROUS = [P.Administrator, P.ManageGuild, P.ManageRoles, P.ManageChannels,
     P.ManageMessages, P.ManageWebhooks, P.BanMembers, P.KickMembers, P.ModerateMembers,
-    P.MentionEveryone, P.ManageEvents, P.ManageThreads, P.ManageNicknames];
+    P.MentionEveryone, P.ManageEvents, P.ManageThreads, P.ManageNicknames,
+    P.ViewAuditLog, P.MuteMembers, P.DeafenMembers, P.MoveMembers, P.ManageGuildExpressions,
+    P.PinMessages, P.BypassSlowmode, P.ViewGuildInsights, P.ViewCreatorMonetizationAnalytics];
 function requirePermission(member, permission) {
     if (!member?.permissions.has(permission)) throw new UserError('No tienes el permiso necesario para esta acción.');
 }
@@ -18,14 +20,21 @@ function requireHierarchy(actor, target, bot) {
         throw new UserError('El rol del bot debe estar por encima del miembro.');
     }
 }
+function hasSensitivePermissions(role) {
+    if (role.permissions.any(DANGEROUS)) return true;
+    for (const channel of role.guild?.channels?.cache?.values?.() || []) {
+        if (channel.permissionOverwrites?.cache?.get(role.id)?.allow?.any?.(DANGEROUS)) return true;
+    }
+    return false;
+}
 function safeRole(role, bot, actor = null) {
     if (!role || role.id === role.guild.id || role.managed || !role.editable) {
         throw new UserError('Ese rol no es editable por el bot.');
     }
-    if (role.permissions.any(DANGEROUS)) throw new UserError('Solo se permiten roles sin permisos de moderación o administración.');
+    if (hasSensitivePermissions(role)) throw new UserError('Solo se permiten roles sin permisos de moderación o administración.');
     if (bot.roles.highest.comparePositionTo(role) <= 0) throw new UserError('Mueve el rol del bot por encima de ese rol.');
     if (actor && actor.id !== actor.guild.ownerId && actor.roles.highest.comparePositionTo(role) <= 0) {
         throw new UserError('Solo puedes gestionar roles por debajo del tuyo.');
     }
 }
-module.exports = { P, DANGEROUS, requirePermission, requireHierarchy, safeRole };
+module.exports = { P, DANGEROUS, requirePermission, requireHierarchy, hasSensitivePermissions, safeRole };

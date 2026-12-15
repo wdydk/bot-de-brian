@@ -36,7 +36,7 @@ Timmy busca la mejor variante de reproducción sin marca de TikTok y conserva su
 | `>snipeconfig on \| off` | Activa o desactiva snipe | Administrador / dueño |
 | `>automod on \| off` | Activa o desactiva automod | Administrador / dueño |
 | `>aiconfig on \| off` | Activa o desactiva ai | Administrador / dueño |
-| `>knowledge add nombre <texto> \| remove nombre \| list \| clear` | Fichas de información IA de este servidor | Administrador / dueño |
+| `>knowledge add nombre <texto> \| remove nombre \| list \| clear CONFIRMAR` | Fichas de información IA de este servidor | Administrador / dueño |
 | `>config` | Muestra la configuración actual | Administrador / dueño |
 | `>autoreact add "frase" emoji \| remove "frase" \| list` | Reacciona a palabras o frases | Administrador / dueño |
 | `>responder add nombre <texto> \| remove nombre \| list` | Responde a una palabra sola o con prefijo | Administrador / dueño |

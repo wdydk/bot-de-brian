@@ -9,7 +9,14 @@ const serial=new Serial();
 const voluntaryText=(name,kind)=>'Rol voluntario: '+name+'\n'+(kind==='reaction'?'Reacciona con ✅ para obtenerlo o ❌ para quitarlo.':'Elige obtener o retirar el rol.');
 const starConfig=cfg=>({enabled:false,source:null,destination:null,threshold:3,revision:0,...cfg.starboard});
 async function channel(g,actor,id){const c=await g.channels.fetch(idOf(id)),me=await g.members.fetchMe({force:true});if(c?.type!==ChannelType.GuildText||!c.permissionsFor(actor)?.has([P.ViewChannel,P.SendMessages])||!c.permissionsFor(me)?.has([P.ViewChannel,P.SendMessages,P.ReadMessageHistory]))throw new UserError('Elige un canal de texto accesible.');return c;}
-async function volunteer(g,cfg,id,actor=null){const role=await g.roles.fetch(id,{force:true}),me=await g.members.fetchMe({force:true});if(!me.permissions.has(P.ManageRoles))throw new UserError('Timmy necesita Gestionar roles.');safeRole(role,me,actor);guardCommunityRole(role,cfg);guardEarnedRole(role,cfg);if(role.permissions.any([P.ViewAuditLog,P.MuteMembers,P.DeafenMembers,P.MoveMembers,P.ManageGuildExpressions,P.PinMessages]))throw new UserError('Elige un rol sin privilegios.');return role;}
+async function volunteer(g,cfg,id,actor=null,tickets){
+ const role=await g.roles.fetch(id,{force:true}),me=await g.members.fetchMe({force:true});
+ if(!me.permissions.has(P.ManageRoles))throw new UserError('Timmy necesita Gestionar roles.');
+ safeRole(role,me,actor);
+ guardCommunityRole(role,cfg,tickets);
+ guardEarnedRole(role,cfg);
+ return role;
+}
 class CommunityExpansion{
  constructor(store){this.store=store;this.rate=new ExpiringCache(10000,5000);}
  async save(g,member,form,{discord=false}={}){
@@ -27,17 +34,19 @@ class CommunityExpansion{
    }
    if(action!=='publish'||form.get('confirm')!=='yes')throw new UserError('Confirma la publicación.');
    if(Object.keys(cfg.voluntaryPanels||{}).length>=30)throw new UserError('Máximo 30 paneles nuevos.');
-   const ch=await channel(g,member,form.get('channel')),role=await volunteer(g,cfg,idOf(form.get('role')),member),kind=form.get('kind');
+   const ch=await channel(g,member,form.get('channel')),role=await volunteer(g,cfg,idOf(form.get('role')),member,this.store.data?.tickets),kind=form.get('kind');
    if(!['button','menu','reaction'].includes(kind))throw new UserError('Tipo inválido.');
    const payload={content:voluntaryText(role.name,kind),allowedMentions:{parse:[]},components:[]};
    if(kind==='button')payload.components=[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:vol:add').setLabel('Obtener').setStyle(ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:vol:remove').setLabel('Quitar').setStyle(ButtonStyle.Secondary))];
    if(kind==='menu')payload.components=[new ActionRowBuilder().addComponents(new StringSelectMenuBuilder().setCustomId('tm:vol:menu').setPlaceholder('Elige una acción').addOptions({label:'Obtener '+role.name.slice(0,70),value:'add'},{label:'Quitar '+role.name.slice(0,70),value:'remove'}))];
    return serial.run(g.id,async()=>{
      const live=this.store.guild(g.id);if(Object.keys(live.voluntaryPanels||{}).length>=30)throw new UserError('Límite alcanzado.');
-     await volunteer(g,live,role.id,member);
+     await volunteer(g,live,role.id,member,this.store.data?.tickets);
      const msg=await ch.send(payload);
      try {
        if(kind==='reaction'){await msg.react('✅');await msg.react('❌');}
+       guardCommunityRole(role,live,this.store.data?.tickets);
+       guardEarnedRole(role,live);
        this.store.patchGuild(g.id,{voluntaryPanels:{...live.voluntaryPanels,[msg.id]:{channel:ch.id,role:role.id,kind}},roleButtons:{...live.roleButtons,[msg.id]:role.id}});
      }catch(error){await msg.delete().catch(()=>{});throw error;}
    });
@@ -55,7 +64,7 @@ class CommunityExpansion{
  async grant(g,user,msg,action,kind){
   return serial.run(g.id+':'+user,async()=>{
    const cfg=this.store.guild(g.id),p=cfg.voluntaryPanels?.[msg.id];if(!p||p.channel!==msg.channelId||p.kind!==kind||!['add','remove'].includes(action))throw new UserError('Panel no activo.');
-   const m=await g.members.fetch({user,force:true}),role=await volunteer(g,cfg,p.role);
+   const m=await g.members.fetch({user,force:true}),role=await volunteer(g,cfg,p.role,null,this.store.data?.tickets);
    if(m.user.bot||!msg.channel.permissionsFor(m)?.has(P.ViewChannel))throw new UserError('No tienes acceso.');
    if(action==='add')await m.roles.add(role,'Rol voluntario');else await m.roles.remove(role,'Rol voluntario');
   });

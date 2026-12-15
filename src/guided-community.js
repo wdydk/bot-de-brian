@@ -108,7 +108,7 @@ class GuidedCommunity {
         const c=prompt.match(/<#(\d{17,20})>/)?.[1], role=prompt.match(/<@&(\d{17,20})>/)?.[1];
         const member=await this.admin(ctx.guild,ctx.user.id);
         if(c)d.channel=(await this.destination(ctx.guild,member,c,kind)).id;
-        if(role&&kind==='reaction'){const selected=await volunteer(ctx.guild,this.store.guild(ctx.guild.id),role,member);d.role=selected.id;d.roleName=selected.name;}
+        if(role&&kind==='reaction'){const selected=await volunteer(ctx.guild,this.store.guild(ctx.guild.id),role,member,this.store.data?.tickets);d.role=selected.id;d.roleName=selected.name;}
         if(kind!=='reaction') {
             d.offerAI=Boolean(prompt.replace(/<#\d{17,20}>/gu,'').trim()&&this.canDraftGreeting(d.guild));
             d.design=d.offerAI?'ai':'current';
@@ -149,12 +149,12 @@ class GuidedCommunity {
                 await i.update(this.view(id,d,member));
                 return true;
             }
-            if(action==='role'&&i.isRoleSelectMenu()&&d.kind==='reaction'){await i.deferUpdate();const selected=await volunteer(i.guild,this.store.guild(i.guild.id),i.values[0],member);d.role=selected.id;d.roleName=selected.name;await i.editReply(this.view(id,d));return true;}
+            if(action==='role'&&i.isRoleSelectMenu()&&d.kind==='reaction'){await i.deferUpdate();const selected=await volunteer(i.guild,this.store.guild(i.guild.id),i.values[0],member,this.store.data?.tickets);d.role=selected.id;d.roleName=selected.name;await i.editReply(this.view(id,d));return true;}
             if(action!=='confirm'||!i.isButton()||!d.channel||(d.kind==='reaction'&&!d.role))throw new UserError('Completa los pasos antes de confirmar.');
             await i.deferUpdate();
             await this.destination(i.guild,member,d.channel,d.kind);
             if(d.kind==='reaction'){
-                const selected=await volunteer(i.guild,this.store.guild(i.guild.id),d.role,member);
+                const selected=await volunteer(i.guild,this.store.guild(i.guild.id),d.role,member,this.store.data?.tickets);
                 if(selected.name!==d.roleName){d.roleName=selected.name;await i.editReply(this.view(id,d));return true;}
                 const fields=new Map(Object.entries({section:'volunteer',action:'publish',confirm:'yes',channel:d.channel,role:d.role,kind:'reaction'}));
                 await this.community.save(i.guild,member,fields,{discord:true});

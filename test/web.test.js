@@ -513,6 +513,60 @@ test('la instalación personal usa solamente el permiso de comandos de Discord',
     assert.equal(h.controls.tokenCalls, 0);
 });
 
+test('jerarquía web conserva varios roles por nivel y permite apagar con referencias eliminadas', async t => {
+    const h=await harness(t), {cookie}=await h.login(), route='/servers/'+A+'/panel';
+    const guild=h.client.guilds.cache.get(A), cfg=h.store.guild(A);
+    guild.ownerId=U;
+    const ids=Array.from({length:6},(_,i)=>'4400000000000000'+i);
+    const cache=new Map(ids.map((id,i)=>[id,{id,name:'Rango <'+i+'>',editable:true,
+        permissions:new PermissionsBitField(i>=4?[P.Administrator]:[])}]));
+    guild.roles={cache,fetch:async id=>id?cache.get(id):cache};
+    const channel={id:'55000000000000000',type:0,name:'avisos',permissionsFor:m=>m.permissions};
+    guild.channels={cache:new Map([[channel.id,channel]]),fetch:async id=>guild.channels.cache.get(id)};
+    guild.members.fetchMe=async()=>({permissions:new PermissionsBitField([P.Administrator]),roles:{highest:{comparePositionTo:()=>1}}});
+    const initial={staff:[ids[1],ids[0]],mod:ids.slice(2,4),admin:ids.slice(4),minutes:10,mode:'off',channel:channel.id,whitelist:[],revision:2};
+    cfg.staffPolicy=initial;
+    const page=async()=> (await h.request(route+'?seccion=staff',cookie)).text();
+    const html=await page();
+    assert.match(html,/Rango &lt;0&gt;/);
+    const fields=new URLSearchParams({section:'staff',minutes:'25',mode:'off',channel:channel.id});
+    for(const key of ['csrf','revision','rankEditor']) fields.set(key,html.match(new RegExp('name="'+key+'" value="([^"]+)"'))[1]);
+    for(const [,level,id] of html.matchAll(/type="checkbox" name="(staff|mod|admin)" value="(\d+)" checked/g))
+        fields.append(level,id);
+    for(const level of ['staff','mod','admin']) assert.deepEqual(fields.getAll(level),initial[level]);
+    const post=(body=fields)=>h.request(route,cookie,{method:'POST',headers:{Origin:'https://timmy.example'},body});
+    const oldTab=new URLSearchParams(fields);
+    oldTab.delete('rankEditor');
+    oldTab.set('staff','');
+    assert.equal((await post(oldTab)).status,400);
+    assert.deepEqual(cfg.staffPolicy,initial);
+    assert.equal((await post()).status,303);
+    assert.deepEqual(cfg.staffPolicy,{...initial,minutes:25,revision:3});
+    fields.set('revision','3');
+    fields.set('mode','enforce');
+    assert.equal((await post()).status,303);
+    assert.deepEqual(cfg.staffPolicy,{...initial,mode:'enforce',minutes:25,revision:4});
+    cache.delete(ids[0]);
+    guild.channels.cache.clear();
+    const broken=await page();
+    assert.match(broken,/Rol no disponible/);
+    assert.match(broken,/Canal no disponible/);
+    fields.set('mode','off');
+    fields.set('admin',ids[0]);
+    assert.equal((await post()).status,400); // stale form
+    assert.equal(cfg.staffPolicy.mode,'enforce');
+    fields.set('revision','4');
+    assert.equal((await post()).status,303);
+    assert.deepEqual(cfg.staffPolicy,{...initial,minutes:25,revision:5});
+    fields.set('revision','5');
+    fields.set('channel','');
+    fields.set('staff',ids[1]);
+    fields.set('admin',ids[4]);
+    fields.delete('mod');
+    assert.equal((await post()).status,303);
+    assert.deepEqual(cfg.staffPolicy,{...initial,staff:ids[1],admin:ids[4],mod:null,channel:null,minutes:25,revision:6});
+});
+
 test('custom editor AI is a draft only; save validates reserved names and guild isolation',async t=>{
     const h=await harness(t),{cookie}=await h.login(),route='/servers/'+A+'/panel';
     const page=await (await h.request(route+'?seccion=custom',cookie)).text();

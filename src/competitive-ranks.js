@@ -1,15 +1,16 @@
 'use strict';
 const {UserError}=require('./core');
 const {P,safeRole}=require('./permissions');
-const {guardCommunityRole,guardEarnedRole}=require('./delegation');
+const {guardCommunityRole}=require('./delegation');
+const {automaticRoleIds}=require('./role-policy');
 const names=[...Array.from({length:5},(_,i)=>'Phase '+i),'Low','Mid','High','Weak','Stable','Strong'];
 const key=n=>n.toLowerCase();
-async function validateRole(guild,cfg,role,me){
+function validateRole(guild,store,role,me){
+    const cfg=store.guild(guild.id);
     safeRole(role,me);
-    guardCommunityRole(role,{...cfg,delegatedRoles:cfg.delegatedRoles||{}});guardEarnedRole(role,cfg);
+    guardCommunityRole(role,cfg,store.data?.tickets);
     if(role.permissions.bitfield!==0n)throw new UserError('El rol '+role.name+' debe tener cero permisos.');
-    const reserved=[cfg.supportRole,cfg.autorole,cfg.tsb?.refereeRole,...Object.values(cfg.staffPolicy||{}).flat()];
-    if(reserved.includes(role.id))throw new UserError('Un rol competitivo no puede ser un rol de administración o soporte.');
+    if(automaticRoleIds(cfg,'ranks').has(role.id))throw new UserError('Un rol competitivo no puede ser un rol de entrega automática o voluntaria.');
     if(guild.channels.cache.some(ch=>ch.permissionOverwrites?.cache.get(role.id)?.allow.bitfield>0n))throw new UserError('El rol '+role.name+' concede acceso a canales. Retira esos permisos primero.');
 }
 async function ensureRankRoles(guild,store,s){
@@ -26,11 +27,11 @@ async function ensureRankRoles(guild,store,s){
             if(existing.size>1)throw new UserError('Hay más de un rol llamado '+name+'. Resuelve el duplicado.');
             role=existing.first();
             if(!role)role=await guild.roles.create({name,permissions:[],mentionable:false,hoist:false,reason:'Timmy TSB: rol visual competitivo'});
-            await validateRole(guild,store.guild(guild.id),role,me);
+            validateRole(guild,store,role,me);
             mapping[k]=role.id;
             // Persist each successfully mapped role even if later creation fails.
             s.rankRoles={...mapping};store.patchGuild(guild.id,{tsb:s});
-        }else await validateRole(guild,store.guild(guild.id),role,me);
+        }else validateRole(guild,store,role,me);
     }
     return mapping;
 }
@@ -48,11 +49,11 @@ async function syncRankRoles(guild,store,s,uid,rank){
     for(const roleId of Object.values(mapping)){
         const role=fresh.get(roleId);
         if(!role)continue;
-        await validateRole(guild,store.guild(guild.id),role,me);
+        validateRole(guild,store,role,me);
         if(member.roles.cache.has(roleId)&&!wanted.has(roleId))await member.roles.remove(roleId,'Timmy TSB: actualización de rango');
     }
     for(const roleId of wanted)if(!member.roles.cache.has(roleId)){
-        await validateRole(guild,store.guild(guild.id),fresh.get(roleId),me);
+        validateRole(guild,store,fresh.get(roleId),me);
         await member.roles.add(roleId,'Timmy TSB: rango evaluado por árbitro');
     }
 }

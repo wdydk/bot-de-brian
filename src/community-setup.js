@@ -7,6 +7,7 @@ const { UserError, ExpiringCache, Serial } = require('./core');
 const { isAdmin } = require('./access');
 const {canConfigure}=require('./staff-policy');
 const { P } = require('./permissions');
+const { guardCommunityRole } = require('./delegation');
 const { validateTemplate, httpURL } = require('./templates');
 const { MILESTONES, DEFAULT_MESSAGES, eventValues, checkedRole, roleName } = require('./rewards');
 const { verificationPanel } = require('./verification');
@@ -197,19 +198,29 @@ function communitySetup({ store, rewards, verification, protection, getChannel, 
                 if (s.enabled && kind !== 'levels' && !channel) throw new UserError('Elige el canal del módulo antes de guardar.');
             }
             if (isDesign(kind)) validateTemplate(s.template || DEFAULT_MESSAGES[kind], ctx.member, { values: eventValues(kind, s) });
+            // A new selection must be safe even when saved disabled. Keep a plain
+            // shutdown available for legacy setups with stale or conflicting IDs.
+            if (!designOnly && !s.enabled && ['verification', 'boosts'].includes(kind)) {
+                if (s.roleId && s.roleId !== current.roleId) await checkedRole(guild, s.roleId, cfg, ctx.member, kind, store.data?.tickets);
+                if (kind === 'verification' && s.removeRoleId && s.removeRoleId !== current.removeRoleId) {
+                    await checkedRole(guild, s.removeRoleId, cfg, ctx.member, 'verification-remove', store.data?.tickets);
+                }
+            }
             if (!designOnly && s.enabled) {
                 if (kind === 'levels') await rewards.provision(guild, ctx.member);
-                if (kind === 'boosts' && s.roleId) await checkedRole(guild, s.roleId, cfg, ctx.member, kind);
+                if (kind === 'boosts' && s.roleId) await checkedRole(guild, s.roleId, cfg, ctx.member, kind, store.data?.tickets);
                 if (kind === 'protection' && !cfg.logChannel) throw new UserError('Elige primero un canal en /setup → Moderación → Registros.');
                 if (kind === 'verification') {
                     if (!s.roleId || !s.categoryId) throw new UserError('Elige la categoría y el rol de verificación antes de guardar.');
                     const category = await getChannel(ctx, s.categoryId, true);
                     if (!category.permissionsFor(me)?.has([P.ViewChannel, P.ManageChannels, P.ManageRoles])) throw new UserError('Timmy necesita ver la categoría, Gestionar canales y Gestionar roles para abrir tickets privados.');
                     if (s.roleId === s.removeRoleId || s.roleId === s.applicantRole) throw new UserError('Distingue el rol que recibe la persona del que ya tiene al solicitar.');
-                    await checkedRole(guild, s.roleId, cfg, ctx.member, kind);
-                    if (s.removeRoleId) await checkedRole(guild, s.removeRoleId, cfg, ctx.member, 'verification-remove');
+                    const grant = await checkedRole(guild, s.roleId, cfg, ctx.member, kind, store.data?.tickets);
+                    const remove = s.removeRoleId && await checkedRole(guild, s.removeRoleId, cfg, ctx.member, 'verification-remove', store.data?.tickets);
                     if (s.applicantRole) await getRole(ctx, s.applicantRole, true);
                     Object.assign(next, await verification.publish(ctx, s, channel));
+                    guardCommunityRole(grant, cfg, store.data?.tickets);
+                    if (remove) guardCommunityRole(remove, cfg, store.data?.tickets);
                 }
             }
             store.patchGuild(guild.id, { [kind]: next });

@@ -144,7 +144,8 @@ Ejecuta los siguientes en Discord, reemplazando las menciones/IDs por los tuyos.
 
 - Bienvenidas/despedidas admiten `{user.mention}`, `{user.avatar}`, `{guild.name}`, `{guild.count}` y otras variables; consulta DISENO_Y_EMBEDS.md. Las variables anteriores `{user}`, `{username}`, `{server}`, `{count}` siguen funcionando, también en respuestas personalizadas.
 - `>autoreact remove "hola"` quita una reacción; `>autoreact list` muestra las configuradas.
-- Los roles automáticos y voluntarios deben ser roles sin poderes de moderación.
+- Los roles automáticos y voluntarios deben estar libres de permisos de moderación y de acceso reservado a soporte, arbitraje o mensajes eliminados. Timmy comprueba los permisos al configurar y entregar el rol. El dueño o el Admin designado puede usar `>serverpro check` para detectar conflictos anteriores. El diagnóstico no retira roles.
+- El panel web permite elegir hasta diez roles por nivel de Staff, Mod y Admin. Al apagar la protección se conservan los ajustes guardados, incluso si ya falta algún rol o el canal de avisos. Repara las referencias antes de reactivarla.
 - `>responder add redes ...` responde cuando alguien escribe `redes` solo, `>redes` o `>ask redes`.
 - `>welcome off`, `>goodbye off`, `>autorole off` y `>logs off` desactivan esas funciones.
 - Snipe está apagado inicialmente. `>snipe` y `>editsnipe` requieren Gestionar mensajes, solo recuperan texto observado mientras el bot estaba en línea y caducan a los 5 minutos. No recuperan archivos borrados ni mensajes previos al arranque. La respuesta llega por DM al usar prefijo, o de forma privada al usar slash.
@@ -163,7 +164,7 @@ Ejecuta los siguientes en Discord, reemplazando las menciones/IDs por los tuyos.
 - Gemini recibe las fotos de esa consulta y hasta 6 turnos de texto del mismo usuario y chat. El historial del bot guarda la pregunta y la respuesta, incluida la transcripción que dé Timmy. Las fotos se procesan en memoria para ese turno. En los tickets, el staff revisa las pruebas. Para consultar una foto con la IA, adjúntala al mencionar a Timmy o al usar `ask`.
 - El contexto se mantiene en RAM, caduca tras 2 horas sin uso y se pierde al reiniciar. `>forget` elimina el contexto de ese usuario en ese chat. `>privacy` explica el uso de datos.
 - `>aiconfig off` desactiva IA en el servidor. `AI_DM_ENABLED=false` desactiva la IA en DMs.
-- `>knowledge add nombre texto` permite hasta 20 fichas por servidor (4000 caracteres por ficha, 16000 en total). El formato anterior >knowledge texto sigue disponible. Los DMs no usan información de servidores.
+- `>knowledge add nombre texto` permite hasta 20 fichas por servidor (4000 caracteres por ficha, 16000 en total). El formato anterior `>knowledge texto` sigue disponible. Para vaciar el texto general, las fichas y las notas, usa `/knowledge accion:clear confirmacion:CONFIRMAR` o `>knowledge clear CONFIRMAR`. En la acción `general` de Discord incluso la palabra `clear` se guarda como texto. Los DMs no usan información de servidores.
 - La IA no ejecuta moderación, no lee otros canales, no entrega roles y no toma decisiones sobre reportes. Ya no existe Berserk/Hellflash ni castigos por insultar al personaje.
 - Hay cooldown por usuario y máximo 3 consultas simultáneas. No se envían múltiples llamadas al fallar por cuota. El consumo de Gemini es independiente de Railway. El modelo es configurable: si tu cuenta no tiene acceso al predeterminado, usa un modelo disponible para tu clave.
 
@@ -179,7 +180,7 @@ Los enlaces de Audius y la búsqueda pública de identificadores en Wikidata fun
 
 En un canal sin música activa, un administrador puede usar `>audiotest` para oír un tono de tres segundos y `>musicdiag` para ver conexión, volumen, número de pistas y último error. Si se oye el tono, prueba un enlace directo de una pista de Audius que permita el uso. Si el tono se queda en silencio, revisa los permisos Conectar y Hablar, el silencio del servidor y el volumen individual de Timmy en Discord.
 
-Hay una sesión por servidor. `>queue`, `>nowplaying`, `>skip`, `>pause`, `>resume`, `>volume`, `>loop`, `>shuffle` y `>stop` controlan la cola de voz. Los límites son 30 minutos por pista, 50 solicitudes pendientes por servidor y 10 por persona. La cola es temporal. No se requieren archivos locales. La biblioteca histórica y los datos del volumen se conservan sin cambios; el modo de compatibilidad se activa explícitamente con `MUSIC_LEGACY_LIBRARY=true`. [Detalles de reproducción](docs/MUSIC_CENTER.md).
+Hay una sesión por servidor. Al cambiar entre reproducción local y Lavalink en el mismo canal se conservan el volumen, los efectos y la repetición. Al detener y crear una sesión nueva se recuperan los ajustes iniciales. `>queue`, `>nowplaying`, `>skip`, `>pause`, `>resume`, `>volume`, `>loop`, `>shuffle` y `>stop` controlan la cola de voz. Los límites son 30 minutos por pista, 50 solicitudes pendientes por servidor y 10 por persona. La cola es temporal. No se requieren archivos locales. La biblioteca histórica y los datos del volumen se conservan sin cambios; el modo de compatibilidad se activa explícitamente con `MUSIC_LEGACY_LIBRARY=true`. [Detalles de reproducción](docs/MUSIC_CENTER.md).
 
 ### Configurar el control de Spotify en Railway
 
@@ -189,16 +190,18 @@ Hay una sesión por servidor. `>queue`, `>nowplaying`, `>skip`, `>pause`, `>resu
 
 ## Tickets
 
-1. Como dueño o administrador, configura categoría y rol específico de soporte con `>ticketsetup`.
+1. Como dueño o administrador, configura categoría y rol específico de soporte con `>ticketsetup`. Para cambiar el rol o la categoría, primero cierra los tickets normales de soporte. Los paneles adicionales y las partidas competitivas se gestionan por separado.
 2. Como dueño o administrador, publica `>ticketpanel` en un canal de texto. Los miembros usan `>ticket` para encontrar ese panel.
 3. Personaliza el diseño con `>ticketdesign`, las opciones con `>ticketoption` y menú/botones con `>ticketstyle`. Publica de nuevo el panel después de guardar los cambios.
 4. El usuario selecciona categoría y rellena un formulario de hasta 1000 caracteres.
 5. Se permite un ticket abierto por usuario y servidor. La IA responde al texto que envía el autor dentro del ticket.
 6. Soporte puede atender/reclamar el ticket y pausar/reactivar IA. Reclamar pausa IA automáticamente.
 7. Solo el autor y soporte pueden exportar/cerrar. El cierre necesita confirmación.
-8. Antes de eliminar el canal se guarda la transcripción en `/data/transcripts/ID.txt`; si falla el guardado no se elimina el canal.
+8. Antes de eliminar un ticket o una verificación, Timmy guarda la transcripción en `/data/transcripts/ID.txt`. Si no puede leer el historial, guardar el archivo o confirmar que el último mensaje sigue siendo el mismo, deja el canal abierto.
 
-Las transcripciones incluyen hasta los últimos 1000 mensajes y enlaces de adjuntos, no los archivos multimedia. Los enlaces pueden caducar. No se envían transcripciones a un canal público. Los administradores de Discord siempre pueden acceder a canales privados. Los registros de moderación solo anuncian IDs/estados de tickets, sin copiar su contenido.
+El archivo de cierre incluye el historial que Discord permite recuperar, en orden cronológico, y la solicitud original del ticket cuando está disponible. Los adjuntos aparecen como enlaces que pueden caducar. Descarga las pruebas importantes antes del cierre. La descarga manual con `/transcript` o el botón admite hasta 10 MiB. Si supera ese tamaño, Timmy avisa y conserva el historial completo al archivar el canal.
+
+No se envían transcripciones a un canal público. Los administradores de Discord siempre pueden acceder a canales privados. Los registros de moderación solo anuncian IDs/estados de tickets, sin copiar su contenido.
 
 Las transcripciones permanecen en el volumen hasta que el administrador las retire o borre el volumen. Define tu política de retención e informa a la comunidad.
 

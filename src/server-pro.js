@@ -2,7 +2,9 @@
 const { randomUUID }=require('node:crypto');
 const { ChannelType, PermissionsBitField, AttachmentBuilder, EmbedBuilder }=require('discord.js');
 const { UserError, Serial }=require('./core');
-const { P }=require('./permissions');
+const { P,hasSensitivePermissions }=require('./permissions');
+const { automaticRoleIds,ticketRoleIds }=require('./role-policy');
+const { isReservedRole }=require('./delegation');
 const { canConfigure,roleIds,policyOf }=require('./staff-policy');
 const {canUse,canShow}=require('./access');
 const serial=new Serial();
@@ -30,9 +32,16 @@ function recordActivity(store,guildId,event){
  if(list.some(x=>x.id===event.id))return;
  store.patchGuild(guildId,{serverActivity:[...list.filter(e=>e.at>=Date.now()-30*86400000),event].slice(-1000)});
 }
-function permissionReport(guild,roles,bot,cfg){
+function permissionReport(guild,roles,bot,cfg,tickets){
  const all=entries(roles),admin=roleIds(policyOf(cfg).admin),staff=[...roleIds(policyOf(cfg).staff),...roleIds(policyOf(cfg).mod)];
  const problems=[];
+ const ticketRoles=ticketRoleIds(cfg,guild.id,tickets);
+ for(const id of automaticRoleIds(cfg)){
+  const role=all.find(r=>r.id===id);
+  if(isReservedRole(cfg,id,ticketRoles)||role&&hasSensitivePermissions(role)){
+   problems.push('Rol automático o voluntario con acceso reservado ('+id+'). Entrega bloqueada. Revisa sus miembros y su configuración.');
+  }
+ }
  for(const id of admin){const r=all.find(x=>x.id===id);if(!r||!r.permissions.has(P.Administrator))problems.push('Admin inválido o eliminado: '+id);}
  for(const id of staff){const r=all.find(x=>x.id===id);if(!r)problems.push('Rango eliminado: '+id);else if(r.permissions.has(P.Administrator))problems.push('Staff/Mod tiene Administrador: '+r.name);else if(bot.roles.highest.comparePositionTo(r)<=0)problems.push('Timmy está debajo de '+r.name);}
  const everyone=all.find(x=>x.id===guild.id);
@@ -131,7 +140,7 @@ function installServerPro({add,store,log,privateReply,previewAdminPlan,analytics
    return card('Command Tester · '+def.name,'**Miembro:** <@'+target.id+'>\n**Canal:** <#'+ctx.channel.id+'>\n**Acceso inicial:** '+(result.allowed?'Permitido':'Denegado')+'\n\nNo se ejecutó el comando. La ejecución real puede requerir argumentos, permisos específicos, jerarquía o comprobaciones adicionales.\n\n**Uso:** '+def.usage);
   }
   if(command==='check'){
-   const problems=permissionReport(guild,await guild.roles.fetch(),await guild.members.fetchMe({force:true}),cfg);
+   const problems=permissionReport(guild,await guild.roles.fetch(),await guild.members.fetchMe({force:true}),cfg,store.data?.tickets);
    return card('Diagnóstico de permisos',problems.length?problems.map(x=>'• '+x).join('\n'):'No detecté problemas en las comprobaciones disponibles.');
   }
   if(command==='staff'){

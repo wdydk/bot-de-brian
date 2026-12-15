@@ -80,7 +80,7 @@ class LavaVoice {
         while(!this.closed&&Date.now()<end){if(await predicate())return;await sleep(interval);}
         throw new UserError('Lavalink no confirmó la conexión o el inicio a tiempo.');
     }
-    async connect() {
+    async connect(volume = 0.65) {
         const url=new URL('/v4/websocket',this.api.origin);url.protocol=url.protocol==='https:'?'wss:':'ws:';
         this.ws=new this.Socket(url,{headers:{Authorization:this.api.password,'User-Id':this.userId,'Client-Name':'TimmyMax/5.0'},handshakeTimeout:8000,maxPayload:1024*1024,followRedirects:false});
         this.ws.on('error',()=>this.lost());
@@ -104,7 +104,7 @@ class LavaVoice {
             });
             if(!this.sendVoice(this.voiceId))throw new UserError('Discord no aceptó la conexión de voz.');
             await this.wait(()=>this.voiceSession&&this.voiceServer,12000);
-            const result=await this.patch({voice:{...this.voiceServer,sessionId:this.voiceSession,channelId:this.voiceId},volume:65});
+            const result=await this.patch({voice:{...this.voiceServer,sessionId:this.voiceSession,channelId:this.voiceId},volume:Math.round(volume*100)});
             if(result?.state?.connected)this.connected=true;
             await this.wait(()=>this.connected,15000);
             this.state.status='ready';

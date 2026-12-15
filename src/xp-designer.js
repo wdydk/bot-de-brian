@@ -23,7 +23,7 @@ function request(text,options={}){
  if(new Set(rows.map(x=>x.xp)).size!==rows.length||new Set(rows.map(x=>x.roleId)).size!==rows.length)throw new UserError('No repitas cantidades ni roles en la misma solicitud.');
  return rows.sort((a,b)=>a.xp-b.xp);
 }
-async function inspect(ctx,cfg,rows,expected){
+async function inspect(ctx,cfg,rows,expected,tickets){
  const actor=await requireConfiguredAdmin(ctx,cfg);
  if(!cfg.levels.enabled)throw new UserError('Activa primero el módulo Niveles en /setup.');
  const before=JSON.stringify(Object.entries(cfg.levelRoles||{}).sort());
@@ -35,7 +35,7 @@ async function inspect(ctx,cfg,rows,expected){
   if(next[key]&&next[key]!==roleId)throw new UserError('Ya existe otra recompensa para '+xp+' XP. No la reemplazaré automáticamente.');
   if(Object.entries(next).some(([k,v])=>k!==key&&v===roleId))throw new UserError('Ese rol ya pertenece a otra recompensa.');
   if([cfg.verification?.applicantRole,cfg.tsb?.refereeRole,...Object.values(cfg.tsb?.rankRoles||{})].includes(roleId))throw new UserError('No se puede usar un rol reservado de verificación o competición.');
-  const role=await checkedRole(ctx.guild,roleId,cfg,actor,'levels');
+  const role=await checkedRole(ctx.guild,roleId,cfg,actor,'levels',tickets);
   snapshots.push([role.id,role.name,String(role.permissions.bitfield)]);
   next[key]=roleId;
  }
@@ -47,7 +47,7 @@ function describe(rows){
 }
 async function apply(ctx,store,job){
  const cfg=store.guild(ctx.guild.id);
- const fresh=await inspect(ctx,cfg,job.rows,job.before);
+ const fresh=await inspect(ctx,cfg,job.rows,job.before,store.data?.tickets);
  if(JSON.stringify(job.snapshots)!==JSON.stringify(fresh.snapshots))throw new UserError('Un rol cambió desde la vista previa. Prepara otra solicitud.');
  store.patchGuild(ctx.guild.id,{levelRoles:fresh.next});
  return describe(job.rows);

@@ -83,7 +83,7 @@ Como dueño o administrador de cada servidor:
 - Escribe `>ticketpanel` en el canal donde quieras el menú público. Publica el panel otra vez después de actualizar para que `>ticket` pueda enlazarlo; los tickets v3 ya abiertos siguen registrados.
 - Cada ficha tiene un nombre (reglas/rangos/eventos...) y admite hasta 4000 caracteres. Máximo 20 fichas y 16 000 caracteres en total. Discord limita la longitud de cada mensaje: divide el contenido en fichas más pequeñas si lo necesitas.
 - Repetir `>knowledge add reglas ...` reemplaza solo la ficha `reglas` de ese servidor.
-- `>knowledge remove reglas` elimina esa ficha. `>knowledge clear` elimina la información IA de ese servidor, sin borrar tickets ni otros ajustes.
+- `>knowledge remove reglas` elimina esa ficha. `>knowledge clear CONFIRMAR` elimina la información IA de ese servidor, sin borrar tickets ni otros ajustes.
 - La información anterior que guardaste con `>knowledge texto` se conserva como texto general. Ese formato sigue funcionando y sustituye solo el texto general.
 - No pongas secretos en las fichas: la IA las utiliza para contestar a los miembros de ese servidor.
 - Cuando cambias información, se inicia un contexto nuevo para las siguientes respuestas, evitando que se sigan usando reglas viejas.

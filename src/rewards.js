@@ -6,6 +6,7 @@ const { MessageType } = require('discord.js');
 const { UserError, Serial, ExpiringCache } = require('./core');
 const { P, safeRole } = require('./permissions');
 const { guardCommunityRole } = require('./delegation');
+const { automaticRoleIds } = require('./role-policy');
 const { renderTemplate, parseTemplate, validateTemplate } = require('./templates');
 
 const MILESTONES = [
@@ -33,22 +34,13 @@ const perksText = settings => settings.perks || '¡Gracias por apoyar a la comun
 const eventValues = (section, settings, xp = 500) => section === 'levels'
     ? { level: levelOf(xp), xp } : { 'boost.perks': perksText(settings) };
 
-async function checkedRole(guild, roleId, cfg, actor, kind) {
+async function checkedRole(guild, roleId, cfg, actor, kind, tickets) {
     const role = await guild.roles.fetch(roleId, { force: true });
     const bot = await guild.members.fetchMe();
     if (!bot.permissions.has(P.ManageRoles)) throw new UserError('Timmy necesita Gestionar roles en este servidor.');
     safeRole(role, bot, actor);
-    guardCommunityRole(role, cfg);
-    if (role.permissions.any([P.ViewAuditLog, P.ManageGuildExpressions, P.MuteMembers, P.DeafenMembers, P.MoveMembers, P.PinMessages])) {
-        throw new UserError('Elige un rol de comunidad sin permisos reservados al staff.');
-    }
-    const automatic = [...Object.values(cfg.roleButtons), ...Object.values(cfg.personalRoles || {})];
-    if (kind !== 'birthday') automatic.push(cfg.birthday?.roleId);
-    if (kind !== 'verification-remove') automatic.push(cfg.autorole);
-    if (kind !== 'levels') automatic.push(...Object.values(cfg.levelRoles));
-    if (kind !== 'boosts') automatic.push(cfg.boosts.roleId);
-    if (!kind.startsWith('verification')) automatic.push(cfg.verification.roleId, cfg.verification.removeRoleId);
-    if (automatic.includes(role.id)) throw new UserError('Elige un rol distinto de los que ya entrega otro módulo.');
+    guardCommunityRole(role, cfg, tickets);
+    if (automaticRoleIds(cfg, kind).has(role.id)) throw new UserError('Elige un rol distinto de los que ya entrega otro módulo.');
     return role;
 }
 
@@ -91,7 +83,7 @@ class Rewards {
                 const earned = total>=xp;
                 if (!id || earned === member.roles.cache.has(id)) continue;
                 try {
-                    const role = await checkedRole(guild,id,cfg,null,'levels');
+                    const role = await checkedRole(guild,id,cfg,null,'levels', this.store.data?.tickets);
                     await member.roles[earned ? 'add' : 'remove'](role,'Ajuste de XP del panel');
                 } catch { throw new UserError('XP guardada. Revisa la jerarquía de roles y vuelve a guardar el mismo total para sincronizarlos.'); }
             }
@@ -115,7 +107,7 @@ class Rewards {
                     reason: 'Recompensa de nivel configurada por ' + actor.id });
                 this.store.patchGuild(guild.id, { levelRoles: { ...cfg.levelRoles, [level]: role.id } });
             }
-            await checkedRole(guild, role.id, cfg, actor, 'levels');
+            await checkedRole(guild, role.id, cfg, actor, 'levels', this.store.data?.tickets);
         }
     }
     async award(message) {
@@ -138,7 +130,7 @@ class Rewards {
                 const {id,xp}=milestone;
                 if (xp > row.total || member.roles.cache.has(id)) continue;
                 try {
-                    const role = await checkedRole(guild, id, cfg, null, 'levels');
+                    const role = await checkedRole(guild, id, cfg, null, 'levels', this.store.data?.tickets);
                     await member.roles.add(role, 'Recompensa de experiencia: '+milestone.label);
                 } catch {
                     const key = guild.id + ':' + id;
@@ -174,7 +166,7 @@ class Rewards {
                     throw error;
                 });
                 if (role && member.roles.cache.has(role.id)) {
-                    await checkedRole(guild, role.id, cfg, null, 'boosts');
+                    await checkedRole(guild, role.id, cfg, null, 'boosts', this.store.data?.tickets);
                     await member.roles.remove(role, 'Fin de la recompensa de boost');
                 }
                 old = { ...old, roleId: null }; save(old);
@@ -192,7 +184,7 @@ class Rewards {
             } else if (newPeriod) save(state);
             if (settings.roleId && !member.roles.cache.has(settings.roleId)) {
                 try {
-                    const role = await checkedRole(guild, settings.roleId, cfg, null, 'boosts');
+                    const role = await checkedRole(guild, settings.roleId, cfg, null, 'boosts', this.store.data?.tickets);
                     await member.roles.add(role, 'Recompensa por boost');
                     state.roleId = role.id; save({ ...state });
                 } catch (error) {

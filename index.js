@@ -381,7 +381,7 @@ function buildBot({ store, client, ai } = {}) {
         if(!rows)return false;
         await requireConfiguredAdmin(ctx,cfg);
         return working(ctx,async ctx=>{
-            const draft=await xpDesigner.inspect(ctx,store.guild(ctx.guild.id),rows);
+            const draft=await xpDesigner.inspect(ctx,store.guild(ctx.guild.id),rows,undefined,store.data?.tickets);
             const token=randomUUID();
             adminPlans.set(token,{guildId:ctx.guild.id,userId:ctx.user.id,channelId:ctx.channel.id,xp:{rows,before:draft.before,snapshots:draft.snapshots}});
             await ctx.reply({...card(ctx.guild,'AI Studio · Level Designer','Recompensas por experiencia',xpDesigner.describe(rows)+'\n\nLos roles se entregarán al alcanzar la XP indicada. Se conservan las recompensas existentes. Los miembros con XP suficiente recibirán el rol al obtener su siguiente XP.\n\n**Vista previa:** no se ha cambiado nada. Confirma en 2 minutos.'),components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:adminplan:'+token+':confirm').setLabel('Activar recompensas').setStyle(ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:adminplan:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))]});
@@ -1022,6 +1022,9 @@ function buildBot({ store, client, ai } = {}) {
     });
     add('recuerda', 'Guarda notas y reglas de chat de este servidor', '>recuerda si alguien dice brian, dile ola soy yo | lista | quitar frase',
         { ...optConfig(), raw: true }, async (ctx, args) => {
+        // A slash field is data, even when it starts with a prefix action such as "quitar".
+        if (ctx.isSlash && args[0] === 'guardar') return remember(ctx, parseRequest(args[1], true));
+        if (ctx.isSlash && args[0] === 'quitar') return ctx.reply(removeMemory(store, ctx.guild.id, args[1]));
         const input = (ctx.rawArgs ?? args.join(' ')).trim();
         if (/^(?:lista|list)$/i.test(input)) {
             const body = listMemory(store.guild(ctx.guild.id));
@@ -1047,7 +1050,7 @@ function buildBot({ store, client, ai } = {}) {
             requirePermission(me, P.ManageRoles);
             safeRole(role, me, member);
             const cfg = store.guild(ctx.guild.id);
-            guardCommunityRole(role, cfg);
+            guardCommunityRole(role, cfg, store.data?.tickets);
             guardEarnedRole(role, cfg);
             id = role.id;
         }
@@ -1076,11 +1079,15 @@ function buildBot({ store, client, ai } = {}) {
             await ctx.reply(`${key}: ${args[0]}.`);
         });
     }
-    add('knowledge', 'Fichas de información IA de este servidor', '>knowledge add nombre <texto> | remove nombre | list | clear', optConfig(), async (ctx, args) => {
+    add('knowledge', 'Fichas de información IA de este servidor', '>knowledge add nombre <texto> | remove nombre | list | clear CONFIRMAR', optConfig(), async (ctx, args) => {
         const cfg = store.guild(ctx.guild.id);
         if (args[0] === 'list') return privateReply(ctx, `Información de ${ctx.guild.name}:\n${cfg.knowledge ? '• general (texto anterior)\n' : ''}${Object.entries(cfg.knowledgePages).map(([k,v]) => `• ${k}: ${v.length} caracteres`).join('\n') || 'Sin fichas.'}`);
         const action = ['clear','add','remove'].includes(args[0]) ? args[0] : 'general';
-        updateKnowledge(store,ctx.guild.id,action,args[1],action === 'general' ? args.join(' ') : args.slice(2).join(' '));
+        if (action === 'clear' && (args.length !== 2 || args[1] !== 'CONFIRMAR')) {
+            throw new UserError('Para borrar el texto general, las fichas y las notas del servidor, usa >knowledge clear CONFIRMAR.');
+        }
+        const content = action === 'general' ? (ctx.isSlash ? args[1] : args.join(' ')) : args.slice(2).join(' ');
+        updateKnowledge(store,ctx.guild.id,action,args[1],content);
         await ctx.reply(`Información actualizada solo para ${ctx.guild.name}. Las próximas respuestas usarán el contenido nuevo.`);
     });
     add('config', 'Muestra la configuración actual', '>config', { permission: P.ManageGuild, category: 'Configuración', private: true }, async ctx => {
@@ -1122,13 +1129,18 @@ function buildBot({ store, client, ai } = {}) {
         await ctx.reply(args[0] === 'remove' ? 'Respuesta eliminada.' : 'Listo. Prueba escribiendo `' + name + '` o `>' + name + '` en este servidor.');
     });
     add('rolebutton', 'Publica un botón para obtener un rol', '>rolebutton @rol <etiqueta>', optConfig(P.ManageRoles), async (ctx, args) => {
-        const role = await getRole(ctx, args[0]);
+        const role = await getRole(ctx, args[0], true);
         safeRole(role, await botPermission(ctx, P.ManageRoles), ctx.member);
-        guardCommunityRole(role, store.guild(ctx.guild.id)); guardEarnedRole(role, store.guild(ctx.guild.id));
+        const cfg = store.guild(ctx.guild.id);
+        guardCommunityRole(role, cfg, store.data?.tickets); guardEarnedRole(role, cfg);
         const label = cut(args.slice(1).join(' ') || role.name, 80);
         const sent = await ctx.channel.send({ embeds: [embed('Roles de la comunidad', `Pulsa para obtener o quitar **${role.name}**.`)],
             components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`tm:role:${role.id}`).setLabel(label).setStyle(ButtonStyle.Secondary))] });
-        store.guild(ctx.guild.id).roleButtons[sent.id] = role.id; store.save(); await ctx.reply('Panel de rol creado.');
+        try {
+            guardCommunityRole(role, cfg, store.data?.tickets); guardEarnedRole(role, cfg);
+            store.patchGuild(ctx.guild.id, { roleButtons: { ...cfg.roleButtons, [sent.id]: role.id } });
+        } catch (error) { await sent.delete().catch(() => {}); throw error; }
+        await ctx.reply('Panel de rol creado.');
     });
 
     for (const [name, cache] of [['snipe', snipes], ['editsnipe', edits]]) add(name, name === 'snipe' ? 'Último texto eliminado (staff)' : 'Último texto editado (staff)', `>${name}`, { permission: P.ManageMessages, category: 'Moderación', private: true, aliases: name === 'snipe' ? ['s'] : ['es'] }, async ctx => {
@@ -1225,10 +1237,10 @@ function buildBot({ store, client, ai } = {}) {
                     new ButtonBuilder().setCustomId('tm:bulkrole:'+preview.token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))
             ],allowedMentions:{parse:[]}});
         }
-        const target = await getMember(ctx, args[0], Boolean(ctx.strictRoleAssignment)); const role = await getRole(ctx, args[1], Boolean(ctx.strictRoleAssignment));
+        const target = await getMember(ctx, args[0], Boolean(ctx.strictRoleAssignment)); const role = await getRole(ctx, args[1], true);
         const me = await botPermission(ctx, P.ManageRoles); safeRole(role, me, ctx.member);
         const cfg = store.guild(ctx.guild.id);
-        guardCommunityRole(role, cfg);
+        guardCommunityRole(role, cfg, store.data?.tickets);
         if (ctx.strictRoleAssignment) guardEarnedRole(role, cfg);
         if (!isAdmin(ctx.member, ctx.guild) && rank(ctx.member,ctx.guild,policyOf(cfg)) !== 'mod' && !ctx.member.permissions.has(P.ManageRoles) &&
             cfg.autorole !== role.id && !Object.values(cfg.roleButtons).includes(role.id)) {
@@ -1254,11 +1266,13 @@ function buildBot({ store, client, ai } = {}) {
 
     add('ticketsetup', 'Configura categoría y rol de soporte', '>ticketsetup <id-categoría> @soporte', {...optConfig(P.ManageChannels),params:[{type:7,name:'categoria',description:'Categoría de tickets',channel_types:[ChannelType.GuildCategory],required:true},{type:8,name:'soporte',description:'Rol de soporte',required:true}]}, async (ctx, args) => {
         if (args.length < 2) throw new UserError('Uso: >ticketsetup ID_CATEGORIA @Soporte. Copia el ID del encabezado de una categoría, no el de un canal.');
-        const parent = await getChannel(ctx, args[0], true); const role = await getRole(ctx, args[1]);
-        if (role.id === ctx.guild.id || role.managed) throw new UserError('Usa un rol específico de soporte.');
-        const cfg = store.guild(ctx.guild.id); guardSelfAssignable(role.id, cfg);
-        cfg.ticketCategory = parent.id; cfg.supportRole = role.id;
-        store.save(); await ctx.reply('Tickets configurados. Usa >ticketpanel en el canal donde quieras el panel.');
+        await supportPlan.withSupport(ctx.guild.id, async () => {
+            const parent = await getChannel(ctx, args[0], true);
+            const role = await getRole(ctx, args[1], true);
+            if (role.id === ctx.guild.id || role.managed) throw new UserError('Usa un rol específico de soporte.');
+            supportPlan.saveSupport(store, ctx.guild.id, role.id, parent.id);
+        });
+        await ctx.reply('Tickets configurados. Usa >ticketpanel en el canal donde quieras el panel.');
     });
     add('ticketpanel', 'Publica el panel de tickets', '>ticketpanel', { adminOnly: true, private: true, category: 'Tickets' }, async ctx => {
         const cfg = store.guild(ctx.guild.id);
@@ -1281,7 +1295,7 @@ function buildBot({ store, client, ai } = {}) {
     add('close', 'Muestra confirmación para cerrar el ticket', '>close', { category: 'Tickets', aliases: ['cerrar'] }, async ctx => {
         const ticket = tickets.get(ctx.channel.id);
         if (!ticket || ticket.guildId !== ctx.guild.id || (ticket.ownerId !== ctx.user.id && !tickets.staff(ctx.member, store.guild(ctx.guild.id),ticket))) throw new UserError('Solo el autor o soporte pueden cerrar un ticket registrado.');
-        await ctx.reply({ content: 'Confirma para guardar la transcripción y eliminar este canal.',
+        await ctx.reply({ content: Tickets.closeNotice,
             components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`tm:ticket:confirm:${ctx.user.id}`).setLabel('Cerrar ticket').setStyle(ButtonStyle.Danger))] });
     });
     add('transcript', 'Descarga la transcripción del ticket', '>transcript', { category: 'Tickets', private: true }, async ctx => {
@@ -1813,11 +1827,12 @@ function buildBot({ store, client, ai } = {}) {
                 const cfg = store.guild(interaction.guildId);
                 const roleId = interaction.customId.split(':')[2];
                 if (cfg.roleButtons[interaction.message.id] !== roleId) throw new UserError('Este panel ya no está registrado.');
-                const role = await interaction.guild.roles.fetch(roleId);
-                const member = await interaction.guild.members.fetch(interaction.user.id);
-                const me = await interaction.guild.members.fetchMe();
+                const member = await interaction.guild.members.fetch({ user: interaction.user.id, force: true });
+                const me = await interaction.guild.members.fetchMe({ force: true });
+                const role = await interaction.guild.roles.fetch(roleId, { force: true });
+                if (cfg.roleButtons[interaction.message.id] !== roleId) throw new UserError('Este panel ya no está registrado.');
                 requirePermission(me, P.ManageRoles); safeRole(role, me);
-                guardCommunityRole(role, cfg); guardEarnedRole(role, cfg);
+                guardCommunityRole(role, cfg, store.data?.tickets); guardEarnedRole(role, cfg);
                 const remove = member.roles.cache.has(roleId);
                 await member.roles[remove ? 'remove' : 'add'](role, 'Panel de roles voluntario');
                 await interaction.editReply({ content: remove ? 'Rol retirado.' : 'Rol añadido.' }); return;
@@ -1887,16 +1902,20 @@ function buildBot({ store, client, ai } = {}) {
         ownerControl.departed(guild).catch(e=>console.warn('[OWNER LEAVE]',e.code||e.name));
     });
     function setSnipe(guild, enabled, roleId) {
+        const cfg = store.guild(guild.id);
+        const selected = roleId === undefined ? cfg.snipeRole : roleId;
+        if (selected && (enabled || selected !== cfg.snipeRole)) guardSelfAssignable(selected, cfg);
         store.patchGuild(guild.id, { snipe: enabled, ...(roleId !== undefined && {snipeRole:roleId}) });
         if (!enabled) for (const ch of guild.channels.cache.values()) { snipes.delete(ch.id); edits.delete(ch.id); }
     }
     async function assignWelcomeRole(member) {
         const cfg = store.guild(member.guild.id);
         if (!cfg.autorole || member.user.bot) return;
-        const role = await member.guild.roles.fetch(cfg.autorole);
-        const me = await member.guild.members.fetchMe();
+        const role = await member.guild.roles.fetch(cfg.autorole, { force: true });
+        const me = await member.guild.members.fetchMe({ force: true });
+        if (cfg.autorole !== role?.id) return;
         requirePermission(me, P.ManageRoles); safeRole(role, me);
-        guardCommunityRole(role, cfg); guardEarnedRole(role, cfg);
+        guardCommunityRole(role, cfg, store.data?.tickets); guardEarnedRole(role, cfg);
         await member.roles.add(role, 'Autorrol de bienvenida');
     }
     client.on('guildMemberUpdate', async (before, member) => {

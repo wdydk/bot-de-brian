@@ -1,5 +1,6 @@
 'use strict';
 const fs = require('node:fs');
+const files = require('node:fs/promises');
 const path = require('node:path');
 const {
     EmbedBuilder, ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder,
@@ -7,6 +8,7 @@ const {
 } = require('discord.js');
 const { UserError, Serial, cut } = require('./core');
 const { P } = require('./permissions');
+const { withSupport } = require('./support-plan');
 const { validateTemplate, renderTemplate } = require('./templates');
 const CATEGORIES = { soporte: 'Dudas / soporte', reporte: 'Reportar a un usuario', recompensa: 'Reclamar recompensa', postulacion: 'Postulación a staff' };
 const ticketThemes = [
@@ -24,12 +26,16 @@ const validTheme = value => ticketThemes.some(theme => theme.value === value) ? 
 function openingEmbed(ticket) {
     const {label, summary, aiActive, claimedBy, createdAt} = ticket;
     const state = aiActive ? 'IA activa' : 'IA pausada';
-    const info = cut(summary,1000);
+    const info = summary || '—';
     const embed = new EmbedBuilder();
     if (ticket.openingTheme === 'guiado') {
-        return embed.setColor(0x5caa92).setTitle('Ticket abierto').setDescription('Continúa la conversación aquí. Puedes adjuntar pruebas en este canal.')
-            .addFields({name:'Motivo',value:cut(label,256),inline:true},{name:'Estado',value:state,inline:true},{name:'Solicitud',value:info})
-            .setFooter({text:claimedBy ? 'Asignado a una persona de soporte.' : 'Esperando al equipo de soporte.'}).setTimestamp(createdAt);
+        const help = 'Continúa la conversación aquí. Puedes adjuntar pruebas en este canal.';
+        embed.setColor(0x5caa92).setTitle('Ticket abierto').setDescription(help)
+            .addFields({name:'Motivo',value:cut(label,256),inline:true},{name:'Estado',value:state,inline:true});
+        // Extra panels can exceed the 1024-character field limit but fit in the description.
+        if (info.length <= 1024) embed.addFields({name:'Solicitud',value:info});
+        else embed.setDescription(help + '\n\n**Solicitud**\n' + info);
+        return embed.setFooter({text:claimedBy ? 'Asignado a una persona de soporte.' : 'Esperando al equipo de soporte.'}).setTimestamp(createdAt);
     }
     if (ticket.openingTheme === 'compacto') {
         return embed.setColor(0x459fd7).setTitle(cut(label,256)).setDescription(info)
@@ -43,7 +49,41 @@ function disableTicketControls(row) {
     return {...row,components:row.components.map(control=>({...control,disabled:true}))};
 }
 
+function formatPage(messages) {
+    const body = [];
+    for (const m of messages) {
+        body.push(`[${new Date(m.createdTimestamp).toISOString()}] ${m.author.tag} (${m.author.id})`, m.content || '');
+        for (const embed of m.embeds) {
+            body.push(embed.title || '', embed.description || '', ...(embed.fields || []).map(f => `${f.name}: ${f.value}`));
+        }
+        for (const attachment of m.attachments.values()) body.push(`Adjunto: ${attachment.name} ${attachment.url}`);
+        body.push('');
+    }
+    return Buffer.from(body.join('\n') + '\n');
+}
+
+async function* historyPages(channel) {
+    let before;
+    for (;;) {
+        const me = channel.guild?.members?.me;
+        if (me && channel.permissionsFor && !channel.permissionsFor(me)?.has([P.ViewChannel, P.ReadMessageHistory])) {
+            throw new UserError('Necesito ver el canal y leer su historial para guardar la transcripción.');
+        }
+        const batch = await channel.messages.fetch({ limit: 100, cache: false, ...(before ? {before} : {}) });
+        // A short page can still have predecessors. Stop only at an empty page.
+        if (!batch.size) return;
+        const messages = [...batch.values()];
+        const newest = messages[0].id;
+        if (before && BigInt(newest) >= BigInt(before)) {
+            throw new UserError('Discord devolvió una página repetida del historial. Vuelve a intentarlo.');
+        }
+        before = messages.at(-1).id;
+        yield { newest, body: formatPage(messages.reverse()) };
+    }
+}
+
 class Tickets {
+    static closeNotice = '¿Cerrar el ticket? Se guardará una transcripción privada del historial disponible y se eliminará este canal. Los adjuntos se guardan como enlaces que pueden caducar. Descarga primero los archivos importantes.';
     constructor(client, store, log) {
         this.client = client; this.store = store; this.log = log; this.serial = new Serial();
         this.directory = path.join(store.directory, 'transcripts');
@@ -115,35 +155,73 @@ class Tickets {
             new ButtonBuilder().setCustomId('tm:ticket:close').setLabel('Cerrar').setStyle(ButtonStyle.Danger)
         );
     }
-    async transcript(channel) {
-        const messages = [];
-        let before;
-        for (let page = 0; page < 10; page++) {
-            const batch = await channel.messages.fetch({ limit: 100, ...(before ? { before } : {}) });
-            messages.push(...batch.values());
-            if (batch.size < 100) break;
-            before = batch.last().id;
-        }
-        const body = [
+    transcriptHeader(channel) {
+        const summary = this.get(channel.id)?.summary;
+        return Buffer.from([
             `Ticket ${channel.id} | ${channel.name}`,
-            `Exportado ${new Date().toISOString()}. Máximo: últimos 1000 mensajes.`,
-            'Los enlaces de adjuntos pueden caducar. Guarda las pruebas importantes por separado.', ''
-        ];
-        for (const m of messages.reverse()) {
-            body.push(`[${new Date(m.createdTimestamp).toISOString()}] ${m.author.tag} (${m.author.id})`, m.content || '');
-            for (const embed of m.embeds) body.push(embed.title || '', embed.description || '', ...embed.fields.map(f => `${f.name}: ${f.value}`));
-            for (const attachment of m.attachments.values()) body.push(`Adjunto: ${attachment.name} ${attachment.url}`);
-            body.push('');
+            `Exportado ${new Date().toISOString()}.`,
+            'Los enlaces de adjuntos pueden caducar. Guarda las pruebas importantes por separado.',
+            ...(summary ? ['', 'Solicitud original', summary] : []), '', ''
+        ].join('\n'));
+    }
+    async transcript(channel) {
+        const header = this.transcriptHeader(channel);
+        const pages = [];
+        let size = header.length;
+        for await (const {body} of historyPages(channel)) {
+            size += body.length;
+            if (size > 10 * 1024 * 1024) {
+                throw new UserError('La transcripción supera los 10 MiB de descarga. El archivo privado de cierre conserva todo el historial disponible.');
+            }
+            pages.push(body);
         }
-        return Buffer.from(body.join('\n'), 'utf8');
+        return Buffer.concat([header, ...pages.reverse()]);
+    }
+    async archiveAndDelete(channel, reason) {
+        // Discord returns the newest pages first. Spool them privately so even a
+        // long ticket only needs one page in memory while assembling the archive.
+        const temp = await files.mkdtemp(path.join(this.directory, '.ticket-'));
+        const part = n => path.join(temp, String(n));
+        const staging = path.join(temp, 'transcript.txt');
+        let count = 0, latest;
+        try {
+            for await (const {newest, body} of historyPages(channel)) {
+                latest ??= newest;
+                await files.writeFile(part(count++), body, {mode: 0o600});
+            }
+            if (!latest) throw new UserError('No pude leer el historial. El canal sigue abierto. Revisa los permisos e inténtalo de nuevo.');
+            const file = await files.open(staging, 'wx', 0o600);
+            try {
+                await file.writeFile(this.transcriptHeader(channel));
+                while (count > 0) {
+                    const source = part(--count);
+                    await file.writeFile(await files.readFile(source));
+                    await files.unlink(source);
+                }
+                await file.sync();
+            } finally {
+                await file.close();
+            }
+            await files.rename(staging, path.join(this.directory, channel.id + '.txt'));
+            if (process.platform !== 'win32') {
+                const directory = await files.open(this.directory, 'r');
+                try { await directory.sync(); } finally { await directory.close(); }
+            }
+        } finally {
+            await files.rm(temp, { recursive: true, force: true });
+        }
+        const head = await channel.messages.fetch({limit: 1, cache: false});
+        if (head.first()?.id !== latest) {
+            throw new UserError('El historial cambió durante el archivo. El canal sigue abierto. Confirma de nuevo para incluir los últimos mensajes.');
+        }
+        await channel.delete(reason);
     }
     async open(interaction, category, extra = null) {
         const guild = interaction.guild;
-        const cfg = this.store.guild(guild.id);
-        const key = `${guild.id}:${interaction.user.id}`;
-        const option = extra ? {label:extra.title} : this.options(cfg).find(o=>o.key===category);
-        if(!option) throw new UserError('Esa opción ya no está disponible. Abre el panel actualizado.');
-        return this.serial.run(key, async () => {
+        const create = async () => {
+            const cfg = this.store.guild(guild.id);
+            const option = extra ? {label:extra.title} : this.options(cfg).find(o=>o.key===category);
+            if(!option) throw new UserError('Esa opción ya no está disponible. Abre el panel actualizado.');
             const parentId=extra?.category||cfg.ticketCategory, supportId=extra?.role||cfg.supportRole;
             if (!parentId || !supportId) throw new UserError('El staff debe ejecutar >ticketsetup primero.');
             const parent = await guild.channels.fetch(parentId).catch(() => null);
@@ -162,8 +240,8 @@ class Tickets {
             if (!me.permissions.has(P.ManageChannels)) throw new UserError('Necesito Gestionar canales para crear tickets.');
             if(extra){
                 if(guild.roles.everyone.permissions.has(P.Administrator)||support.managed||support.permissions.has(P.Administrator)||!parent.permissionsFor(me)?.has([P.ViewChannel,P.ManageChannels,P.ManageRoles]))throw new UserError('Los permisos del equipo o categoría cambiaron. Contacta al administrador.');
-                require('./delegation').guardSelfAssignable(support.id,cfg);
             }
+            require('./delegation').guardSelfAssignable(support.id,cfg);
             const summary = extra ? extra.summary : interaction.fields.getTextInputValue('detail');
             const channel = await guild.channels.create({
                 name: `ticket-${interaction.user.username.replace(/[^a-z0-9]/gi, '').slice(0, 12) || 'usuario'}`,
@@ -188,7 +266,8 @@ class Tickets {
             ticket.messageId = first.id; this.store.save();
             await interaction.editReply({ content: `🎫 Ticket creado: <#${channel.id}>` });
             await this.log(guild, 'Ticket abierto', {actor:interaction.user,channel,detail:'Categoría: '+category});
-        });
+        };
+        return extra ? this.serial.run(`${guild.id}:${interaction.user.id}`, create) : withSupport(guild.id, create);
     }
     async handle(interaction) {
         if (!interaction.customId?.startsWith('tm:ticket:')) return false;
@@ -219,7 +298,7 @@ class Tickets {
         if (!staff && !owner) throw new UserError('Solo el autor y soporte pueden gestionar este ticket.');
         const action = interaction.customId.split(':')[2];
         if (action === 'close') {
-            await interaction.reply({ content: '¿Cerrar el ticket? Se guardará una transcripción privada y se eliminará este canal.',
+            await interaction.reply({ content: Tickets.closeNotice,
                 flags: MessageFlags.Ephemeral,
                 components: [new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId(`tm:ticket:confirm:${member.id}`)
                     .setLabel('Confirmar cierre').setStyle(ButtonStyle.Danger))] });
@@ -248,10 +327,8 @@ class Tickets {
             if (interaction.customId.split(':')[3] !== member.id) throw new UserError('Esta confirmación pertenece a otra persona.');
             await this.serial.run(interaction.channelId, async () => {
                 if (!this.get(interaction.channelId)) throw new UserError('El ticket ya está cerrado.');
-                const body = await this.transcript(interaction.channel);
-                fs.writeFileSync(path.join(this.directory, `${interaction.channelId}.txt`), body, { mode: 0o600 });
-                await interaction.editReply({ content: 'Transcripción guardada. Cerrando el canal…' });
-                await interaction.channel.delete(`Ticket cerrado por ${member.id}`);
+                await interaction.editReply({ content: 'Guardando la transcripción privada antes de cerrar el canal…' });
+                await this.archiveAndDelete(interaction.channel, `Ticket cerrado por ${member.id}`);
                 delete this.store.data.tickets[interaction.channelId]; this.store.save();
                 await this.log(interaction.guild, 'Ticket cerrado', {actor:member,target:ticket.ownerId,targetLabel:'Solicitante',channel:{id:interaction.channelId,name:interaction.channel.name,deleted:true},detail:'Transcripción guardada en el volumen.'});
             });

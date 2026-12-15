@@ -2,7 +2,7 @@
 const { test }=require('node:test');
 const assert=require('node:assert/strict');
 const { AuditLogEvent }=require('discord.js');
-const { rank,restriction,auditAction,policyOf }=require('../src/staff-policy');
+const { rank,restriction,auditAction,policyOf,installAudit,savePolicy }=require('../src/staff-policy');
 const { validateCustom,saveCustom }=require('../src/custom-commands');
 const { P }=require('../src/permissions');
 const guild={id:'g',ownerId:'owner'};
@@ -28,6 +28,28 @@ test('audit actions distinguish timeouts from unrelated member updates',()=>{
     assert.equal(auditAction({action:AuditLogEvent.MemberRoleUpdate,changes:[{key:'$add'}]})[1],P.ManageRoles);
     assert.equal(auditAction({action:AuditLogEvent.MemberBanAdd})[1],P.BanMembers);
     assert.equal(policyOf({}).mode,'off');
+});
+test('apagar durante una sanción detiene los pasos que aún no se han ejecutado',async()=>{
+    for(const stopAt of ['fetchMe','timeout']){
+        const client=new (require('node:events').EventEmitter)();
+        const cfg={staffPolicy:{...policy,mode:'enforce',revision:1}},calls=[];
+        const store={guild:()=>cfg,patchGuild:(_,patch)=>Object.assign(cfg,patch)};
+        const member={...actor('s'),manageable:true,moderatable:true,permissions:{has:()=>false}};
+        const server={...guild,roles:{cache:new Map([['s',{editable:true}]])},
+            channels:{fetch:async()=>({isTextBased:()=>true,send:async()=>{}})}};
+        const stop=()=>savePolicy({store,guild:server,member:{id:guild.ownerId},next:{mode:'off'},expected:1});
+        server.members={fetch:async()=>member,fetchMe:async()=>{
+            if(stopAt==='fetchMe') await stop();
+            return {permissions:{has:()=>true}};
+        }};
+        member.timeout=async()=>{calls.push('timeout');if(stopAt==='timeout') await stop();};
+        member.roles.remove=async()=>calls.push('remove');
+        installAudit(client,store);
+        client.emit('guildAuditLogEntryCreate',{id:'e',executorId:member.id,createdTimestamp:Date.now(),action:AuditLogEvent.MemberBanAdd},server);
+        await new Promise(resolve=>setImmediate(resolve));
+        assert.equal(cfg.staffPolicy.mode,'off');
+        assert.deepEqual(calls,stopAt==='fetchMe'?[]:['timeout']);
+    }
 });
 test('custom commands reject arbitrary executable actions, reserved names and unsafe durations',()=>{
     assert.throws(()=>validateCustom('ban','text','hi',10,[{name:'ban'}]));
