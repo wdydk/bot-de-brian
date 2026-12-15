@@ -117,7 +117,7 @@ function helpEntries(catalog) {
     for (const d of new Set(catalog.prefix.values())) {
         if (d.name !== 'tsb') { add(d); continue; }
         for (const action of catalog.allowedTsb) {
-            add({name:'tsb '+action, usage:action==='torneo'?tournamentUsage(d.tournamentManager):tsbActions[action], description:tsbDescriptions[action], category:'TSB'});
+            add({name:'tsb '+action, usage:action==='torneo'?tournamentUsage(d.tournamentManager,catalog.owner):tsbActions[action], description:tsbDescriptions[action], category:'TSB'});
         }
     }
     return entries;

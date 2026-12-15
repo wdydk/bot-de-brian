@@ -3,6 +3,9 @@ import sys
 from collections import deque
 from PIL import Image
 
+# Only expected image rejections use this code. Other failures are technical.
+UNSUITABLE_BACKGROUND = 42
+
 src, dst, mode = sys.argv[1:]
 im = Image.open(src).convert("RGBA")
 w, h = im.size
@@ -16,7 +19,7 @@ def distance(a, b):
 if mode == "auto":
     target = tuple(sum(p[i] for p in corners)//4 for i in range(3))
     if any(distance(p, target) > 55**2 for p in corners):
-        raise ValueError("nonuniform background")
+        sys.exit(UNSUITABLE_BACKGROUND)
     tolerance = 45
 else:
     target = colors[mode]
@@ -47,5 +50,5 @@ while queue:
     if y: visit(x,y-1)
     if y+1<h: visit(x,y+1)
 if changed == 0 or not any(p[3] for p in im.getdata()):
-    raise ValueError("no usable foreground")
+    sys.exit(UNSUITABLE_BACKGROUND)
 im.save(dst, "PNG", optimize=True)

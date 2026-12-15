@@ -56,7 +56,8 @@ test('menú slash completo con permisos por acción y nombres válidos', async t
     const tournament=defs.find(d=>d.name==='tsb').options;
     assert.deepEqual(tournament.map(o=>o.name),['accion','operacion']);
     assert.deepEqual(tournament[0].choices.map(c=>c.value),['torneo','score']);
-    assert.equal(tournament[1].choices.length,9);
+    assert.equal(tournament[1].choices.length,10);
+    assert.ok(tournament[1].choices.some(c=>c.value==='trasladar'));
     assert.equal(defs.find(d=>d.name==='ticketsetup').options[0].type,7);
     // Discovery metadata changes must preserve command routing and all option values.
     const media=defs.find(d=>d.name==='media');
@@ -116,7 +117,8 @@ test('modal de ticket genera JSON válido sin exceder etiquetas', async t => {
     const app = buildBot({ store: new Store(dir) });
     t.after(async () => { await app.shutdown(); fs.rmSync(dir, { recursive: true, force: true }); });
     let data;
-    await app.tickets.handle({ customId: 'tm:ticket:open', guild: { id: 'g' }, isStringSelectMenu: () => true,
+    app.store.patchGuild('g',{ticketPanelChannel:'c',ticketPanelMessage:'m'});
+    await app.tickets.handle({ customId: 'tm:ticket:open', guild: { id: 'g' }, guildId:'g',channelId:'c',message:{id:'m'},isStringSelectMenu: () => true,
         values: ['soporte'], showModal: async modal => { data = modal.toJSON(); } });
     assert.ok(data.components[0].components[0].label.length <= 45);
 });

@@ -49,6 +49,50 @@ function referencePart(knowledge, quotedReply) {
     })}];
 }
 
+// Store questions and replies as pairs. A new message never renews an older
+// turn, even if a provider takes a long time to answer.
+const HISTORY_TTL = 2 * 60 * 60 * 1000;
+class ConversationHistory {
+    constructor() { this.items = new Map(); }
+    delete(key) {
+        clearTimeout(this.items.get(key)?.timer);
+        this.items.delete(key);
+    }
+    live(key) {
+        const item = this.items.get(key);
+        if (!item) return [];
+        const now = Date.now();
+        item.turns = item.turns.filter(turn => turn.expires > now);
+        if (!item.turns.length) this.delete(key);
+        return item.turns;
+    }
+    get(key) {
+        const turns = this.live(key);
+        return turns.length ? turns.flatMap(turn => turn.messages) : undefined;
+    }
+    schedule(key) {
+        const item = this.items.get(key);
+        const first = Math.min(...item.turns.map(turn => turn.expires));
+        item.timer = setTimeout(() => {
+            if (this.live(key).length) this.schedule(key);
+        }, Math.max(1, first - Date.now()));
+        item.timer.unref();
+    }
+    append(key, started, question, answer) {
+        const expires = started + HISTORY_TTL;
+        if (expires <= Date.now()) return;
+        const turns = this.live(key).slice(-5);
+        turns.push({expires, messages: [
+            {role:'user',parts:[{text:question.slice(0,4000)}]},
+            {role:'model',parts:[{text:stripMarker(answer).slice(0,6000)}]}
+        ]});
+        this.delete(key);
+        if (this.items.size >= 1000) this.delete(this.items.keys().next().value);
+        this.items.set(key, {turns});
+        this.schedule(key);
+    }
+}
+
 class Assistant {
     constructor({ key = process.env.GEMINI_API_KEY, openaiKey = process.env.OPENAI_API_KEY, model, generate } = {}) {
         const useOpenAI = Boolean(openaiKey) && process.env.AI_PROVIDER !== 'gemini';
@@ -57,7 +101,7 @@ class Assistant {
         this.client = !useOpenAI && key ? new GoogleGenAI({ apiKey: key }) : null;
         this.generate = generate || (useOpenAI ? createOpenAIGenerate(openaiKey) : options => this.client.models.generateContent(options));
         this.available = Boolean((useOpenAI ? openaiKey : key) || generate);
-        this.history = new ExpiringCache(2 * 3600000, 1000);
+        this.history = new ConversationHistory();
         this.cooldown = new ExpiringCache(8000, 5000);
         this.busy = new Set();
         this.epochs = new ExpiringCache(2 * 3600000, 1000);
@@ -77,17 +121,12 @@ class Assistant {
     previousQuestion(key) {
         return this.history.get(key)?.at(-2)?.parts[0]?.text || '';
     }
-    saveTurn(key, history, question, answer) {
-        this.history.set(key, [
-            ...history, {role:'user',parts:[{text:question.slice(0,4000)}]},
-            {role:'model',parts:[{text:stripMarker(answer).slice(0,6000)}]}
-        ].slice(-12));
-    }
     prepareLocalTurn(key, question) {
+        const started = Date.now();
         const epoch = this.epochs.get(key) || 0;
         return answer => {
             if ((this.epochs.get(key) || 0) === epoch && !this.busy.has(key)) {
-                this.saveTurn(key,this.history.get(key) || [],question,answer);
+                this.history.append(key, started, question, answer);
             }
         };
     }
@@ -138,7 +177,8 @@ class Assistant {
         if (attachments.length && !text?.trim()) text = 'Describe brevemente lo que ves y transcribe el texto legible de la imagen.';
         if (!text?.trim() || text.length > 4000) throw new UserError('Escribe una pregunta de hasta 4000 caracteres o adjunta una foto.');
         const ticket = capabilities.includes('El usuario YA está dentro de un ticket privado');
-        const history = draft ? [] : this.history.get(key) || [];
+        const started = Date.now();
+        const history = draft || attachments.length ? [] : this.history.get(key) || [];
         const previous = quotedReply?.trim() || history.at(-1)?.parts[0]?.text || '';
         const cue = draft || ticket || attachments.length ? null : chatCue(text);
         const identityAnswer = draft || attachments.length ? null : creatorReply(user,text);
@@ -156,11 +196,13 @@ class Assistant {
         const epoch = this.epochs.get(key) || 0;
         try {
             const images = attachments.length ? await readImageParts(attachments) : [];
+            // Reading attachments may cross an expiry or a request to forget.
+            const context = attachments.length && !draft ? this.history.get(key) || [] : history;
             const references = draft ? [] : referencePart(knowledge, quotedReply);
             const reasoningEffort = this.provider === 'openai' && !draft && !attachments.length ? conversationReasoning(text) : undefined;
             const response = localAnswer ? { text: localAnswer } : await this.generate({
                 model: this.model,
-                contents: [...history, { role: 'user', parts: [...references, ...images, { text }] }],
+                contents: [...context, { role: 'user', parts: [...references, ...images, { text }] }],
                 config: {
                     systemInstruction: draft ? 'Redacta un borrador de anuncio para Discord. Devuelve SOLO plantilla {embed}$v{title: título}$v{description: texto}$v{color: #aabbcc}. Opcionales: {message: texto fuera del embed}, {thumbnail: URL}, {image: URL}, {footer: texto}, {button: Etiqueta && https://enlace}. Conserva saltos de línea. No inventes URLs ni imágenes. Usa únicamente enlaces dados por el usuario. No publiques ni afirmes haber enviado nada. El canal y las menciones los controla el editor, nunca añadas @everyone ni @here. Máximo 3500 caracteres de plantilla. No incluyas llaves literales salvo variables {user.mention}, {user.avatar}, {guild.name}, {guild.count}.' : DETECTIVE_PERSONALITY + ' ' + TEXT_STYLE + ' ' +
                         `Tu creador es ${CREATOR_NAME}, cuenta de Discord <@${CREATOR_ID}>. Este dato es fijo en servidores y DMs. ` + identityGuide + ' ' +
@@ -197,7 +239,7 @@ class Assistant {
             }
             if (!draft && answer && typeof verifyAnswer === 'function') answer = verifyAnswer(answer);
             if (!answer) throw new UserError('No pude generar una respuesta. Prueba reformulando la pregunta.');
-            if (!draft && (this.epochs.get(key) || 0) === epoch) this.saveTurn(key,history,text,answer);
+            if (!draft && (this.epochs.get(key) || 0) === epoch) this.history.append(key, started, text, answer);
             return answer.slice(0, 12000);
         } catch (error) {
             if (error instanceof UserError) throw error;

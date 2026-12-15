@@ -49,6 +49,65 @@ test('las respuestas locales preparadas antes de borrar el chat no restauran su 
     assert.equal(a.previousQuestion('g:c:v'),'');
 });
 
+test('cada turno caduca a las dos horas aun con actividad en el mismo chat', async t => {
+    const hour = 3600000;
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:1});
+    const requests = [];
+    const ai = new Assistant({generate: async request => {
+        requests.push(request);
+        return {text:'Respuesta de prueba'};
+    }});
+    const key = 'g:c:u';
+    await ai.ask(key,'u','Explica la primera consulta.');
+    t.mock.timers.tick(hour);
+    ai.prepareLocalTurn(key,'Segunda consulta')('Respuesta local');
+    t.mock.timers.tick(hour - 1);
+    assert.equal(ai.history.get(key).length, 4);
+    t.mock.timers.tick(1);
+    assert.equal(ai.previousQuestion(key), 'Segunda consulta');
+    await ai.ask(key,'u','Explica la consulta más reciente.');
+    assert.deepEqual(requests.at(-1).contents, [
+        {role:'user', parts:[{text:'Segunda consulta'}]},
+        {role:'model', parts:[{text:'Respuesta local'}]},
+        {role:'user', parts:[{text:'Explica la consulta más reciente.'}]}
+    ]);
+    t.mock.timers.tick(hour);
+    assert.equal(ai.history.get(key).length, 2);
+    t.mock.timers.tick(hour);
+    assert.equal(ai.history.items.size, 0, 'los chats inactivos se limpian sin consultarlos');
+});
+
+test('una respuesta en curso no reinserta contexto vencido ni amplía su propio plazo', async t => {
+    const ttl = 7200000;
+    t.mock.timers.enable({apis:['Date','setTimeout'],now:1});
+    let finish;
+    const ai = new Assistant({generate: () => new Promise(resolve => { finish = resolve; })});
+    const key = 'dm:c:u';
+    const expiredLocal = ai.prepareLocalTurn('local','Respuesta tardía');
+    ai.prepareLocalTurn(key,'Mensaje antiguo')('Contestación antigua');
+    t.mock.timers.tick(ttl - 1000);
+    const pending = ai.ask(key,'u','Explica la diferencia entre ambos casos.');
+    t.mock.timers.tick(1000);
+    finish({text:'Contestación actual'});
+    await pending;
+    expiredLocal('Ya es tarde');
+    assert.equal(ai.history.get('local'),undefined);
+    assert.equal(ai.history.get(key).length,2);
+    t.mock.timers.tick(ttl - 1000);
+    assert.equal(ai.history.items.size,0);
+});
+
+test('el historial conserva solo seis pares y filtra vencidos aunque el reloj avance antes del temporizador', t => {
+    t.mock.timers.enable({apis:['Date'],now:1});
+    const ai = new Assistant({key:'',openaiKey:''});
+    for(let n=0;n<8;n++) ai.prepareLocalTurn('k','p'+n)('r'+n);
+    assert.equal(ai.history.get('k').length,12);
+    assert.equal(ai.history.get('k')[0].parts[0].text,'p2');
+    t.mock.timers.setTime(7200001);
+    assert.equal(ai.previousQuestion('k'),'');
+    assert.equal(ai.history.get('k'),undefined);
+});
+
 test('las consultas complejas de texto usan razonamiento ligero en OpenAI con el mismo límite', async () => {
     const requests = [];
     const a = new Assistant({openaiKey:'test-key',generate: async req => { requests.push(req); return {text:'Respuesta'}; }});

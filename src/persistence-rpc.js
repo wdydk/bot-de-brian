@@ -1,5 +1,6 @@
 'use strict';
 const fs = require('node:fs');
+const { validateMemory } = require('./core');
 const { httpDiagnostic, networkDiagnostic } = require('./persistence-diagnostics');
 
 async function request(req, { url, key, fetcher = fetch }) {
@@ -28,7 +29,14 @@ async function request(req, { url, key, fetcher = fetch }) {
     catch { return { ok: false, diagnostic: { kind: 'INVALID_RESPONSE' } }; }
     if (req.operation === 'load') {
         if (!Array.isArray(data) || data.length > 1) return { ok: false, diagnostic: { kind: 'INVALID_RESPONSE' } };
-        return { ok: true, value: data[0] || null };
+        if (!data.length) return { ok: true, value: null };
+        const [row] = data;
+        if (!Number.isSafeInteger(row?.revision) || row.revision < 1) {
+            return { ok: false, diagnostic: { kind: 'INVALID_RESPONSE' } };
+        }
+        try { validateMemory(row.payload); }
+        catch { return { ok: false, diagnostic: { kind: 'INVALID_RESPONSE' } }; }
+        return { ok: true, value: row };
     }
     if (!Number.isSafeInteger(data) || data < 1) return { ok: false, diagnostic: { kind: 'INVALID_RESPONSE' } };
     return { ok: true, value: data };

@@ -1,5 +1,6 @@
 'use strict';
 // The live dispatcher and slash registration are the source of truth, not AI memory.
+const {reservedCustomNames, validCustomName} = require('./custom-commands');
 const {CREATOR_ID}=require('./sensei');
 const GUIDE = 'Para recomendar comandos, usa únicamente las entradas del CATÁLOGO VERIFICADO. Copia el nombre completo (incluido el comando padre y subcomando), respeta el prefijo y los argumentos documentados; nunca inventes abreviaturas, opciones ni rutas slash. Usa ejemplos entre comillas invertidas. No conviertas un subcomando en un comando independiente. Si el catálogo no permite confirmar la sintaxis o el acceso, dilo y recomienda >help. Los permisos y requisitos finales siempre se comprueban al ejecutar.';
 const serverActions={
@@ -14,11 +15,12 @@ const publicTsb = ['help', 'top', 'vs', 'leave', 'join', 'torneo'];
 
 const tournamentPublic=['ver','unir','salir'];
 const tournamentStaff=['crear','iniciar','resultado','match','quitar','cancelar'];
-const tournamentUsage=manager=>'>tsb torneo ver ; >tsb torneo unir ; >tsb torneo salir'+(manager?' ; >tsb torneo crear "nombre" 2-15 "premio" ; >tsb torneo iniciar ; >tsb torneo match @A vs @B winner=@B [10-0] ; >tsb torneo resultado <partida> <A-B> ; >tsb torneo quitar @jugador ; >tsb torneo cancelar CONFIRMAR':'');
-function competitiveEntries(actions, tournamentManager=false) {
+const tournamentAllowed=(op,manager,owner)=>tournamentPublic.includes(op)||manager&&tournamentStaff.includes(op)||owner&&op==='trasladar';
+const tournamentUsage=(manager,owner=false)=>'>tsb torneo ver ; >tsb torneo unir ; >tsb torneo salir'+(manager?' ; >tsb torneo crear "nombre" 2-15 "premio" ; >tsb torneo iniciar ; >tsb torneo match @A vs @B winner=@B [10-0] ; >tsb torneo resultado <partida> <A-B> ; >tsb torneo quitar @jugador ; >tsb torneo cancelar CONFIRMAR':'')+(owner?' ; >tsb torneo trasladar CONFIRMAR (si se eliminó el canal)':'');
+function competitiveEntries(actions, tournamentManager=false, owner=false) {
     return [
         {name:'profile', usage:'>profile [@usuario]', description:'Crea o consulta un perfil competitivo de Roblox.', category:'TSB'},
-        {name:'tsb', usage:[...actions].map(action => action==='torneo'?tournamentUsage(tournamentManager):tsbActions[action]).join(' ; '), tournamentManager, description:'The Strongest Battlegrounds competitivo.', category:'TSB'}
+        {name:'tsb', usage:[...actions].map(action => action==='torneo'?tournamentUsage(tournamentManager,owner):tsbActions[action]).join(' ; '), tournamentManager, description:'The Strongest Battlegrounds competitivo.', category:'TSB'}
     ];
 }
 
@@ -41,7 +43,7 @@ function indexCommands(entries, slashDefinitions, allowedTsb = new Set(), owner 
         const groups = (def.options || []).filter(option => option.type === 2);
         if(def.name==='tsb'&&!subs.length&&!groups.length&&allowedTsb.has('torneo')){
             const manager=prefix.get('tsb')?.tournamentManager;
-            const options=def.options.map(o=>({...o,choices:o.choices?.filter(c=>o.name==='accion'?(c.value!=='score'||allowedTsb.has('score')):o.name==='operacion'?(manager||tournamentPublic.includes(c.value)):true)}));
+            const options=def.options.map(o=>({...o,choices:o.choices?.filter(c=>o.name==='accion'?(c.value!=='score'||allowedTsb.has('score')):o.name==='operacion'?tournamentAllowed(c.value,manager,owner):true)}));
             addSlash('tsb','tsb torneo',{...def,options});
             lines.push('Para torneos usa /tsb accion:torneo y elige la operación; Timmy abre un formulario específico.'+(allowedTsb.has('score')?' Para 1v1 usa /tsb accion:score.':''));
         }else if (!subs.length && !groups.length && prefix.has(def.name)) addSlash(def.name, def.name, def);
@@ -49,7 +51,7 @@ function indexCommands(entries, slashDefinitions, allowedTsb = new Set(), owner 
             if(def.name==='tsb'&&group.name==='torneo'&&allowedTsb.has('torneo')){
                 const manager=prefix.get('tsb')?.tournamentManager;
                 for(const sub of group.options||[]){
-                    if(tournamentPublic.includes(sub.name)||manager&&tournamentStaff.includes(sub.name))addSlash('tsb torneo '+sub.name,'tsb torneo',sub);
+                    if(tournamentAllowed(sub.name,manager,owner))addSlash('tsb torneo '+sub.name,'tsb torneo',sub);
                 }
             } else if(def.name!=='tsb'&&prefix.has(def.name)) {
                 for(const sub of group.options||[])if(sub.type===1)addSlash(def.name+' '+group.name+' '+sub.name,def.name,sub);
@@ -98,12 +100,12 @@ function catalog({definitions,slashDefinitions,ctx,cfg,ticket,canShow,canConfigu
         if (referee) for (const name of ['add','remove','score','phase','syncroles']) allowedTsb.add(name);
         if (isAdmin(ctx.member,ctx.guild)) allowedTsb.add('publish');
         if (owner) for (const name of ['reset','clearboard','deletematch']) allowedTsb.add(name);
-        entries.push(...competitiveEntries(allowedTsb,Boolean(referee||isAdmin(ctx.member,ctx.guild)||require('./tournaments').canManage(ctx.member,ctx.guild,cfg))));
+        entries.push(...competitiveEntries(allowedTsb,Boolean(referee||isAdmin(ctx.member,ctx.guild)||require('./tournaments').canManage(ctx.member,ctx.guild,cfg)),owner));
         if (referee) add('phase','>phase 1 low weak @usuario','Asignar fase, nivel y fuerza (árbitros)');
     }
     // Dispatcher names (including inaccessible commands and aliases) take precedence over custom replies.
-    const reserved = new Set([...definitions.flatMap(d => [d.name, ...(d.aliases || [])]), 'profile','phase','tsb','filtros']);
-    const validCustom = name => /^[a-z0-9-]{1,24}$/.test(name) && !reserved.has(name);
+    const reserved = reservedCustomNames(definitions);
+    const validCustom = name => validCustomName(name, reserved);
     if (cfg) {
         for (const [name,action] of Object.entries(cfg.customActions || {})) {
             if (!validCustom(name) || action?.type !== 'timeout') continue;
@@ -162,7 +164,7 @@ function validateAnswer(answer,c,{webPaths=[]}={}){
     if(sub&&Object.hasOwn(tsbActions,sub)){invalid.push({root,marker,sub});continue;}
     const action=afterRoot.match(/^\s+accion:([a-z0-9_-]+)\b/i)?.[1]?.toLowerCase();
     const op=afterRoot.match(/\boperacion:([a-z]+)\b/i)?.[1]?.toLowerCase();
-    if(action&&!['torneo','score'].includes(action)||action==='score'&&(!c.allowedTsb.has('score')||op)||op&&(!action||![...tournamentPublic,...(c.prefix.get('tsb')?.tournamentManager?tournamentStaff:[])].includes(op))){invalid.push({root,marker,sub});continue;}
+    if(action&&!['torneo','score'].includes(action)||action==='score'&&(!c.allowedTsb.has('score')||op)||op&&(!action||!tournamentAllowed(op,c.prefix.get('tsb')?.tournamentManager,c.owner))){invalid.push({root,marker,sub});continue;}
    }
    if(webPaths.includes('/'+root))continue;
    const afterNext=tail.replace(/^[ \t]+[a-z][a-z0-9-]*/i,'');
@@ -177,7 +179,7 @@ function validateAnswer(answer,c,{webPaths=[]}={}){
   if(!e){invalid.push({root,marker,sub});continue;}
   if(e.name==='serverpro'&&sub&&(!Object.hasOwn(serverActions,sub)||(sub==='backup'&&(!c.owner||(next&&!['create','list','export','preview','restore'].includes(next))))||(sub==='design'&&next&&!['community','competitive','support'].includes(next))))invalid.push({root,marker,sub});
   if(e.name==='tsb'&&sub&&!c.allowedTsb.has(sub))invalid.push({root,marker,sub});
-  if(e.name==='tsb'&&sub==='torneo'&&next&&![...tournamentPublic,...(e.tournamentManager?tournamentStaff:[])].includes(next))invalid.push({root,marker,sub});
+  if(e.name==='tsb'&&sub==='torneo'&&next&&!tournamentAllowed(next,e.tournamentManager,c.owner))invalid.push({root,marker,sub});
  }
  if(!invalid.length)return answer;
  // Only deterministic, explicitly documented repairs; no fuzzy executable guesses.

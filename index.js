@@ -25,6 +25,7 @@ const adminActions=require('./src/admin-actions');
 const expressions=require('./src/expression-import');
 const {installServerAudit}=require('./src/server-audit');
 const {installServerPro,recordActivity}=require('./src/server-pro');
+const { moderationList } = require('./src/moderation-records');
 const { registerGlobalCommands } = require('./src/discord-user-install');
 const {Analytics}=require('./src/analytics');
 const { Competitive } = require('./src/competitive');
@@ -72,7 +73,7 @@ const { openStore } = require('./src/persistence');
 const { createVoiceAi, logCode: voiceErrorCode } = require('./src/voice-ai');
 const { attachVoiceEvents } = require('./src/voice-ai/discord-events');
 const { rank, policyOf, savePolicy, installAudit, canConfigure, roleIds } = require('./src/staff-policy');
-const { validateCustom, saveCustom } = require('./src/custom-commands');
+const { validateCustom, saveCustom, renameCustom, removeCustom } = require('./src/custom-commands');
 const { randomInt, randomUUID } = require('node:crypto');
 
 function buildBot({ store, client, ai } = {}) {
@@ -117,9 +118,9 @@ function buildBot({ store, client, ai } = {}) {
         catch (error) { report(error); }
     }
     attachVoiceEvents(client, voiceAi, id => !ownerControl.blocked(id));
-    const recentSpotify = new ExpiringCache(10 * 60000, 5000);
     const musicApprovals = new MusicApprovals(new ExpiringCache(120000,1000));
     const musicRequests = new ExpiringCache(10*60000,5000);
+    let musicRequestOrder = 0;
     const snipes = new ExpiringCache(5 * 60000, 1000);
     const edits = new ExpiringCache(5 * 60000, 1000);
     const cooldown = new ExpiringCache(1500, 10000);
@@ -130,7 +131,7 @@ function buildBot({ store, client, ai } = {}) {
     const aliases = new Map();
     const definitions = [];
     const {OfficialRuntime}=require('./src/official-runtime');
-    const officialRuntime=new OfficialRuntime({client,store,music,ai,defs:definitions,origin:require('./src/web').publicOrigin(process.env)});
+    const officialRuntime=new OfficialRuntime({client,store,music,ai,defs:definitions,slashDefinitions,origin:require('./src/web').publicOrigin(process.env)});
     let stopping = false;
     let ownerRetry = null;
     let webServer = null;
@@ -141,7 +142,12 @@ function buildBot({ store, client, ai } = {}) {
             const actor=typeof text.actor==='object'?text.actor.id:text.actor;
             if(/^\d{17,20}$/.test(actor||'')&&actor!==client.user?.id) {
                 try{const target=typeof text.target==='object'?text.target.id:text.target;
-                    if(!String(title).startsWith('Anti-Nuke'))recordActivity(store,guild.id,{id:text.auditId||randomUUID(),actor,title:String(title).slice(0,100),at:Date.now(),...(text.nativeAudit&&/^\d{17,20}$/.test(target||'')?{target,native:true,reason:String(text.reason||'').slice(0,300)}:{})});}
+                    if (!String(title).startsWith('Anti-Nuke')) recordActivity(store, guild.id, {
+                        id: text.auditId || randomUUID(), actor, title: String(title).slice(0,100), at: Date.now(),
+                        ...(text.operation && { operation: text.operation }),
+                        ...(text.nativeAudit && /^\d{17,20}$/.test(target || '') ? { target, native:true, reason:String(text.reason || '').slice(0,300) } : {})
+                    });
+                }
                 catch(e){console.warn('[ACTIVITY]',e.code||e.name);}
             }
         }
@@ -170,7 +176,10 @@ function buildBot({ store, client, ai } = {}) {
     const profileSetup=new ProfileSetup(competitive,roblox,client);
     const utilityCenter=new (require('./src/utility-center').UtilityCenter)(ai);
     const mediaCenter=new mediaTools.MediaCenter();
-    const tiktokDownloads = new TikTokDownloads();
+    const tiktokDownloads = new TikTokDownloads({
+        directory: process.env.RAILWAY_PROJECT_ID || process.env.RAILWAY_ENVIRONMENT_ID
+            ? process.env.RAILWAY_VOLUME_MOUNT_PATH : store.directory
+    });
     const voiceMaster=new (require('./src/voice-master').VoiceMaster)(store);
     const { SocialCenter, ANIME_INTERACTIONS } = require('./src/social-center');
     const socialCenter = new SocialCenter(store);
@@ -482,11 +491,20 @@ function buildBot({ store, client, ai } = {}) {
             return execute(ctx, 'role', [plan.self ? ctx.user.id : plan.targetId, roleId, 'add'], {fromAsk, strictRoleAssignment:true});
         });
     }
+    function rememberMusicRequest(ctx, sent, entry) {
+        if (!entry?.query) return;
+        const key = musicContextKey(ctx);
+        // A slow reply to an earlier request must not replace a more recent song.
+        if ((musicRequests.get(key)?.order ?? 0) <= entry.order) musicRequests.set(key, entry);
+        if (sent?.id) musicRequests.set(musicContextKey(ctx, sent.id), entry);
+        if (ctx.source?.id && !ctx.isSlash) musicRequests.set(musicContextKey(ctx, ctx.source.id), entry);
+    }
     async function tryMusicRequest(ctx,text,{fromAsk=false}={}) {
         if(!ctx.guild||!store.guild(ctx.guild.id).ai||tickets.get(ctx.channel.id)||store.guild(ctx.guild.id).verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
+        const order=++musicRequestOrder;
         const reference=ctx.source?.reference?.messageId;
         const key=musicContextKey(ctx,reference);
-        const recent=musicRequests.get(key)||recentSpotify.get(key);
+        const recent=musicRequests.get(key)?.query;
         // Compatibility for the user's explicit ">ask 2 ponla..." shorthand only on a reply.
         if(fromAsk&&reference&&/^2\s+(?:ponla|reproducela|ponlo|reproducelo)\b/i.test(text))text=text.replace(/^2\s+/,'');
         let intent=routeLocal(text,recent);
@@ -511,18 +529,16 @@ function buildBot({ store, client, ai } = {}) {
             await execute(ctx,intent.command,intent.args,{fromAsk});
             return true;
         }
-        const token=musicApprovals.create(ctx,intent);
+        // All references to this proposal share one entry. Cancellation cannot erase a newer /sf.
+        const entry=intent.command==='play'?{query:intent.args[0],order}:null;
+        const token=musicApprovals.create(ctx,intent,entry);
         const preview=('>'+intent.command+' '+intent.args.join(' ')).trim().replace(/[\x60]/g,"'");
         const sent=await ctx.reply({content:'**Timmy AI · Acción propuesta**\nSolicitante: <@'+ctx.user.id+'>\nComando: '+String.fromCharCode(96)+preview+String.fromCharCode(96)+'\nConfirma o cancela en los próximos 2 minutos. Todavía no se ha ejecutado.',components:[
             new ActionRowBuilder().addComponents(
                 new ButtonBuilder().setCustomId('tm:aimusic:'+token+':confirm').setLabel('Confirmar').setStyle(ButtonStyle.Success),
                 new ButtonBuilder().setCustomId('tm:aimusic:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))
         ],allowedMentions:{parse:[]}});
-        if(intent.command==='play'){
-            musicRequests.set(musicContextKey(ctx),intent.args[0]);
-            if(sent?.id)musicRequests.set(musicContextKey(ctx,sent.id),intent.args[0]);
-            if(ctx.source?.id&&!ctx.isSlash)musicRequests.set(musicContextKey(ctx,ctx.source.id),intent.args[0]);
-        }
+        rememberMusicRequest(ctx,sent,entry);
         return true;
     }
     function aiCommands(ctx,cfg,ticket){
@@ -547,7 +563,7 @@ function buildBot({ store, client, ai } = {}) {
         await replyWithContext(ctx,text,answer,ticket);
         return true;
     }
-    async function respondAI(ctx, text, { allowMemory = false, attachments = [], quotedReply = '' } = {}) {
+    async function respondAI(ctx, text, { explicit = false, allowMemory = false, attachments = [], quotedReply = '' } = {}) {
         if (!ctx.guild && process.env.AI_DM_ENABLED === 'false') throw new UserError('El administrador desactivó la IA por DM.');
         const cfg = ctx.guild ? store.guild(ctx.guild.id) : null;
         const candidate = ctx.guild && tickets.get(ctx.channel.id);
@@ -556,7 +572,7 @@ function buildBot({ store, client, ai } = {}) {
             const request=inviteRequest('Timmy '+text,client.user?.id);
             if(request)return competitiveTickets.invite(ctx,request.target);
         }
-        if (ticket && !ticket.aiActive) return;
+        if (ticket && !ticket.aiActive) return explicit ? ctx.reply('El equipo ha pausado la IA en este ticket.') : undefined;
         if(ticket?.competitive&&cfg?.ai&&!attachments.length&&await competitiveTickets.challengeReply(ctx,text))return;
         const casual = !ticket && !attachments.length ? casualModeRequest(text) : null;
         if (casual !== null && typeof casual === 'boolean') {
@@ -741,8 +757,8 @@ function buildBot({ store, client, ai } = {}) {
         await ctx.reply({ embeds: [e] });
     });
     add('sf', 'Muestra Spotify compartido en Discord', '>sf [@usuario]', { params: [userParam('usuario', false)] }, async (ctx, args) => {
-        const key = musicContextKey(ctx);
-        recentSpotify.delete(key);
+        const entry = { order: ++musicRequestOrder };
+        musicRequests.set(musicContextKey(ctx), entry);
         const m = await getMember(ctx, args[0] || ctx.user.id);
         const a = ctx.guild.presences.cache.get(m.id)?.activities.find(a => a.name === 'Spotify' && a.type === ActivityType.Listening);
         if (!a) throw new UserError('No detecto Spotify. Vincula tu cuenta y activa Mostrar Spotify como tu estado; evita el estado invisible.');
@@ -750,11 +766,8 @@ function buildBot({ store, client, ai } = {}) {
             .setAuthor({ name: m.user.username, iconURL: m.user.displayAvatarURL() }).setColor(0x1db954);
         const image = a.assets?.largeImageURL(); if (image) e.setThumbnail(image);
         const sent = await ctx.reply({ embeds: [e] });
-        const query = spotifyQuery(a);
-        if (query) {
-            recentSpotify.set(key, query);
-            if (sent?.id) recentSpotify.set(musicContextKey(ctx, sent.id), query);
-        }
+        entry.query = spotifyQuery(a);
+        rememberMusicRequest(ctx, sent, entry);
     });
     add('ask', 'Pregunta a Timmy sobre texto o fotos', '>ask [pregunta] [foto adjunta]', {
         guild: false, aliases: ['ia'], category: 'IA', params: [
@@ -764,6 +777,10 @@ function buildBot({ store, client, ai } = {}) {
     }, async (ctx, args) => {
         const attachments = ctx.isSlash ? [ctx.source.options.getAttachment('imagen')].filter(Boolean) : messageFiles(ctx.source);
         const text=ctx.rawArgs ?? args.join(' ');
+        // Explicit requests must finish their deferred reply even when passive ticket messages are ignored.
+        if (!text.trim() && !attachments.length) return ctx.reply('Escribe una pregunta o adjunta una foto.');
+        const ticket = ctx.guild && tickets.get(ctx.channel.id);
+        if (ticket && ticket.guildId === ctx.guild.id && !ticket.aiActive) return ctx.reply('El equipo ha pausado la IA en este ticket.');
         if (!attachments.length) {
             if (await tryCommandHelp(ctx,text)) return;
             if (/^tsb(?:\s|$)/i.test(text.trim())) return competitive.run(ctx,tokenize(text.trim()).slice(1));
@@ -794,7 +811,7 @@ function buildBot({ store, client, ai } = {}) {
             if(plan)return handlePrivateChannel(ctx,plan);
             if (await tryMusicRequest(ctx, text, { fromAsk: true })) return;
         }
-        return respondAI(ctx,text,{allowMemory:true,attachments});
+        return respondAI(ctx,text,{explicit:true,allowMemory:true,attachments});
     });
     add('cumple', 'Registra tu día y mes para la celebración del servidor', '>cumple [DD/MM | borrar]', { category: 'Comunidad', private: true,aliases:['birthday'],params:[textParam('fecha','Día/mes o borrar',false)] }, async (ctx,args) => privateReply(ctx,birthdays.register(ctx.guild.id,ctx.user.id,args.join(' '))));
     add('rc', 'Diseña el nombre y el color de tu rol de booster', '>rc', { category: 'Comunidad', private: true }, ctx => boosterRoles.opener(ctx));
@@ -834,7 +851,7 @@ function buildBot({ store, client, ai } = {}) {
         await savePolicy({store,guild:ctx.guild,member:ctx.member,next,expected:p.revision});
         await privateReply(ctx,'Jerarquía guardada. Usa /setup o el panel para revisar los ajustes.');
     });
-    add('customcmd','Crea respuestas o acciones permitidas','>customcmd text nombre respuesta | timeout nombre minutos | remove nombre | ai descripción',optConfig(),async(ctx,args)=>{
+    add('customcmd','Crea respuestas o acciones permitidas','>customcmd text nombre respuesta | timeout nombre minutos | rename nombre nuevo_nombre | remove nombre | ai descripción',optConfig(),async(ctx,args)=>{
         const [type,name,...rest]=args;
         if(type==='ai') {
             if(!store.guild(ctx.guild.id).ai) throw new UserError('La IA está desactivada.');
@@ -843,7 +860,10 @@ function buildBot({ store, client, ai } = {}) {
             return privateReply(ctx,'Borrador (no guardado): '+(draft.type==='text'?'>customcmd text '+draft.name+' '+draft.text:'>customcmd timeout '+draft.name+' '+draft.minutes)+'\nRevísalo y ejecuta el comando para guardarlo.');
         }
         if(type==='remove') {
-            const d=validateCustom(name,'text','remove',null,definitions);saveCustom(store,ctx.guild.id,d,true);
+            removeCustom(store,ctx.guild.id,name);
+        } else if(type==='rename') {
+            if(rest.length!==1)throw new UserError('Usa >customcmd rename nombre_actual nombre_nuevo.');
+            renameCustom(store,ctx.guild.id,name,rest[0],definitions);
         } else {const d=validateCustom(name,type,rest.join(' '),rest[0],definitions);saveCustom(store,ctx.guild.id,d);}
         await privateReply(ctx,'Comandos personalizados actualizados.');
     });
@@ -1076,6 +1096,7 @@ function buildBot({ store, client, ai } = {}) {
             if (!['on', 'off'].includes(args[0])) throw new UserError(`Uso: >${name} on | off`);
             if (key === 'snipe') setSnipe(ctx.guild, args[0] === 'on');
             else store.patchGuild(ctx.guild.id, { [key]: args[0] === 'on' });
+            if (key === 'ai') void tickets.refreshAI(ctx.guild).catch(error=>console.warn('[TICKETS · IA]', error.code || error.name));
             await ctx.reply(`${key}: ${args[0]}.`);
         });
     }
@@ -1096,7 +1117,14 @@ function buildBot({ store, client, ai } = {}) {
     });
     add('autoreact', 'Reacciona a palabras o frases', '>autoreact add "frase" emoji | remove "frase" | list', optConfig(), async (ctx, args) => {
         const cfg = store.guild(ctx.guild.id);
-        if (args[0] === 'list') return ctx.reply(cfg.reactions.map(r => `${r.trigger} → ${r.emoji}`).join('\n') || 'Sin reacciones.');
+        if (args[0] === 'list') {
+            const list = cfg.reactions.map(r => `${r.trigger} → ${r.emoji}`).join('\n') || 'Sin reacciones.';
+            const content = list.length <= 2000 ? { content: list } : {
+                content: `Las ${cfg.reactions.length} reacciones están en el archivo adjunto.`,
+                files: [{ attachment: Buffer.from(list), name: 'reacciones.txt' }]
+            };
+            return privateReply(ctx, { ...content, allowedMentions: { parse: [] } });
+        }
         const trigger = args[1]?.toLocaleLowerCase('es');
         if (!trigger || trigger.length > 80) throw new UserError('Indica una frase de hasta 80 caracteres. Usa comillas si contiene espacios.');
         if (args[0] === 'remove') cfg.reactions = cfg.reactions.filter(r => r.trigger !== trigger);
@@ -1115,17 +1143,13 @@ function buildBot({ store, client, ai } = {}) {
     add('responder', 'Responde a una palabra sola o con prefijo', '>responder add nombre <texto> | remove nombre | list', optConfig(), async (ctx, args) => {
         const cfg = store.guild(ctx.guild.id);
         if (args[0] === 'list') return ctx.reply([...new Set([...Object.keys(cfg.custom),...Object.keys(cfg.customActions||{})])].map(k => `>${k}`).join(', ') || 'Sin respuestas.');
-        const name = args[1]?.toLowerCase();
-        if (!/^[a-z0-9_-]{1,24}$/.test(name || '') || ['__proto__', 'constructor', 'prototype'].includes(name) || commands.has(name) || aliases.has(name)) throw new UserError('Nombre inválido o reservado.');
+        const name = args[1]?.trim().toLowerCase();
         if (Object.hasOwn(cfg.customActions||{},name)) throw new UserError('Ese nombre es una acción personalizada. Edítala con >customcmd o el panel web.');
-        if (args[0] === 'remove') delete cfg.custom[name];
+        if (args[0] === 'remove') removeCustom(store,ctx.guild.id,name);
         else if (args[0] === 'add') {
-            const content = args.slice(2).join(' ');
-            if (!content || content.length > 1800) throw new UserError('La respuesta debe tener de 1 a 1800 caracteres.');
-            if (Object.keys(cfg.custom).length + Object.keys(cfg.customActions||{}).length >= 50 && !Object.hasOwn(cfg.custom, name)) throw new UserError('Máximo 50 comandos personalizados.');
-            cfg.custom[name] = content;
+            const item = validateCustom(name,'text',args.slice(2).join(' '),null,definitions);
+            saveCustom(store,ctx.guild.id,item);
         } else throw new UserError('Usa add, remove o list.');
-        store.save();
         await ctx.reply(args[0] === 'remove' ? 'Respuesta eliminada.' : 'Listo. Prueba escribiendo `' + name + '` o `>' + name + '` en este servidor.');
     });
     add('rolebutton', 'Publica un botón para obtener un rol', '>rolebutton @rol <etiqueta>', optConfig(P.ManageRoles), async (ctx, args) => {
@@ -1163,14 +1187,15 @@ function buildBot({ store, client, ai } = {}) {
         if (!target.moderatable) throw new UserError('Discord no permite aislar a este miembro. No se quitarán sus roles.');
         await target.timeout(ms, cut(`${ctx.user.id}: ${reason}`, 500));
         security.safeRecord(ctx.guild.id,ctx.user.id,target.id,'timeout',reason);
+        await log(ctx.guild, 'Timeout', {operation:'timeout',actor:ctx.user,target,reason,duration:args[1]});
         await ctx.reply(`Timeout aplicado a ${target.user.username} durante ${args[1]}.`);
-        await log(ctx.guild, 'Timeout', {actor:ctx.user,target,reason,duration:args[1]});
     });
     add('untimeout', 'Retira un timeout', '>untimeout @usuario', { permission: P.ModerateMembers, category: 'Moderación', params: [userParam()] }, async (ctx, args) => {
         const target = await modTarget(ctx, args[0], P.ModerateMembers);
         if (!target.moderatable) throw new UserError('No puedo moderar ese miembro.');
-        await target.timeout(null, `Solicitado por ${ctx.user.id}`); await ctx.reply('Timeout retirado.');
-        await log(ctx.guild, 'Timeout retirado', {actor:ctx.user,target});
+        await target.timeout(null, `Solicitado por ${ctx.user.id}`);
+        await log(ctx.guild, 'Timeout retirado', {operation:'untimeout',actor:ctx.user,target});
+        await ctx.reply('Timeout retirado.');
     });
     function requireBansEnabled(guild) {
         if (!store.guild(guild.id).bansEnabled) throw new UserError('Los baneos están desactivados en este servidor. Puedes activarlos en /setup → Moderación.');
@@ -1185,21 +1210,22 @@ function buildBot({ store, client, ai } = {}) {
             await target.ban({ reason: cut(`${ctx.user.id}: ${reason}`, 500) });
         }
         security.safeRecord(ctx.guild.id,ctx.user.id,target.id,name,reason);
+        await log(ctx.guild, name, {operation:name,actor:ctx.user,target,reason});
         await ctx.reply(`${name === 'kick' ? 'Expulsado' : 'Baneado'}: ${target.user.username}.`);
-        await log(ctx.guild, name, {actor:ctx.user,target,reason});
     });
     add('warn', 'Guarda una advertencia', '>warn @usuario <motivo>', { permission: P.ModerateMembers, category: 'Moderación', params: [userParam(), textParam('motivo', 'Motivo de la advertencia')] }, async (ctx, args) => {
         const target = await modTarget(ctx, args[0], P.ModerateMembers);
         const reason = args.slice(1).join(' '); if (!reason) throw new UserError('Indica un motivo.');
         const entry = store.warn(ctx.guild.id, target.id, ctx.user.id, reason);
         security.safeRecord(ctx.guild.id,ctx.user.id,target.id,'warn',reason,entry.id);
+        await log(ctx.guild, 'Advertencia', {operation:'warn',actor:ctx.user,target,reason:entry.reason,detail:'Advertencia '+entry.id});
         await ctx.reply(`Advertencia ${entry.id} guardada para ${target.user.username}.`);
-        await log(ctx.guild, 'Advertencia', {actor:ctx.user,target,reason:entry.reason,detail:'Advertencia '+entry.id});
     });
     add('warnings', 'Consulta advertencias', '>warnings @usuario', { permission: P.ModerateMembers, category: 'Moderación', private: true, params: [userParam()] }, async (ctx, args) => {
         const target = await getMember(ctx, args[0]);
         const list = store.guild(ctx.guild.id).warnings[target.id] || [];
-        await privateReply(ctx, { embeds: [embed(`Advertencias: ${target.user.username}`, list.slice(-10).map(w => `${w.id} • ${w.reason} • <@${w.moderator}>`).join('\n') || 'Sin advertencias.')] });
+        const { text, files } = moderationList(list, 'warnings');
+        await privateReply(ctx, { embeds: [embed(`Advertencias de ${target.user.username}`, text)], ...(files && { files }) });
     });
     add('clearwarn', 'Elimina una advertencia por ID', '>clearwarn @usuario <id>', { permission: P.ModerateMembers, category: 'Moderación', params: [userParam(), textParam('id', 'ID de la advertencia')] }, async (ctx, args) => {
         const target = ctx.member.permissions.has(P.ModerateMembers) || isAdmin(ctx.member, ctx.guild)
@@ -1207,11 +1233,14 @@ function buildBot({ store, client, ai } = {}) {
         const cfg = store.guild(ctx.guild.id); const list = cfg.warnings[target.id] || [];
         if (!list.some(w => w.id === args[1])) throw new UserError('Advertencia no encontrada.');
         cfg.warnings[target.id] = list.filter(w => w.id !== args[1]); store.save();
-        await ctx.reply('Advertencia eliminada.'); await log(ctx.guild, 'Advertencia eliminada', {actor:ctx.user,target,detail:'Advertencia '+args[1]});
+        await log(ctx.guild, 'Advertencia eliminada', {operation:'clearwarn',actor:ctx.user,target,detail:'Advertencia '+args[1]});
+        await ctx.reply('Advertencia eliminada.');
     });
     add('cases','Consulta tus casos o presenta una apelación','>cases [appeal ID motivo]',{private:true,category:'Comunidad',params:[textParam('opciones','Lista personal o appeal ID motivo',false)]},async(ctx,args)=>{
         if(args[0]==='appeal'){security.change(ctx.guild.id,args[1],ctx.user.id,'appeal',args.slice(2).join(' '));return privateReply(ctx,'Apelación registrada. No revierte sanciones automáticamente.');}
-        return privateReply(ctx,security.cases(ctx.guild.id).filter(c=>c.target===ctx.user.id&&c.kind!=='audit-alert').slice(-10).map(c=>c.id+' · '+c.kind+' · '+c.reason+' · '+(c.appeal?.status||'sin apelación')).join('\n').slice(0,1800)||'No hay casos nuevos registrados.');
+        const ownCases = security.cases(ctx.guild.id).filter(c => c.target === ctx.user.id && c.kind !== 'audit-alert');
+        const { text, files } = moderationList(ownCases, 'cases');
+        return privateReply(ctx, files ? { content: text, files } : text);
     });
     add('lockdownall','Bloquea o restaura varios canales de texto','>lockdownall lock|unlock CONFIRMAR all|ID ...',{adminOnly:true,private:true,category:'Configuración',params:[textParam('opciones','lock o unlock CONFIRMAR y all o IDs')]},async(ctx,args)=>{
         if(!['lock','unlock'].includes(args[0])||args[1]!=='CONFIRMAR'||!args[2])throw new UserError('Confirma acción y canales.');
@@ -1659,7 +1688,7 @@ function buildBot({ store, client, ai } = {}) {
                 const explicitRule=(directlyMentioned||replyToTimmy)&& (matchingRule(cfg,addressedText,true)||parseRequest(addressedText));
                 if(!explicitRule&&await sensei.respond(message,emojis,{replyToTimmy,addressedToTimmy:Boolean(directlyMentioned)}))return;
             }
-            if (directlyMentioned || replyToTimmy || ticket?.guildId === message.guild.id && ticket.aiActive && (ticket.ownerId === message.author.id || ticket.category==='tsb-challenge'&&ticket.invitedAt&&ticket.targetId===message.author.id)) {
+            if (directlyMentioned || replyToTimmy || cfg.ai && ticket?.guildId === message.guild.id && ticket.aiActive && (ticket.ownerId === message.author.id || ticket.category==='tsb-challenge'&&ticket.invitedAt&&ticket.targetId===message.author.id)) {
                 const text = message.content.replace(mention, '').trim()
                     .replace(/^(?:(?:oye|hey|hola)\s+)?timmy(?:\s+max)?\b[\s,:!¡?-]*/iu,'').trim();
                 // Ticket evidence is for staff unless the sender addresses Timmy.

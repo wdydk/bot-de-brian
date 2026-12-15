@@ -18,6 +18,7 @@ const CONSENT = 'Timmy Voice AI · Pulsa **Activar Timmy** una vez si aceptas qu
 const ACTIVATION_READY = 'Ya puedes hablar con Timmy. Tu consentimiento se mantiene durante esta sesión.';
 const WAKE_CONSENT = ' Si prefieres usar la frase experimental, elige **Aceptar y esperar «Oye, Timmy»**. Hasta detectar la frase, tu voz se procesa solo en local.';
 const LIMITS = Object.freeze({ guilds: 3, participants: 4, realtime: 8, wake: 2, turnMs: 120_000 });
+const SPEECH_CONFIRMATION_MS = 1_000;
 
 function issue(code, message) {
     return Object.assign(new UserError(message), { code });
@@ -161,6 +162,8 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
     function releaseTurn(session, participant) {
         if (session.turn !== participant) return;
         clearTimeout(session.turnTimer);
+        clearTimeout(participant.confirmationTimer);
+        participant.awaitingSpeech = false;
         session.turn = undefined;
         refreshNotice(session);
     }
@@ -244,9 +247,30 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
     function claimTurn(session, participant) {
         if (session.turn) return session.turn === participant;
         session.turn = participant;
+        participant.awaitingSpeech = true;
         watchTurn(session, participant);
         refreshNotice(session);
         return true;
+    }
+
+    function waitForSpeech(session, participant) {
+        if (!participant.awaitingSpeech || session.turn !== participant) return;
+        const generation = participant.generation;
+        clearTimeout(participant.confirmationTimer);
+        participant.confirmationTimer = setTimeout(() => {
+            if (session.turn !== participant || generation !== participant.generation || !participant.awaitingSpeech ||
+                participant.speaking || participant.output || !checkParticipant(session, participant)) return;
+            try {
+                if (participant.dialogue.discardUnconfirmed()) releaseTurn(session, participant);
+            } catch { dropParticipant(session, participant, 'AUDIO_PIPELINE_ERROR'); }
+        }, SPEECH_CONFIRMATION_MS);
+        participant.confirmationTimer.unref?.();
+    }
+
+    function finishResponse(session, participant) {
+        if (participant.speaking || participant.output) return;
+        if (participant.responseGeneration === participant.generation) releaseTurn(session, participant);
+        else waitForSpeech(session, participant);
     }
 
     function subscribeParticipant(session, participant) {
@@ -261,10 +285,13 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
             if (!validParticipant(session, participant)) return dropParticipant(session, participant, 'VOICE_PERMISSION_REVOKED');
             try {
                 if (participant.phase === 'wake') return participant.wakeWorker?.input(downsampleStereo48(decoder.decode(opus), 3));
-                if (participant.phase !== 'listening' || (session.turn && session.turn !== participant)) return;
+                if (participant.phase !== 'listening' || participant.dialogue.clearing || (session.turn && session.turn !== participant)) return;
                 const pcm = decoder.decode(opus);
                 if (!participant.speaking) {
                     if (!hasMicrophoneSignal(pcm) || !claimTurn(session, participant)) return;
+                    clearTimeout(participant.confirmationTimer);
+                    // A second burst during playback might be an interruption, or just noise.
+                    if (participant.responseGeneration === participant.generation) participant.awaitingSpeech = true;
                     participant.speaking = true;
                     participant.generation++;
                 }
@@ -287,11 +314,14 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
             return dropParticipant(session, participant, code);
         }
         if (!checkParticipant(session, participant) || session.turn !== participant) return;
+        if (type === 'speech_started' || type === 'response_started') {
+            clearTimeout(participant.confirmationTimer);
+            participant.awaitingSpeech = false;
+        }
         if (type === 'speech_started') watchTurn(session, participant);
         if (type === 'response_started') participant.responseGeneration = participant.generation;
         if (type === 'audio-done' && participant.output?.itemId === event.itemId) session.playback.end(participant.output.key);
-        if (type === 'response_done' && !participant.output && !participant.speaking &&
-            participant.responseGeneration === participant.generation) releaseTurn(session, participant);
+        if (type === 'response_done') finishResponse(session, participant);
     }
 
     async function activate(session, participant, source) {
@@ -437,7 +467,7 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
             if (!output || output.key !== item.itemId || !checkParticipant(session, participant)) return;
             participant.output = undefined;
             participant.dialogue.playbackComplete({ itemId: output.itemId, responseId: item.responseId });
-            if (!participant.speaking && participant.responseGeneration === participant.generation) releaseTurn(session, participant);
+            finishResponse(session, participant);
         });
         session.subscription = connection.subscribe(player);
         if (!session.subscription) throw issue('VOICE_PLAYER_FAILED', 'No pude iniciar el reproductor de voz.');
@@ -448,6 +478,7 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
             if (participant.speaking && session.turn === participant) {
                 participant.speaking = false;
                 participant.dialogue.endUtterance();
+                waitForSpeech(session, participant);
             }
         };
         connection.receiver.speaking.on('end', session.onSpeechEnd);

@@ -19,8 +19,16 @@ function compact(value){return value==null?'—':typeof value==='object'?'Config
 function describe(entry){
  const key=Object.keys(labels).find(k=>AuditLogEvent[k]===entry.action&&typeof AuditLogEvent[k]==='number');
  if(!key)return null;
- const [baseTitle,kind]=labels[key],title=key==='MemberUpdate'&&entry.changes?.some(c=>c.key==='communication_disabled_until')?'Timeout modificado':baseTitle,target=entry.targetId||entry.target?.id;
- const data={auditId:entry.id,nativeAudit:true,actor:entry.executor||entry.executorId||'Desconocido',reason:entry.reason||undefined};
+ const [baseTitle,kind]=labels[key],target=entry.targetId||entry.target?.id;
+ const timeout=key==='MemberUpdate'&&entry.changes?.find(c=>c.key==='communication_disabled_until');
+ let title=baseTitle,operation=({MemberKick:'kick',MemberBanAdd:'ban',MemberBanRemove:'unban'})[key]||key;
+ if(timeout){
+  const until=Date.parse(timeout.new);
+  const applied=Number.isFinite(until)&&until>(entry.createdTimestamp??0);
+  operation=applied?'timeout':'untimeout';
+  title=applied?'Timeout aplicado':'Timeout retirado';
+ }
+ const data={auditId:entry.id,nativeAudit:true,operation,actor:entry.executor||entry.executorId||'Desconocido',reason:entry.reason||undefined};
  if(kind&&target)data[kind==='user'?'target':kind]={id:target,name:entry.target?.name,deleted:key.endsWith('Delete')};
  const details=[];
  for(const c of entry.changes||[]){

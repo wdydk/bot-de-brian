@@ -13,6 +13,7 @@ const quiet = { parse: [], repliedUser: false };
 const button = (id, label, style, disabled = false) => ({ type: 2, style, label, custom_id: id, disabled });
 const row = (...components) => ({ type: 1, components });
 const link = d => 'https://discord.com/channels/' + [d.guild, d.channel, d.message].join('/');
+const isOpen = d => Boolean(d && !d.finished && d.result === null && d.ends > Date.now());
 async function destination(guild, ref) {
     if (!ref) throw new UserError('Menciona el canal de destino. ' + example);
     if (ref.startsWith('#')) {
@@ -197,9 +198,9 @@ class Giveaways {
             else if (i.user.bot) answer = 'Solo los miembros pueden participar.';
             else {
                 // A click on our panel also recovers its ID after an interrupted publish.
-                if (!d.message) this.db().prepare('UPDATE draws SET message=? WHERE id=? AND message IS NULL').run(i.message.id,id);
-                if (!d.result && d.ends > Date.now()) {
-                    const joined = this.db().prepare('INSERT OR IGNORE INTO entries(draw,user) SELECT id,? FROM draws WHERE id=? AND result IS NULL AND ends>?').run(i.user.id,id,Date.now());
+                if (isOpen(d)) {
+                    if (!d.message) this.db().prepare('UPDATE draws SET message=? WHERE id=? AND message IS NULL').run(i.message.id,id);
+                    const joined = this.db().prepare('INSERT OR IGNORE INTO entries(draw,user) SELECT id,? FROM draws WHERE id=? AND finished=0 AND result IS NULL AND ends>?').run(i.user.id,id,Date.now());
                     answer = joined.changes ? '🎟️ <@' + i.user.id + '>, has entrado al sorteo de **' + d.prize + '**.' : (d.ends > Date.now() ? 'Ya estás participando con una entrada.' : 'El sorteo ya terminó.');
                 }
             }
@@ -212,7 +213,12 @@ class Giveaways {
             if (!this.drafts.get(id)) throw new UserError('Este borrador ya se usó.');
             const actor = await i.guild.members.fetch({ user: i.user.id, force: true });
             if (!isAdmin(actor, i.guild)) throw new UserError('Solo el dueño o un administrador puede publicar.');
+            const expire = () => {
+                this.drafts.delete(id);
+                return i.editReply('El sorteo ya terminó. Prepara otro con /giveaway y una nueva duración.');
+            };
             let d = this.find(id);
+            if (d && !isOpen(d)) return expire();
             if (action === 'cancel' && !d) { this.drafts.delete(id); await i.editReply('Borrador cancelado.'); return; }
             if (action !== 'publish') throw new UserError('El sorteo ya se está publicando.');
             const ch = await destination(i.guild, draft.channel), me = await i.guild.members.fetchMe();
@@ -225,13 +231,19 @@ class Giveaways {
                     .run(id,draft.guild,draft.channel,draft.host,draft.prize,draft.winners,ends,draft.notice,draft.copy,draft.design);
                 d = this.find(id);
             }
+            // Permissions and channel lookups may have crossed the deadline.
+            d = this.find(id);
+            if (!isOpen(d)) return expire();
             if (!d.message) {
                 const sent = await ch.send({ ...panel(d), nonce: id, enforceNonce: true });
                 this.db().prepare('UPDATE draws SET message=? WHERE id=?').run(sent.id,id); d.message = sent.id;
             }
             if (notice && !d.announced) {
-                try { await this.sendNotice(d, notice); }
-                catch { await i.editReply('El sorteo está publicado en ' + link(d) + '. El aviso sigue pendiente. Puedes volver a pulsar Publicar para reintentarlo.'); return; }
+                try { if (!await this.sendNotice(id, notice)) return expire(); }
+                catch {
+                    if (!isOpen(this.find(id))) return expire();
+                    await i.editReply('El sorteo está publicado en ' + link(d) + '. El aviso sigue pendiente. Puedes volver a pulsar Publicar para reintentarlo.'); return;
+                }
             }
             this.drafts.delete(id);
             await i.editReply('Sorteo publicado: ' + link(d) + (notice ? '\nAviso en <#' + notice.id + '>.' : ''));
@@ -239,9 +251,13 @@ class Giveaways {
         if (!this.drafts.get(id)) await i.message.edit({ components: [] }).catch(() => {});
         return true;
     }
-    async sendNotice(d, channel) {
+    async sendNotice(id, channel) {
+        const d = this.find(id);
+        if (!isOpen(d) || !d.message) return false;
+        if (d.announced) return true;
         await channel.send({ ...announcement(d), nonce: 'n' + d.id, enforceNonce: true });
         this.db().prepare('UPDATE draws SET announced=1 WHERE id=?').run(d.id);
+        return true;
     }
     result(id) {
         const db = this.db(); db.exec('BEGIN IMMEDIATE');
@@ -307,9 +323,10 @@ class Giveaways {
     }
     async process() {
         const db = this.db();
-        const rows = db.prepare('SELECT id FROM draws WHERE finished=0 AND (ends<=? OR (notice IS NOT NULL AND announced=0 AND message IS NOT NULL) OR message IS NULL)').all(Date.now());
+        const rows = db.prepare('SELECT id FROM draws WHERE finished=0 AND (ends<=? OR result IS NOT NULL OR (notice IS NOT NULL AND announced=0 AND message IS NOT NULL) OR message IS NULL)').all(Date.now());
         for (const { id } of rows) await this.serial.run(id, async () => {
             let d = this.find(id);
+            if (!d || d.finished) return;
             const guild = this.client.guilds.cache.get(d.guild);
             if (!guild) return;
             try {
@@ -321,14 +338,14 @@ class Giveaways {
                     if (!sent) { if (d.ends <= Date.now()) db.prepare('UPDATE draws SET finished=1 WHERE id=?').run(id); return; }
                     db.prepare('UPDATE draws SET message=? WHERE id=?').run(sent.id,id); d.message = sent.id;
                 }
-                if (d.ends <= Date.now()) {
+                if (!isOpen(d)) {
                     d = this.result(id);
                     const count = db.prepare('SELECT count(*) AS n FROM entries WHERE draw=?').get(id).n;
                     await ch.messages.edit(d.message,panel(d,JSON.parse(d.result),count));
                     db.prepare('UPDATE draws SET finished=1 WHERE id=?').run(id);
                 } else if (d.notice && !d.announced) {
                     const target = await guild.channels.fetch(d.notice);
-                    await this.sendNotice(d,target);
+                    await this.sendNotice(id,target);
                 }
             } catch (error) {
                 if ([10003,10008].includes(error.code) && d.ends <= Date.now()) db.prepare('UPDATE draws SET finished=1 WHERE id=?').run(id);

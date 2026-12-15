@@ -45,6 +45,23 @@ function sanitizeDraftEmojis(model,available){
     for(const b of model.buttons||[])if(b.emoji&&/^<a?:/u.test(b.emoji)){const v=safe(b.emoji);if(v==='✦')delete b.emoji;else b.emoji=v;}
     return model;
 }
+async function ticketOptionEmoji(guild,value) {
+    const text=String(value||'').trim();
+    if(text==='-')return null;
+    if(/^\p{RGI_Emoji}$/v.test(text))return text;
+    const id=/^<a?:\w{2,32}:(\d{17,20})>$/.exec(text)?.[1] || /^\d{17,20}$/.exec(text)?.[0];
+    if(!id)throw new UserError('Usa un solo emoji Unicode, un emoji de este servidor o de Timmy, o - para omitirlo.');
+    for(const manager of [guild.emojis,guild.client?.application?.emojis]){
+        if(!manager?.fetch)continue;
+        let emoji;
+        try{emoji=await manager.fetch(id,{force:true});}catch{continue;}
+        if(emoji?.id!==id||emoji.available===false||!/^\w{2,32}$/.test(emoji.name||''))continue;
+        const roles=emoji.roles?.cache;
+        if(roles?.size&&![...roles.keys()].some(role=>guild.members.me?.roles.cache.has(role)))continue;
+        return '<'+(emoji.animated?'a':'')+':'+emoji.name+':'+id+'>';
+    }
+    throw new UserError('No pude verificar que ese emoji esté disponible para Timmy. Elige otro o usa - para omitirlo.');
+}
 function installDesignCommands({add,store,studio,ai,tickets,getChannel,optConfig,openSetup,emojiFinder}) {
     for (const kind of ['welcome','goodbye']) add(kind, kind === 'welcome' ? 'Bienvenidas con texto, embeds y editor' : 'Despedidas con texto, embeds y editor', `>${kind} add #canal <plantilla> | setup | edit|view|test|remove #canal | list | off`, {...optConfig(),raw:true}, async (ctx,args)=>{
         const cfg=store.guild(ctx.guild.id);
@@ -140,11 +157,12 @@ function installDesignCommands({add,store,studio,ai,tickets,getChannel,optConfig
             if(options.length===1) throw new UserError('Conserva al menos una opción.');
             cfg.ticketOptions=options.filter(o=>o.key!==args[1]);
         } else if(args[0]==='add') {
-            const [,key,label,emoji,question]=args;
+            const [,key,label,rawEmoji,question]=args;
             if(!/^[a-z0-9_-]{1,24}$/.test(key || '') || !label || label.length>45 || !question || question.length>45 || args.length!==5) throw new UserError('Usa add clave "Etiqueta (máx. 45)" "Emoji o -" "Pregunta (máx. 45)".');
-            const next=[...options.filter(o=>o.key!==key),{key,label,question,...(emoji!=='-'?{emoji}: {})}];
+            const emoji=await ticketOptionEmoji(ctx.guild,rawEmoji);
+            const next=[...tickets.options(cfg).filter(o=>o.key!==key),{key,label,question,...(emoji?{emoji}: {})}];
             if(next.length>5) throw new UserError('Máximo 5 opciones.');
-            tickets.menu({...cfg,ticketOptions:next}); // Validate emoji and component limits before saving.
+            tickets.menu({...cfg,ticketOptions:next}); // Validate component limits before saving.
             cfg.ticketOptions=next;
         } else throw new UserError('Usa add, remove, list o reset.');
         store.save();await ctx.reply('Opciones guardadas para este servidor. Vuelve a publicar con >ticketpanel.');

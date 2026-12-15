@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {spawnSync}=require('node:child_process');
-const {request,validate,magic,download,convert,options,mediaOptions,MAX_INPUT}=require('../src/media-center');
+const {MediaCenter,request,validate,magic,download,convert,options,mediaOptions,MAX_INPUT}=require('../src/media-center');
 const bot='123456789012345678';
 test('media natural language is explicit, handles slang and does not intercept unrelated commands',()=>{
  assert.equal(request('<@'+bot+'> hazlo gif we',bot).action,'gif');
@@ -42,10 +42,51 @@ test('real FFmpeg conversion produces GIF effects, MP4, and sticker PNG',async()
  const sticker=await convert(input,{action:'sticker'});assert.equal(sticker.buffer.readUInt32BE(16),320);assert.equal(sticker.buffer.readUInt32BE(20),320);assert.ok(sticker.buffer.length<=512*1024);
  await assert.rejects(convert(Buffer.from('invalid media'),{action:'gif'}),/Formato no compatible/);
 });
-test('uniform background is transparent and foreground retained',async()=>{
+test('MP4 and compression preserve a 12 s video by default, and clips respect the requested duration',async t=>{
+ const source=spawnSync(process.env.FFMPEG_PATH||'ffmpeg',['-hide_banner','-loglevel','error','-f','lavfi','-i','testsrc2=size=384x216:rate=12:duration=12','-threads','1','-c:v','libx264','-preset','ultrafast','-movflags','frag_keyframe+empty_moov','-f','mp4','pipe:1']);
+ assert.equal(source.status,0,source.stderr.toString());
+ for(const action of ['mp4','compress']){
+  const out=await convert(source.stdout,{action});
+  assert.equal(magic(out.buffer).ext,'mp4');
+  assert.ok(Math.abs(out.duration-12)<0.15,action+' returned '+out.duration+' s');
+ }
+ const clip=await convert(source.stdout,{action:'mp4',seconds:2});
+ assert.ok(Math.abs(clip.duration-2)<0.15);
+ const replies=[];
+ t.mock.method(globalThis,'fetch',async()=>new Response(source.stdout));
+ await new MediaCenter().run({
+  user:{id:bot},isSlash:true,reply:payload=>replies.push(payload),
+  source:{options:{getAttachment:()=>({url:'https://cdn.discordapp.com/attachments/123456789012345678/123456789012345679/test.mp4'})}}
+ },{action:'gif'});
+ assert.equal(replies.length,2);
+ assert.match(replies[0],/primeros 10 segundos/);
+ const gifSeconds=Number(replies[1].content.match(/· ([\d,]+) s$/)?.[1].replace(',','.'));
+ assert.ok(Math.abs(gifSeconds-10)<0.15,replies[1].content);
+ assert.equal(magic(replies[1].files[0].attachment).ext,'gif');
+});
+test('uniform background is transparent and foreground retained without upscaling',async()=>{
  const out=await convert(makePng(),{action:'background'});
+ assert.equal(out.buffer.readUInt32BE(16),96);
+ assert.equal(out.buffer.readUInt32BE(20),72);
  const r=spawnSync(process.env.SCORE_PYTHON||'/usr/bin/python3',['-c','from PIL import Image; import io,sys; im=Image.open(io.BytesIO(sys.stdin.buffer.read())); assert im.getpixel((0,0))[3]==0; assert im.getpixel((im.width//2,im.height//2))[3]==255'],{input:out.buffer});
  assert.equal(r.status,0,r.stderr.toString());
+});
+
+test('background removal distinguishes unmatched colors, missing Python and worker errors',async t=>{
+ const input=makePng(),logs=[];
+ t.mock.method(console,'warn',(...args)=>logs.push(args));
+ await assert.rejects(convert(input,{action:'background',background:'green'}),/No detecté un fondo uniforme/);
+ assert.deepEqual(logs,[]);
+ const previous=process.env.SCORE_PYTHON;
+ t.after(()=>{
+  if(previous===undefined)delete process.env.SCORE_PYTHON;
+  else process.env.SCORE_PYTHON=previous;
+ });
+ process.env.SCORE_PYTHON='/nonexistent/timmy-python';
+ await assert.rejects(convert(input,{action:'background'}),/motor multimedia no está disponible/);
+ process.env.SCORE_PYTHON='/bin/false';
+ await assert.rejects(convert(input,{action:'background'}),/Falló la herramienta/);
+ assert.deepEqual(logs,[['[MEDIA] Quitar fondo:','inicio'],['[MEDIA] Quitar fondo:','motor']]);
 });
 
 test('real compression shrinks a high-resolution PNG into WebP',async()=>{

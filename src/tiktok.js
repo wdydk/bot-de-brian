@@ -74,7 +74,7 @@ function sourceReply(ctx, message, url) {
 
 class TikTokDownloads {
     constructor({ metadata = extractMetadata, fetcher = (...args) => fetch(...args),
-        download = downloadVideo, probe = probeVideo, apify = new ApifyTikTok() } = {}) {
+        download = downloadVideo, probe = probeVideo, directory, apify = new ApifyTikTok({ directory }) } = {}) {
         this.metadata = metadata;
         this.fetcher = fetcher;
         this.download = download;

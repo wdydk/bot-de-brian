@@ -21,12 +21,12 @@ function flag(code){
 const capital=s=>s.charAt(0).toUpperCase()+s.slice(1);
 function phaseLabel(p){return p.phase==null?'Sin evaluar':'Phase '+p.phase+' '+capital(p.tier||'mid')+(p.strength?' '+capital(p.strength):'');}
 const clean=x=>escapeMarkdown(String(x||'—').replace(/[<>\r\n]/gu,'').slice(0,80)||'—');
-function board(s,guildName,avatars=new Map()){
+function board(s,guildName,avatars=new Map(),occupied=new Set()){
     const slots=new Map(standings(s).map(([uid,p])=>[p.position,[uid,p]]));
     return Array.from({length:10},(_,i)=>{
         const entry=slots.get(i+1),e=new EmbedBuilder().setColor(i===0?0xe8b44f:0x5865f2);
         if(i===0)e.setAuthor({name:('TSB Competitive · '+guildName).slice(0,256)});
-        if(!entry)e.setDescription('**#'+(i+1)+' · Vacante**');
+        if(!entry)e.setDescription('**#'+(i+1)+' · '+(occupied.has(i+1)?'Reservado · vínculo pendiente':'Vacante')+'**');
         else{
             const [uid,p]=entry;
             e.setDescription('**#'+(i+1)+' · '+clean(p.displayName||p.username)+'** | <@'+uid+'>\n[ '+clean(p.username)+' ](https://www.roblox.com/users/'+p.roblox+'/profile)\n╭ **Rank:** '+phaseLabel(p)+'\n├ **Host:** '+clean(p.host)+'\n├ **State:** '+clean(p.status||'Disponible')+'\n╰ **Country:** '+flag(p.country)+' · '+p.wins+'V / '+p.losses+'D');
@@ -94,7 +94,7 @@ class Competitive{
     }
     async renderBoard(s,guildName){
         const valid=this.verified(s),ids=standings(valid).map(([,p])=>p.roblox);
-        return board(valid,guildName,await this.roblox.avatars(ids));
+        return board(valid,guildName,await this.roblox.avatars(ids),new Set(standings(s).map(([,p])=>p.position)));
     }
     async referee(ctx,s){
         const m=await ctx.guild.members.fetch({user:ctx.user.id,force:true});
@@ -161,20 +161,47 @@ class Competitive{
         return this.serial.run(ctx.guild.id,async()=>{
             let s=state(this.store.guild(ctx.guild.id));
             const action=(args[0]||'help').toLowerCase(), rest=args.slice(1);
-            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave | >tsb torneo ver | unir | salir\nStaff/Mod/Admin/Árbitros: >tsb torneo crear "nombre" 2-15 "premio" | iniciar | match @A vs @B winner=@B [10-0] | resultado <partida> <A-B> | cancelar CONFIRMAR\nEn ticket de reto: >tsb invite (añade al rival registrado). Árbitros: >tsb swap [marcador solicitante-rival] para revisar puestos de una prueba.\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb accion:score\nÁrbitros: >tsb syncroles @usuario. Admins: >tsb publish y /setup. Dueño: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
+            if(action==='help')return ctx.reply('**TSB Competitive**\n>profile | >tsb top | >tsb vs @a @b | >tsb leave | >tsb torneo ver | unir | salir\nStaff/Mod/Admin/Árbitros: >tsb torneo crear "nombre" 2-15 "premio" | iniciar | match @A vs @B winner=@B [10-0] | resultado <partida> <A-B> | cancelar CONFIRMAR\nEn ticket de reto: >tsb invite (añade al rival registrado). Árbitros: >tsb swap [marcador solicitante-rival] para revisar puestos de una prueba.\nÁrbitros: >tsb add 1 @usuario | >tsb remove @usuario | >phase 1 low weak @usuario | >tsb score @a @b 10-7 [nota] · /tsb accion:score\nÁrbitros: >tsb syncroles @usuario. Admins: >tsb publish y /setup. Dueño (si se eliminó el canal): >tsb torneo trasladar CONFIRMAR desde el nuevo canal o >tsb torneo cancelar CONFIRMAR.\nDueño: >tsb reset @usuario CONFIRMAR | >tsb clearboard CONFIRMAR | >tsb deletematch ID CONFIRMAR.');
             if(!s.enabled&&action!=='leave')throw new UserError('Activa TSB Competitive en /setup.');
             if(action==='torneo'){
                 const sub=(rest[0]||'ver').toLowerCase(),cfg=this.store.guild(ctx.guild.id),current=cfg.tsbTournament;
-                if(expectedTournament!==undefined&&(expectedTournament?.id!==(current?.id)||(['match','resultado'].includes(sub)&&expectedTournament?.round!==(current?.rounds?.length||0))))throw new UserError('El torneo o la ronda cambió mientras tenías abierto el menú. Abre /tsb de nuevo.');
+                if(expectedTournament!==undefined&&(expectedTournament?.id!==current?.id||expectedTournament?.channelId!==current?.channelId||(['match','resultado'].includes(sub)&&expectedTournament?.round!==(current?.rounds?.length||0))))throw new UserError('El torneo o la ronda cambió mientras tenías abierto el menú. Abre /tsb de nuevo.');
                 const {imagePayload,publishBoard,ensureBoardAccess}=require('./tournament-image');
                 const isButton=Boolean(ctx.source?.isButton?.());
-                if(current?.channelId&&sub!=='crear'&&ctx.channel.id!==current.channelId)throw new UserError('Usa el canal original del torneo: <#'+current.channelId+'>.');
-                if(isButton&&(rest[1]!==current?.id||current.messageId&&ctx.source.message.id!==current.messageId))throw new UserError('Este botón pertenece a un panel anterior.');
-                if(!['ver','unir','salir','crear','iniciar','resultado','match','quitar','cancelar'].includes(sub))throw new UserError(tournaments.usage);
+                if(isButton&&(!current?.messageId||rest[1]!==current.id||ctx.source.message.id!==current.messageId))throw new UserError('Este botón pertenece a un panel anterior.');
+                if(!['ver','unir','salir','crear','iniciar','resultado','match','quitar','cancelar','trasladar'].includes(sub))throw new UserError(tournaments.usage);
                 const managing=!['ver','unir','salir'].includes(sub);
                 const actor=await ctx.guild.members.fetch({user:ctx.user.id,force:true});
                 if(managing&&!tournaments.canManage(actor,ctx.guild,cfg))throw new UserError('Solo Staff, Mod, Admin, árbitro configurado o dueño pueden gestionar torneos.');
                 if(sub==='ver'&&!current)return ctx.reply(tournaments.panel(null));
+                if(current&&sub!=='crear'&&ctx.channel.id!==current.channelId){
+                    if(sub!=='trasladar'&&sub!=='cancelar'){
+                        throw new UserError((current.channelId?'Usa el canal original del torneo: <#'+current.channelId+'>. ':'')+'Si se eliminó, el dueño puede usar >tsb torneo trasladar CONFIRMAR en el nuevo canal.');
+                    }
+                    if(actor.id!==ctx.guild.ownerId||actor.id!==ctx.user.id)throw new UserError('Solo el dueño puede recuperar un torneo sin su canal original.');
+                    if(rest.length!==2||rest[1]!=='CONFIRMAR')throw new UserError('Confirma con >tsb torneo '+sub+' CONFIRMAR.');
+                    if(current.channelId){
+                        // An empty cache, missing permissions or a timeout are not evidence of deletion.
+                        try {
+                            await ctx.guild.channels.fetch(current.channelId,{force:true});
+                            throw new UserError('El canal original sigue registrado. Usa <#'+current.channelId+'>.');
+                        } catch(error) {
+                            if(error.code!==10003)throw error;
+                        }
+                    }
+                    if(sub==='cancelar'){
+                        const next=tournaments.transition(current,sub,{uid:actor.id,referee:true,args:rest.slice(1)});
+                        this.store.patchGuild(ctx.guild.id,{tsbTournament:next});
+                        return ctx.reply('Torneo cancelado. Se conservaron los inscritos y los resultados.');
+                    }
+                    await ensureBoardAccess(ctx);
+                    const next={...current,channelId:ctx.channel.id,messageId:null};
+                    const msg=await publishBoard(ctx,next,await imagePayload(ctx,next,s.players));
+                    try{this.store.patchGuild(ctx.guild.id,{tsbTournament:{...next,messageId:msg.id}});}
+                    catch(error){await msg.delete().catch(()=>{});throw error;}
+                    return ctx.reply({content:'Torneo trasladado a este canal. Tablero: <'+msg.url+'>',allowedMentions:{parse:[]}});
+                }
+                if(sub==='trasladar')throw new UserError('Elige otro canal para recuperar un torneo cuyo canal original se haya eliminado.');
                 await ensureBoardAccess(ctx);
                 if(sub==='ver'){
                     const next={...current,channelId:current.channelId||ctx.channel.id};
@@ -255,7 +282,10 @@ class Competitive{
                 await this.referee(ctx,s);
                 if(rest.length!==(action==='add'?2:1))throw new UserError('Uso: >tsb add 1 @usuario o >tsb remove @usuario.');
                 const uid=this.resolve(s,rest[action==='add'?1:0]),p=get(uid);
-                if(!p.roblox||this.roblox.linked(uid)?.roblox!==p.roblox)throw new UserError('El perfil no tiene una vinculación Roblox válida.');
+                if(!p.roblox||this.roblox.linked(uid)?.roblox!==p.roblox){
+                    if(action==='add')throw new UserError('El perfil no tiene una vinculación Roblox válida.');
+                    if(userId(rest[0])!==uid)throw new UserError('Para retirar un puesto sin vínculo válido, usa >tsb remove con el ID de Discord o una mención.');
+                }
                 if(action==='add'){
                     const pos=Number(rest[0]);
                     if(!/^(?:[1-9]|10)$/u.test(rest[0]))throw new UserError('El puesto debe estar entre 1 y 10.');

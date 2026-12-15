@@ -5,18 +5,34 @@ const {UserError,idOf}=require('./core');
 const {P}=require('./permissions');
 const release=require('./official-release.json');
 const {authorize,publish,publicDefinitions}=require('./official-community');
+const {indexCommands}=require('./command-catalog');
 const SHA=/^[a-f0-9]{40}$/i;
 function deployment(env=process.env){const s=env.RAILWAY_GIT_COMMIT_SHA;return typeof s==='string'&&SHA.test(s)?s.toLowerCase():null;}
-function catalogue(defs){
- return Object.fromEntries(defs.map(d=>[d.name,createHash('sha256').update(JSON.stringify([d.description,d.usage,d.category,Boolean(d.adminOnly),String(d.permission||''),Boolean(d.private),d.aliases,d.params])).digest('hex')]).sort(([a],[b])=>a.localeCompare(b)));
+function catalogue(defs,slashDefinitions=[]){
+ const routes=new Map();
+ for(const route of indexCommands(defs,slashDefinitions).slash.values()){
+    if(!routes.has(route.key))routes.set(route.key,route.usage);
+ }
+ return Object.fromEntries(defs.map(d=>{
+    // Keep the original digest so the first upgrade can compare hash-only snapshots.
+    const hash=createHash('sha256').update(JSON.stringify([d.description,d.usage,d.category,Boolean(d.adminOnly),String(d.permission||''),Boolean(d.private),d.aliases,d.params])).digest('hex');
+    return [d.name,{hash,route:routes.get(d.name)||'>'+d.name}];
+ }).sort(([a],[b])=>a.localeCompare(b)));
 }
 function difference(before={},after={}){
- return {added:Object.keys(after).filter(k=>!Object.hasOwn(before,k)),removed:Object.keys(before).filter(k=>!Object.hasOwn(after,k)),changed:Object.keys(after).filter(k=>Object.hasOwn(before,k)&&before[k]!==after[k])};
+ const changed=Object.keys(after).filter(k=>{
+    if(!Object.hasOwn(before,k))return false;
+    const a=before[k],b=after[k];
+    return (a?.hash??a)!==(b?.hash??b)||Boolean(a?.route&&b?.route&&a.route!==b.route);
+ });
+ return {added:Object.keys(after).filter(k=>!Object.hasOwn(before,k)),removed:Object.keys(before).filter(k=>!Object.hasOwn(after,k)),changed};
 }
 function facts(previous,next){
  const d=difference(previous?.catalogue||next.catalogue,next.catalogue),notes=previous?.release===next.release?[]:[...release.features,...release.fixes];
  const lines=[...notes];
- for(const [label,keys] of [['Nuevos comandos',d.added],['Comandos modificados',d.changed],['Comandos retirados',d.removed]])if(keys.length)lines.push(label+': '+keys.map(x=>'/'+x).join(', '));
+ for(const [label,keys,source] of [['Nuevos comandos',d.added,next],['Comandos modificados',d.changed,next],['Comandos retirados',d.removed,previous]]){
+    if(keys.length)lines.push(label+': '+keys.map(x=>source.catalogue[x]?.route||'>'+x).join(', '));
+ }
  return lines.length?lines:['Nueva revisión del código conectada a Discord. No hay cambios de comandos ni notas nuevas registradas.'];
 }
 async function intro(ai){
@@ -35,7 +51,7 @@ async function textChannel(guild,id){
  return ch;
 }
 class OfficialRuntime{
- constructor({client,store,music,ai,defs,origin,env=process.env,clock=Date.now}){Object.assign(this,{client,store,music,ai,defs,origin,env,clock});this.running=false;this.closed=false;}
+ constructor({client,store,music,ai,defs,slashDefinitions=()=>[],origin,env=process.env,clock=Date.now}){Object.assign(this,{client,store,music,ai,defs,slashDefinitions,origin,env,clock});this.running=false;this.closed=false;}
  config(g){return this.store.guild(g).officialRuntime||{};}
  patch(g,part){this.store.patchGuild(g,{officialRuntime:{...this.config(g),...part}});}
  async command(guild,ctx,args){
@@ -86,7 +102,7 @@ class OfficialRuntime{
  async announce(guild,c){
     const sha=deployment(this.env),previous=c.announcement;
     if(!sha||previous?.sha===sha||(c.announcedRevisions||[]).includes(sha))return;
-    const next={sha,release:release.id,catalogue:catalogue(publicDefinitions(this.defs)),state:'sending',at:this.clock()};
+    const next={sha,release:release.id,catalogue:catalogue(publicDefinitions(this.defs),this.slashDefinitions()),state:'sending',at:this.clock()};
     const channel=await textChannel(guild,c.updates.channel);
     const lines=facts(previous,next),greeting=await intro(this.ai);
     // Recheck the configured destination and ownership after any asynchronous work.

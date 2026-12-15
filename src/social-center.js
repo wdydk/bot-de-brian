@@ -97,7 +97,8 @@ class SocialCenter{
   const [emoji,label]=labels[verb];
   const row=this.invitationButtons(g,id,'Aceptar y mostrar');
   const description=familyVerbs.has(verb)?'Al aceptar, el vínculo aparecerá en `/familia` en ese servidor.':'Tú decides si quieres participar.';
-  return {content:'Solicitud privada de '+sender+' en '+server+'. Si aceptas, Timmy podrá mostrar el resultado en el canal original. Rechazar es privado. Caduca en 10 minutos.',embeds:[new EmbedBuilder().setColor(0xb8a5ff).setTitle(emoji+' '+label).setDescription(description)],components:[row],allowedMentions:{parse:[]}};
+  const instructions='También puedes responder en privado desde ese servidor con `/socialreply accion:aceptar id:'+id+'` o `/socialreply accion:rechazar id:'+id+'`.';
+  return {content:'Solicitud privada de '+sender+' en '+server+'. Si aceptas con el botón, Timmy podrá mostrar el resultado en el canal original. Rechazar es privado. Caduca en 10 minutos.\nID de solicitud: `'+id+'`\n'+instructions,embeds:[new EmbedBuilder().setColor(0xb8a5ff).setTitle(emoji+' '+label).setDescription(description)],components:[row],allowedMentions:{parse:[]}};
  }
  invitationButtons(scope,id,acceptLabel){
   const prefix=`tm:social:${scope}:${id}:`;

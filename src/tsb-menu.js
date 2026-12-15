@@ -3,7 +3,7 @@ const {randomUUID}=require('node:crypto');
 const {ModalBuilder,MessageFlags}=require('discord.js');
 const {ExpiringCache,UserError}=require('./core');
 const {canManage}=require('./tournaments');
-const actions={crear:'Crear torneo',iniciar:'Iniciar torneo',match:'Registrar ganador',quitar:'Quitar inscrito',resultado:'Registrar marcador',salir:'Salir del torneo',unir:'Inscribirme',ver:'Ver tablero',cancelar:'Cancelar torneo'};
+const actions={crear:'Crear torneo',iniciar:'Iniciar torneo',match:'Registrar ganador',quitar:'Quitar inscrito',resultado:'Registrar marcador',salir:'Salir del torneo',unir:'Inscribirme',ver:'Ver tablero',cancelar:'Cancelar torneo',trasladar:'Trasladar aquí (solo dueño)'};
 const publicOps=new Set(['salir','unir','ver']);
 const choice=(name,description,choices,required)=>({type:3,name,description,required,choices});
 const slashOptions=[
@@ -20,7 +20,7 @@ function form(op,token){
  if(op==='score')fields=[user('jugador_a','Jugador A'),user('jugador_b','Jugador B'),text('resultado','Marcador A-B',5,true,'10-7'),text('nota','Nota (opcional)',300,false)];
  if(op==='resultado')fields=[text('partida','Número de partida (1–8)',1),text('resultado','Marcador A-B',5,true,'10-7')];
  if(op==='quitar')fields=[user('jugador','Jugador inscrito')];
- if(op==='cancelar')fields=[text('confirmacion','Escribe CONFIRMAR',9)];
+ if(op==='cancelar'||op==='trasladar')fields=[text('confirmacion','Escribe CONFIRMAR',9)];
  return fields?new ModalBuilder({custom_id:'tm:tsbmenu:form:'+token,title:op==='score'?'TSB · Score 1v1':'TSB · '+actions[op],components:fields}):null;
 }
 function formArgs(op,fields){
@@ -30,18 +30,19 @@ function formArgs(op,fields){
  if(op==='score')return ['score',u('jugador_a'),u('jugador_b'),t('resultado'),t('nota')];
  if(op==='resultado')return ['torneo',op,t('partida'),t('resultado')];
  if(op==='quitar')return ['torneo',op,mention('jugador')];
- if(op==='cancelar')return ['torneo',op,t('confirmacion')];
+ if(op==='cancelar'||op==='trasladar')return ['torneo',op,t('confirmacion')];
  throw new UserError('Operación desconocida.');
 }
 function createTsbMenu({store,competitive,makeContext}){
  const sessions=new ExpiringCache(5*60000,500);
  const guildCheck=i=>{if(!i.guild||i.channel?.isThread?.())throw new UserError('Usa /tsb en un canal de texto normal del servidor.');};
  const cfg=i=>store.guild(i.guild.id);
- const snapshot=i=>{const t=cfg(i).tsbTournament;return t?{id:t.id,round:t.rounds?.length||0}:null;};
+ const snapshot=i=>{const t=cfg(i).tsbTournament;return t?{id:t.id,channelId:t.channelId,round:t.rounds?.length||0}:null;};
  const remember=(i,kind,op)=>{const token=randomUUID();sessions.set(token,{kind,op,user:i.user.id,guild:i.guild.id,channel:i.channel.id,expected:snapshot(i)});return token;};
  const take=(i,token,kind)=>{const s=sessions.get(token);if(!s||s.kind!==kind||s.user!==i.user.id||s.guild!==i.guild.id||s.channel!==i.channel.id)throw new UserError('Este menú caducó o pertenece a otra persona. Abre /tsb de nuevo.');sessions.delete(token);return s;};
  async function authorize(i,op){
   const config=cfg(i),member=await i.guild.members.fetch({user:i.user.id,force:true});
+  if(op==='trasladar'&&i.user.id!==i.guild.ownerId)throw new UserError('Solo el dueño puede trasladar un torneo si se eliminó su canal.');
   if(op==='score'){if(!config.tsb?.refereeRole||config.tsb.refereeRole===i.guild.id||!member.roles.cache.has(config.tsb.refereeRole))throw new UserError('Solo el rol de árbitro configurado puede registrar resultados.');}
   else if(!publicOps.has(op)&&!canManage(member,i.guild,config))throw new UserError('Solo Staff, Mod, Admin, árbitro configurado o dueño pueden gestionar torneos.');
  }
@@ -63,7 +64,10 @@ function createTsbMenu({store,competitive,makeContext}){
   if(op)return open(i,op);
   const member=await i.guild.members.fetch({user:i.user.id,force:true}),manager=canManage(member,i.guild,cfg(i));
   const token=remember(i,'menu',null);
-  return i.reply({content:'**TSB · Torneo**\nElige una operación. Solo aparecerán los campos necesarios.',flags:MessageFlags.Ephemeral,components:[{type:1,components:[{type:3,custom_id:'tm:tsbmenu:menu:'+token,placeholder:'Selecciona una operación',options:Object.entries(actions).filter(([value])=>manager||publicOps.has(value)).map(([value,label])=>({value,label}))}]}],allowedMentions:{parse:[]}});
+  const options=Object.entries(actions).filter(([value])=>value==='trasladar'
+   ? member.id===i.guild.ownerId&&cfg(i).tsbTournament&&cfg(i).tsbTournament.channelId!==i.channel.id
+   : manager||publicOps.has(value)).map(([value,label])=>({value,label}));
+  return i.reply({content:'**TSB · Torneo**\nElige una operación. Solo aparecerán los campos necesarios.',flags:MessageFlags.Ephemeral,components:[{type:1,components:[{type:3,custom_id:'tm:tsbmenu:menu:'+token,placeholder:'Selecciona una operación',options}]}],allowedMentions:{parse:[]}});
  }
  async function handle(i){
   const id=i.customId||'';if(!id.startsWith('tm:tsbmenu:'))return false;

@@ -21,6 +21,46 @@ test('three ordinary failures stop queue and successful playback resets streak',
  assert.equal(s.blocked(),false);s.success('a');
  assert.equal(s.snapshot('a').consecutive,0);
 });
+function failingLavalink(t){
+ const m=new Music({},{guild:()=>({})}),log=[],messages=[],ctx={guild:{id:'g'}};
+ const s={guildId:'g',backend:'lavalink',player:{state:{status:'idle'},stop(){}},text:{send:async p=>messages.push(p.content)},
+  queue:Array.from({length:6},(_,i)=>({title:String(i),lavaEncoded:'ok'})),
+  connection:{async play(track){log.push(track.title);throw Error('sin audio');},async stop(){},destroy(){log.push('destroy');}}};
+ m.sessions.set('g',s);
+ m.control=async()=>s;
+ t.after(()=>m.closeAll());
+ return {m,s,ctx,log,messages,start:()=>m.serial.run('g',()=>m._start(s))};
+}
+test('Lavalink yields between failed tracks so a pending stop takes precedence',async t=>{
+ const {m,ctx,start,log}=failingLavalink(t);
+ await Promise.all([start(),m.action(ctx,'stop')]);
+ await new Promise(setImmediate);
+ assert.deepEqual(log,['0','destroy']);
+ assert.equal(m.safety.snapshot('g').consecutive,1);
+});
+test('Lavalink retains the remaining queue after three errors until explicit resume resets the streak',async t=>{
+ const {m,s,ctx,start,log,messages}=failingLavalink(t);
+ await start();
+ for(let i=0;i<4;i++)await new Promise(setImmediate);
+ assert.deepEqual(log,['0','1','2']);
+ assert.equal(s.remoteQueueHeld,true);
+ assert.match(messages.at(-1),/resume/);
+ assert.deepEqual(s.queue.map(track=>track.title),['3','4','5']);
+ await start();
+ assert.equal(log.length,3);
+ s.connection.play=async track=>{log.push(track.title);};
+ assert.match(await m.action(ctx,'resume'),/reanudada/);
+ assert.equal(s.current.track.title,'3');
+ assert.deepEqual(s.queue.map(track=>track.title),['4','5']);
+ assert.equal(m.safety.snapshot('g').consecutive,0);
+});
+test('Lavalink retry ignores a replaced guild session',async t=>{
+ const {m,start,log}=failingLavalink(t);
+ await start();
+ m.sessions.delete('g');
+ await new Promise(setImmediate);
+ assert.deepEqual(log,['0']);
+});
 test('library only resolves registered regular files and does not accept external URLs or symlinks',t=>{
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'timmy-audio-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
  const root=path.join(dir,'music-library');fs.mkdirSync(root);

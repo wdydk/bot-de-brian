@@ -83,3 +83,57 @@ test('divergent local data is not silently overwritten; local backup alone block
     fs.unlinkSync(old.file);
     assert.throws(() => openStore(old.directory, { env: {} }), /Falta la memoria/);
 });
+
+test('invalid v3 rows never reset local data, rotate its backup or reach bootstrap', t => {
+    const f = fixture(t);
+    const file = path.join(f.root, 'timmy-v3.json');
+    const backup = JSON.stringify({version:3, guilds:{g:{prefix:'!'}}, tickets:{}});
+    fs.writeFileSync(file + '.bak', backup);
+    for (const table of ['guilds', 'tickets']) {
+        for (const bad of [null, false, 0, '', 'text', []]) {
+            const raw = JSON.stringify({version:3, guilds:{}, tickets:{}, [table]:{a:bad}});
+            fs.writeFileSync(file, raw);
+            assert.throws(() => new Store(f.root), /Memoria v3 inválida/);
+            assert.throws(() => openStore(f.root, {env:{}}), /Memoria v3 inválida/);
+            assert.throws(() => openStore(f.root, {
+                env:{...f.env, TIMMY_SUPABASE_BOOTSTRAP:'import'}, rpc:() => assert.fail('unexpected RPC')
+            }), /Memoria v3 inválida/);
+            assert.equal(fs.readFileSync(file, 'utf8'), raw);
+            assert.equal(fs.readFileSync(file + '.bak', 'utf8'), backup);
+        }
+    }
+    assert.deepEqual(fs.readdirSync(f.root).sort(), ['timmy-v3.json', 'timmy-v3.json.bak']);
+    fs.unlinkSync(file);
+    assert.throws(() => new Store(f.root), /Falta la memoria/);
+    assert.equal(fs.existsSync(file), false);
+});
+
+test('valid older v3 rows and unknown settings survive import, invalid mutations cannot replace them', t => {
+    const f = fixture(t);
+    const data = {version:3, guilds:{old:{prefix:'?', future:{fields:[1,null]}}}, tickets:{legacy:{}}, extra:true};
+    const raw = JSON.stringify(data);
+    const file = path.join(f.root, 'timmy-v3.json');
+    fs.writeFileSync(file, raw);
+    const local = new Store(f.root);
+    assert.deepEqual(local.data, data);
+    local.data.guilds.old = null;
+    assert.throws(() => local.guild('old'), /inválido/);
+    assert.throws(() => local.save(), /Memoria v3 inválida/);
+    assert.equal(fs.readFileSync(file, 'utf8'), raw);
+    assert.equal(fs.existsSync(file + '.bak'), false);
+    const remote = openStore(f.root, {env:{...f.env, TIMMY_SUPABASE_BOOTSTRAP:'import'}, rpc:f.rpc});
+    assert.deepEqual(remote.data, data);
+    assert.deepEqual(f.history[0].payload, data);
+});
+
+test('invalid cloud rows block explicit empty bootstrap before any writes', t => {
+    const f = fixture(t);
+    const env = {...f.env, TIMMY_SUPABASE_BOOTSTRAP:'empty'};
+    for (const row of [false, 0, {}, {revision:1,payload:{version:3,guilds:{},tickets:{bad:'text'}}}]) {
+        const calls = [];
+        assert.throws(() => openStore(f.root, {env, rpc:(_, op) => { calls.push(op); return row; }}),
+            /Revisión remota inválida|Memoria v3 inválida/);
+        assert.deepEqual(calls, ['load']);
+        assert.deepEqual(fs.readdirSync(f.root), []);
+    }
+});

@@ -2,7 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mkdtemp, readFile, rm, stat } = require('node:fs/promises');
+const { mkdtemp, readFile, rm, stat, writeFile } = require('node:fs/promises');
+const { DatabaseSync } = require('node:sqlite');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { ApifyTikTok } = require('../src/tiktok-apify');
@@ -27,9 +28,9 @@ async function target(t) {
     return path.join(dir, 'file.mp4');
 }
 
-function provider(onRead, { start = run, now } = {}) {
+function provider(file, onRead, { start = run, now } = {}) {
     const calls = [];
-    const service = new ApifyTikTok({ token, now, fetcher: async (url, options) => {
+    const service = new ApifyTikTok({ token, now, directory: path.dirname(file), fetcher: async (url, options) => {
         calls.push({ url, method: options.method });
         assert.equal(new URL(url).origin, 'https://api.apify.com');
         assert.equal(options.headers.Authorization, 'Bearer ' + token);
@@ -54,7 +55,7 @@ function provider(onRead, { start = run, now } = {}) {
 test('Apify waits for the same capped run and reads its MP4 as an attachment', async t => {
     const file = await target(t);
     const poll = api + '/actor-runs/testRun?waitForFinish=60';
-    const { service, calls } = provider(url => {
+    const { service, calls } = provider(file, url => {
         if (url === poll) return Response.json({ data: run });
         if (url === dataset) return Response.json([row]);
         assert.equal(url, record + '?attachment=1');
@@ -67,8 +68,9 @@ test('Apify waits for the same capped run and reads its MP4 as an attachment', a
 
 test('Apify stops on an unsuccessful run or invalid storage IDs before requesting further data', async t => {
     for (const start of [{ ...run, status: 'FAILED' }, { ...run, defaultKeyValueStoreId: '../anotherStore' }]) {
-        const { service, calls } = provider(() => assert.fail('unexpected read'), { start });
-        await assert.rejects(service.download(post, await target(t), 20), /no terminó|no identificó el almacenamiento/);
+        const file = await target(t);
+        const { service, calls } = provider(file, () => assert.fail('unexpected read'), { start });
+        await assert.rejects(service.download(post, file, 20), /no terminó|no identificó el almacenamiento/);
         assert.equal(calls.length, 1);
     }
 });
@@ -77,7 +79,7 @@ test('Apify reads signed and extensionless video records from mediaUrls without 
     const shortRecord = store + '/records/video-' + videoId;
     for (const mediaUrls of [shortRecord + '?signature=example', [store + '/records/cover-' + videoId + '.jpg', shortRecord + '?signature=example']]) {
         const file = await target(t);
-        const { service } = provider(url => {
+        const { service } = provider(file, url => {
             if (url === dataset) return Response.json([{ ...row, videoMeta: { downloadAddr: 'https://www.tiktok.com/' }, mediaUrls }]);
             assert.equal(url, shortRecord + '?attachment=1');
             return new Response(bytes);
@@ -89,7 +91,7 @@ test('Apify reads signed and extensionless video records from mediaUrls without 
 test('Apify accepts an opaque MP4 filename only when the matching post links to it in its own store', async t => {
     const file = await target(t);
     const clip = store + '/records/clip.mp4';
-    const { service } = provider(url => {
+    const { service } = provider(file, url => {
         if (url === dataset) return Response.json([{ ...row, videoMeta: { downloadAddr: clip + '?signature=example' } }]);
         assert.equal(url, clip + '?attachment=1');
         return new Response(bytes);
@@ -101,7 +103,7 @@ test('Apify recovers missing or stale links from the same run without a second p
     const key = 'video-@user.name-' + videoId;
     for (const item of [{ ...row, videoMeta: null }, row]) {
         const file = await target(t);
-        const { service, calls } = provider(url => {
+        const { service, calls } = provider(file, url => {
             if (url === dataset) return Response.json([item]);
             if (url === record + '?attachment=1') return new Response(null, { status: 404 });
             if (url === keys) return Response.json({ data: { items: [
@@ -123,7 +125,7 @@ test('Apify rejects private or mismatched results before accessing storage', asy
         { ...row, id: '7000000000000000002' }
     ]) {
         const file = await target(t);
-        const { service, calls } = provider(url => {
+        const { service, calls } = provider(file, url => {
             assert.equal(url, dataset);
             return Response.json([result]);
         });
@@ -141,7 +143,7 @@ test('Apify never reads foreign stores, unrelated IDs or non-video records', asy
         record.replace(videoId, videoId + '2'), record.replace('.mp4', '.jpg'),
         record.replace('/records/video', '/records/hidden%2Fvideo')
     ];
-    const { service, calls } = provider(url => {
+    const { service, calls } = provider(file, url => {
         if (url === dataset) return Response.json([{ ...row, videoMeta: null, mediaUrls: badLinks }]);
         assert.equal(url, keys);
         return Response.json({ data: { items: [{ key: 'INPUT' }, { key: 'clip.mp4' }, { key: 'video-' + videoId + '.jpg' }, { key: 'video-' + videoId + '2.mp4' }] } });
@@ -153,7 +155,7 @@ test('Apify never reads foreign stores, unrelated IDs or non-video records', asy
 
 test('Apify limits usage to 10 requests per rolling day and cleans oversized media', async t => {
     const file = await target(t);
-    const { service, calls } = provider(url => {
+    const { service, calls } = provider(file, url => {
         if (url === dataset) return Response.json([row]);
         assert.equal(url, record + '?attachment=1');
         return new Response(bytes);
@@ -166,13 +168,58 @@ test('Apify limits usage to 10 requests per rolling day and cleans oversized med
     assert.equal(calls.filter(c => c.method === 'POST').length, 10);
 });
 
+test('Apify shares the last daily reservation across instances, restarts and failed requests', async t => {
+    const file = await target(t);
+    let time = 100;
+    const create = () => provider(file, () => assert.fail('unexpected read'), {
+        now: () => time, start: { ...run, status: 'FAILED' }
+    });
+    const first = create(), second = create();
+    for (let i = 0; i < 9; i++) {
+        await assert.rejects(first.service.download(post, file, 20), /no terminó/);
+        time++;
+    }
+    const results = await Promise.allSettled([first, second].map(p => p.service.download(post, file, 20)));
+    assert.equal(results.filter(r => /10 solicitudes/.test(r.reason?.message)).length, 1);
+    assert.equal(results.filter(r => /no terminó/.test(r.reason?.message)).length, 1);
+    assert.equal(first.calls.length + second.calls.length, 10);
+    const restarted = create();
+    time = 100 + 24 * 60 * 60 * 1000 - 1;
+    await assert.rejects(restarted.service.download(post, file, 20), /10 solicitudes/);
+    assert.equal(restarted.calls.length, 0);
+    time++;
+    await assert.rejects(restarted.service.download(post, file, 20), /no terminó/);
+    await assert.rejects(restarted.service.download(post, file, 20), /10 solicitudes/);
+    assert.equal(restarted.calls.length, 1);
+});
+
+test('Apify never calls the provider without a writable, unlocked usage database', async t => {
+    const file = await target(t);
+    let posts = 0;
+    const fetcher = async () => { posts++; throw new Error('unexpected network request'); };
+    const check = async directory => {
+        const service = new ApifyTikTok({ token, directory, fetcher });
+        await assert.rejects(service.download(post, file, 20), /No pude confirmar el límite/);
+    };
+    await check(undefined);
+    await check(path.join(path.dirname(file), 'missing'));
+    const ledger = path.join(path.dirname(file), 'tiktok-apify.sqlite');
+    const locked = new DatabaseSync(ledger);
+    try {
+        locked.exec('BEGIN IMMEDIATE');
+        await check(path.dirname(file));
+    } finally { locked.close(); }
+    await writeFile(ledger, 'corrupt SQLite database');
+    await check(path.dirname(file));
+    assert.equal(posts, 0);
+});
+
 test('Timmy invokes Apify only for a public video with a direct 403, then attaches validated media', async () => {
     let fallbacks = 0;
     const info = { id: videoId, extractor_key: 'TikTok', formats: [{
         format_id: 'play', ext: 'mp4', vcodec: 'h264', acodec: 'aac',
         url: 'https://v15m.tiktokcdn-eu.com/video/test', width: 720, height: 1280
     }] };
-    const { writeFile } = require('node:fs/promises');
     const apify = { enabled: true, async download(p, file) {
         assert.deepEqual(p, post); fallbacks++; await writeFile(file, bytes);
     }};

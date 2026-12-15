@@ -53,6 +53,15 @@ function guildDefaults() {
         setupAt: null
     };
 }
+// Keep v3 extensible. Old guilds can lack newer settings, but individual rows
+// must be objects before defaults or a migration can touch them.
+function validateMemory(payload) {
+    if (!isObject(payload) || payload.version !== 3 || !isObject(payload.guilds) || !isObject(payload.tickets)
+        || !Object.values(payload.guilds).every(isObject) || !Object.values(payload.tickets).every(isObject)) {
+        throw new Error('Memoria v3 inválida. Conserva timmy-v3.json y restaura una copia válida.');
+    }
+    return payload;
+}
 class Store {
     constructor(directory) {
         this.directory = directory;
@@ -61,15 +70,14 @@ class Store {
         this.data = { version: 3, guilds: {}, tickets: {} };
         if (fs.existsSync(this.file)) {
             // Nunca reemplaza un archivo ilegible por uno vacío.
-            const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-            if (parsed.version !== 3 || !isObject(parsed.guilds) || !isObject(parsed.tickets)) {
-                throw new Error('Memoria incompatible. Conserva timmy-v3.json y restaura una copia válida.');
-            }
-            this.data = parsed;
+            this.data = validateMemory(JSON.parse(fs.readFileSync(this.file, 'utf8')));
+        } else if (fs.existsSync(this.file + '.bak') || fs.existsSync(this.file + '.remote')) {
+            throw new Error('Falta la memoria principal. Restaura una copia válida antes de iniciar.');
         } else this.save();
     }
     guild(id) {
-        if (!this.data.guilds[id]) this.data.guilds[id] = guildDefaults();
+        if (!Object.hasOwn(this.data.guilds, id)) this.data.guilds[id] = guildDefaults();
+        if (!isObject(this.data.guilds[id])) throw new Error('Registro de servidor inválido.');
         // Añade campos nuevos sin borrar la configuración de v3.
         const cfg = this.data.guilds[id];
         for (const [key, value] of Object.entries(guildDefaults())) {
@@ -91,7 +99,7 @@ class Store {
     }
     save() {
         const tmp = `${this.file}.tmp`;
-        const body = JSON.stringify(this.data, null, 2);
+        const body = JSON.stringify(validateMemory(this.data), null, 2);
         const fd = fs.openSync(tmp, 'w', 0o600);
         try { fs.writeFileSync(fd, body, 'utf8'); fs.fsyncSync(fd); }
         finally { fs.closeSync(fd); }
@@ -159,4 +167,4 @@ function updateKnowledge(store, guildId, action, name, text) {
     if (knowledgeText(next).length > 16000) throw new UserError('La información de este servidor admite 16000 caracteres en total.');
     store.patchGuild(guildId,{...next,knowledgeRevision:cfg.knowledgeRevision+1,setupAt:cfg.setupAt || Date.now()});
 }
-module.exports = { updateKnowledge, UserError, cut, idOf, integer, duration, tokenize, render, Store, Serial, ExpiringCache, knowledgeText };
+module.exports = { updateKnowledge, UserError, cut, idOf, integer, duration, tokenize, render, Store, Serial, ExpiringCache, knowledgeText, validateMemory };

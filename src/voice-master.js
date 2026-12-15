@@ -3,6 +3,15 @@ const {ChannelType}=require('discord.js');
 const {UserError,Serial,integer,idOf}=require('./core');
 const {P}=require('./permissions');
 const config=cfg=>({enabled:false,lobby:null,category:null,revision:0,...cfg.voiceMaster});
+const restricted={previous:false,ownerPrevious:true};
+const matches=(a,b)=>a.previous===b.previous&&a.ownerPrevious===b.ownerPrevious;
+function restrictionState(ch,guild,owner,flag){
+ const value=id=>{
+  const ow=ch.permissionOverwrites.cache.get(id);
+  return ow?.allow.has(flag,false)?true:ow?.deny.has(flag,false)?false:null;
+ };
+ return {previous:value(guild),ownerPrevious:value(owner)};
+}
 class VoiceMaster{
  constructor(store){this.store=store;this.serial=new Serial();}
  rooms(g){return this.store.guild(g).temporaryVoice||{};}
@@ -44,33 +53,99 @@ class VoiceMaster{
    try{await next.member.voice.setChannel(ch);}catch{await this.clean(g,ch.id).catch(()=>{});}
   });
  }
+ async restrict(g,id,record,channel,action){
+  const field=['lock','unlock'].includes(action)?'locked':'hidden',perm=field==='locked'?'Connect':'ViewChannel';
+  const enable=['lock','hide'].includes(action),review='No pude verificar los permisos de la sala. Pide revisión al administrador.';
+  let ch,actual;
+  const read=async()=>{
+   ch=await channel();
+   actual=restrictionState(ch,g.id,record.owner,P[perm]);
+  };
+  const edit=(key,value)=>ch.permissionOverwrites.edit(key==='previous'?g.id:record.owner,{[perm]:value});
+  const save=(saved,active)=>{
+   const {pendingRestriction,...base}=record;
+   record={...base,[field]:active?saved:null};
+   this.setRoom(g.id,id,record);
+  };
+  // Discord edits @everyone and the owner separately. Verify both bits before
+  // compensating our first edit, leaving unexpected administrator changes alone.
+  const reconcile=async pending=>{
+   const {saved,enable:locking}=pending;
+   const [before,after]=locking?[saved,restricted]:[restricted,saved];
+   const first=locking?'ownerPrevious':'previous';
+   await read();
+   if(matches(actual,after)){save(saved,locking);return true;}
+   if(!matches(actual,before)&&matches(actual,{...before,[first]:after[first]})){
+    await edit(first,before[first]).catch(()=>{});
+    await read();
+   }
+   if(!matches(actual,before))throw new UserError(review);
+   save(saved,!locking);
+   return false;
+  };
+  if(record.pendingRestriction){
+   const pending=record.pendingRestriction;
+   if(pending.field!==field)throw new UserError('Primero verifica la restricción pendiente con '+(pending.field==='locked'?'lock o unlock.':'hide o show.'));
+   try{await reconcile(pending);}catch{throw new UserError(review);}
+   if(Boolean(record[field])===enable)return;
+  }
+  if(!enable&&!record[field])throw new UserError('No hay restricción registrada.');
+  await read();
+  if(record[field]){
+   if(matches(actual,restricted)){
+    if(enable)throw new UserError('Ya está restringida.');
+   }else{
+    // Older versions recorded a restriction before either edit was confirmed.
+    const original={previous:record[field].previous,ownerPrevious:record[field].ownerPrevious??null};
+    if(!matches(actual,original))throw new UserError('Los permisos cambiaron. Pide revisión al administrador.');
+    save(original,false);
+    if(!enable)return;
+   }
+  }
+  const saved=enable?actual:{previous:record[field].previous,ownerPrevious:record[field].ownerPrevious??null};
+  const target=enable?restricted:saved;
+  const pending={field,enable,saved};
+  if(matches(actual,target))return save(saved,enable);
+  this.setRoom(g.id,id,{...record,pendingRestriction:pending});
+  try{
+   for(const key of enable?['ownerPrevious','previous']:['previous','ownerPrevious']){
+    if(actual[key]===target[key])continue;
+    const expected={...actual,[key]:target[key]};
+    await edit(key,target[key]);
+    await read();
+    if(!matches(actual,expected))throw new UserError(review);
+   }
+  }catch{
+   // A failed request may already have been applied by Discord.
+   try{if(await reconcile(pending))return;}catch{throw new UserError(review);}
+   throw new UserError('No se aplicó el cambio. Se conservaron los permisos anteriores. Puedes reintentarlo.');
+  }
+  save(saved,enable);
+ }
  async command(ctx,args){
   const g=ctx.guild;
   return this.serial.run(g.id,async()=>{
    const member=await g.members.fetch({user:ctx.user.id,force:true}),id=member.voice.channelId,record=this.rooms(g.id)[id];
    if(!record||record.owner!==member.id)throw new UserError('Entra a tu propia sala temporal.');
-   const ch=await g.channels.fetch(id),me=await g.members.fetchMe({force:true}),[action,...rest]=args;
-   if(ch?.type!==ChannelType.GuildVoice||ch.parentId!==record.category||!ch.permissionsFor(me)?.has([P.ManageChannels,P.ManageRoles])||id===this.store.guild(g.id).officialRuntime?.voice?.channel)throw new UserError('Sala no disponible.');
+   const me=await g.members.fetchMe({force:true}),[action,...rest]=args;
+   const channel=async()=>{
+    const ch=await g.channels.fetch(id,{force:true});
+    if(ch?.type!==ChannelType.GuildVoice||ch.parentId!==record.category||!ch.permissionsFor(me)?.has([P.ManageChannels,P.ManageRoles])||id===this.store.guild(g.id).officialRuntime?.voice?.channel||this.rooms(g.id)[id]?.owner!==member.id)throw new UserError('Sala no disponible.');
+    return ch;
+   };
+   if(['lock','unlock','hide','show'].includes(action)){
+    await this.restrict(g,id,record,channel,action);
+    const result={lock:'Sala bloqueada.',unlock:'Bloqueo retirado.',hide:'Sala oculta.',show:'Ocultación retirada.'};
+    return result[action]+' Los permisos explícitos de otros roles pueden prevalecer.';
+   }
+   const ch=await channel();
    if(action==='name'){const name=rest.join(' ').trim();if(!name||name.length>80)throw new UserError('Nombre de 1–80 caracteres.');await ch.setName(name);}
    else if(action==='limit')await ch.setUserLimit(integer(rest[0],0,99));
    else if(action==='transfer'){
      const target=await g.members.fetch({user:idOf(rest[0]),force:true});if(target.user.bot||target.voice.channelId!==id||target.id===member.id)throw new UserError('Elige otro miembro de esta sala.');
      if(Object.values(this.rooms(g.id)).some(r=>r.owner===target.id))throw new UserError('Ya tiene sala propia.');
-     if(record.locked||record.hidden)throw new UserError('Desbloquea y muestra la sala antes de transferir.');
+     if(record.locked||record.hidden||record.pendingRestriction)throw new UserError('Desbloquea y muestra la sala antes de transferir.');
      this.setRoom(g.id,id,{...record,owner:target.id});
-   }else if(['lock','unlock','hide','show'].includes(action)){
-     const field=['lock','unlock'].includes(action)?'locked':'hidden',perm=field==='locked'?'Connect':'ViewChannel',flag=P[perm],enable=['lock','hide'].includes(action),ow=ch.permissionOverwrites.cache.get(g.id);
-     if(enable){
-       if(record[field])throw new UserError('Ya está restringida.');
-       const previous=ow?.allow.has(flag)?true:ow?.deny.has(flag)?false:null;
-       const own=ch.permissionOverwrites.cache.get(member.id),ownerPrevious=own?.allow.has(flag)?true:own?.deny.has(flag)?false:null;
-       this.setRoom(g.id,id,{...record,[field]:{previous,ownerPrevious}});
-       await ch.permissionOverwrites.edit(member.id,{[perm]:true});await ch.permissionOverwrites.edit(g.id,{[perm]:false});
-     }else{
-       if(!record[field])throw new UserError('No hay restricción registrada.');
-       if(!ow?.deny.has(flag)||!ch.permissionOverwrites.cache.get(member.id)?.allow.has(flag))throw new UserError('Los permisos cambiaron; pide revisión al administrador.');
-       await ch.permissionOverwrites.edit(g.id,{[perm]:record[field].previous});await ch.permissionOverwrites.edit(member.id,{[perm]:record[field].ownerPrevious??null});this.setRoom(g.id,id,{...record,[field]:null});
-     }
    }else throw new UserError('Usa name, limit, lock, unlock, hide, show o transfer.');
    return 'Sala actualizada. Los permisos explícitos de otros roles pueden prevalecer.';
   });

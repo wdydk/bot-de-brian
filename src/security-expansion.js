@@ -1,4 +1,5 @@
 'use strict';
+const { MAX_APPEAL_LENGTH } = require('./moderation-records');
 const {randomUUID,randomInt}=require('node:crypto');
 const {AuditLogEvent,ChannelType}=require('discord.js');
 const {UserError,Serial,ExpiringCache,idOf,integer}=require('./core');
@@ -18,7 +19,7 @@ class SecurityExpansion{
  safeRecord(...args){try{return this.record(...args);}catch(e){console.warn('[CASE STORAGE]',e.code||e.name);return null;}}
  change(g,id,actor,action,value){
   const list=structuredClone(this.cases(g)),c=list.find(x=>x.id===id);if(!c)throw new UserError('Caso no encontrado.');
-  if(action==='appeal'){if(c.target!==actor||c.appeal||!value.trim()||value.length>1000)throw new UserError('Solo el afectado puede presentar una apelación de hasta 1000 caracteres, una vez.');c.appeal={text:value,at:this.clock(),status:'pending'};}
+  if(action==='appeal'){if(c.target!==actor||c.appeal||!value.trim()||value.length>MAX_APPEAL_LENGTH)throw new UserError('Solo el afectado puede presentar una apelación de hasta '+MAX_APPEAL_LENGTH+' caracteres, una vez.');c.appeal={text:value,at:this.clock(),status:'pending'};}
   else if(action==='evidence')c.evidence=evidence(g,value);
   else if(action==='accept'||action==='reject'){if(c.appeal?.status!=='pending')throw new UserError('No hay apelación pendiente.');c.appeal.status=action;c.appeal.reviewer=actor;c.appeal.reviewedAt=this.clock();}
   else throw new UserError('Acción inválida.');
@@ -62,9 +63,10 @@ class SecurityExpansion{
    if(!channels.length||channels.length>30||channels.some(c=>c?.type!==ChannelType.GuildText))throw new UserError('Selecciona hasta 30 canales de texto válidos.');
    const result=[];
    for(const ch of channels){
-    const cfg=this.store.guild(g.id),exists=Object.hasOwn(cfg.locks,ch.id);
-    if(exists===locked){result.push(ch.name+': omitido');continue;}
-    try{await protection.lock(ctx,ch,locked);result.push(ch.name+': OK');}catch{result.push(ch.name+': revisar');}
+    try{
+     const change=await protection.lock(ctx,ch,locked,{skipExisting:true});
+     result.push(ch.name+(change===null?': omitido':': OK'));
+    }catch{result.push(ch.name+': revisar');}
    }return result;
   });
  }

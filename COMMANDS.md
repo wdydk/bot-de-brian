@@ -40,6 +40,7 @@ Timmy busca la mejor variante de reproducción sin marca de TikTok y conserva su
 | `>config` | Muestra la configuración actual | Administrador / dueño |
 | `>autoreact add "frase" emoji \| remove "frase" \| list` | Reacciona a palabras o frases | Administrador / dueño |
 | `>responder add nombre <texto> \| remove nombre \| list` | Responde a una palabra sola o con prefijo | Administrador / dueño |
+| `>customcmd text nombre respuesta \| timeout nombre minutos \| rename nombre_actual nombre_nuevo \| remove nombre \| ai descripción` | Gestiona respuestas y acciones personalizadas | Administrador / dueño |
 | `>rolebutton @rol <etiqueta>` | Publica un botón para obtener un rol | Administrador / dueño |
 | `>ticketsetup <id-categoría> @soporte` | Configura categoría y rol de soporte | Administrador / dueño |
 

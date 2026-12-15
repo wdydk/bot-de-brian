@@ -21,9 +21,26 @@ function diff(saved,roles,channels){
  const r=entries(roles),c=entries(channels),rs=new Map(r.map(x=>[x.id,x])),cs=new Map(c.map(x=>[x.id,x]));
  return {missingRoles:saved.roles.filter(x=>!rs.has(x.id)),missingChannels:saved.channels.filter(x=>!cs.has(x.id)),changedRoles:saved.roles.filter(x=>rs.has(x.id)&&(rs.get(x.id).name!==x.name||bit(rs.get(x.id).permissions)!==x.permissions)),changedChannels:saved.channels.filter(x=>cs.has(x.id)&&(cs.get(x.id).name!==x.name||(cs.get(x.id).parentId||null)!==x.parentId))};
 }
+const sanctions = new Set(['ban','kick','timeout','warn']);
+const historicalOperations = new Map([
+ ['ban','ban'],['kick','kick'],['Miembro baneado','ban'],['Miembro expulsado','kick'],
+ ['Timeout','timeout'],['Timeout aplicado','timeout'],['Advertencia','warn'],['Advertencia registrada','warn'],
+ ['Timeout retirado','untimeout'],['Advertencia eliminada','clearwarn'],['Miembro desbaneado','unban'],
+ // Older Discord audit entries didn't distinguish removal from imposition.
+ ['Timeout modificado','timeout-change']
+]);
+const operationOf = event => event.operation || historicalOperations.get(event.title);
 function activitySummary(events,days,now=Date.now()){
  const out=new Map();
- for(const e of events||[]){if(!e.actor||e.at<now-days*86400000||e.at>now)continue;const v=out.get(e.actor)||{actor:e.actor,total:0,roles:0,channels:0,moderation:0};v.total++;if(/rol/i.test(e.title))v.roles++;if(/canal/i.test(e.title))v.channels++;if(/bane|expuls|timeout|advertencia/i.test(e.title))v.moderation++;out.set(e.actor,v);}
+ for(const e of events||[]){
+  if(!e.actor||e.at<now-days*86400000||e.at>now)continue;
+  const v=out.get(e.actor)||{actor:e.actor,total:0,roles:0,channels:0,moderation:0};
+  v.total++;
+  if(/\brol(?:es)?\b/i.test(e.title))v.roles++;
+  if(/\bcanal(?:es)?\b/i.test(e.title))v.channels++;
+  if(sanctions.has(operationOf(e)))v.moderation++;
+  out.set(e.actor,v);
+ }
  return [...out.values()].sort((a,b)=>b.total-a.total||a.actor.localeCompare(b.actor));
 }
 function recordActivity(store,guildId,event){
@@ -151,7 +168,7 @@ function installServerPro({add,store,log,privateReply,previewAdminPlan,analytics
    const uid=/^(?:<@!?(\d{17,20})>|(\d{17,20}))$/u.exec(action||'');
    if(!uid)throw new UserError('Usa >serverpro history @usuario.');
    const target=uid[1]||uid[2];
-   const cases=[...(cfg.moderationCases||[]).filter(c=>c.target===target&&c.kind!=='audit-alert'),...(cfg.serverActivity||[]).filter(e=>e.native&&e.target===target&&/bane|expuls|timeout/i.test(e.title)).map(e=>({...e,kind:e.title,reason:e.reason||'Sin motivo registrado'}))].sort((a,b)=>b.at-a.at).slice(0,15);
+   const cases=[...(cfg.moderationCases||[]).filter(c=>c.target===target&&c.kind!=='audit-alert'),...(cfg.serverActivity||[]).filter(e=>e.native&&e.target===target&&['ban','kick','unban','timeout','untimeout','timeout-change'].includes(operationOf(e))).map(e=>({...e,kind:e.title,reason:e.reason||'Sin motivo registrado'}))].sort((a,b)=>b.at-a.at).slice(0,15);
    return card('Historial de moderación',cases.map(c=>'**'+c.kind+'** · <@'+c.actor+'> · <t:'+Math.floor(c.at/1000)+':d>\n'+String(c.reason).slice(0,180)+' · Caso '+c.id).join('\n\n')||'No hay casos guardados para este usuario.');
   }
   if(command!=='backup')throw new UserError('Usa >serverpro check, staff 7, history @user o backup list.');

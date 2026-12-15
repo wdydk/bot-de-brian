@@ -4,19 +4,10 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { isDeepStrictEqual } = require('node:util');
-const { Store } = require('./core');
+const { Store, validateMemory } = require('./core');
 const { describe, validateSettings } = require('./persistence-diagnostics');
 
-function valid(payload) {
-    const object = x => x !== null && typeof x === 'object' && !Array.isArray(x);
-    if (!object(payload) || payload.version !== 3 || !object(payload.guilds) || !object(payload.tickets)
-        || Object.values(payload.guilds).some(x => !object(x))
-        || Object.values(payload.tickets).some(x => !object(x))) {
-        throw new Error('Memoria v3 inválida; conserva el archivo y sus backups.');
-    }
-    return payload;
-}
-function read(file) { return valid(JSON.parse(fs.readFileSync(file, 'utf8'))); }
+function read(file) { return validateMemory(JSON.parse(fs.readFileSync(file, 'utf8'))); }
 function atomic(file, data) {
     const tmp = file + '.tmp-' + randomUUID();
     try {
@@ -57,7 +48,6 @@ function openStore(directory, { env = process.env, rpc = rpcCall, onFailure = ()
     if (mode !== 'local' && mode !== 'supabase') throw new Error('TIMMY_STORAGE debe ser local o supabase.');
     if (mode === 'local') {
         if (fs.existsSync(marker) || url || key || id) throw new Error('Persistencia cloud configurada; no se permite arrancar en modo local accidentalmente.');
-        if (!fs.existsSync(file) && fs.existsSync(file + '.bak')) throw new Error('Falta la memoria principal; restaura una copia válida antes de iniciar.');
         return new Store(directory);
     }
     const settings = validateSettings(url, key, id);
@@ -82,7 +72,7 @@ function openStore(directory, { env = process.env, rpc = rpcCall, onFailure = ()
         row = { revision, payload };
     }
     if (!row || !Number.isSafeInteger(row.revision) || row.revision < 1) throw new Error('Revisión remota inválida.');
-    const remote = valid(row.payload);
+    const remote = validateMemory(row.payload);
     if (!marked && local && !isDeepStrictEqual(local, remote)) throw new Error('La memoria local y remota difieren. Conserva ambas y reconcilia manualmente; no se sobrescribió ninguna.');
     if (!marked || (local && !isDeepStrictEqual(local, remote))) {
         archive(file); archive(file + '.bak');
@@ -97,7 +87,7 @@ function openStore(directory, { env = process.env, rpc = rpcCall, onFailure = ()
     store.save = function () {
         if (poisoned) throw new Error('Persistencia bloqueada; reinicia tras verificar la memoria remota.');
         try {
-            const payload = valid(this.data);
+            const payload = validateMemory(this.data);
             if (isDeepStrictEqual(committed, payload)) return;
             const next = call('commit', { expected: revision, payload });
             if (next !== revision + 1) throw new Error('No se confirmó la revisión esperada.');

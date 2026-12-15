@@ -41,10 +41,15 @@ function createOpenAIGenerate(key,fetchImpl=globalThis.fetch){
             body:JSON.stringify(body),signal
         });
         let response=await send(request);
-        if(response.status===400&&request.reasoning_effort==='low'){
+        if(response.status===400){
             const failure=await response.json().catch(()=>null);
-            if(failure?.error?.param==='reasoning_effort'&&['unsupported_value','unsupported_parameter'].includes(failure.error.code)){
-                response=await send({...request,reasoning_effort:'none'});
+            if(failure?.error?.param==='reasoning_effort'){
+                if(failure.error.code==='unsupported_parameter'){
+                    const {reasoning_effort,...fallback}=request;
+                    response=await send(fallback);
+                }else if(failure.error.code==='unsupported_value'&&request.reasoning_effort==='low'){
+                    response=await send({...request,reasoning_effort:'none'});
+                }
             }
         }
         if(!response.ok) throw Object.assign(new Error('OpenAI request failed'),{status:response.status});

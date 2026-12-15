@@ -10,6 +10,12 @@ Un dueño o administrador puede escribir `@Timmy Max créame un giveaway en #giv
 
 Los miembros pulsan **Entrar** y reciben una confirmación privada. Timmy guarda las entradas, el plazo y los resultados en `giveaways.sqlite`. Si se reinicia en mitad del sorteo, retoma el cierre. Sortea personas distintas y actualiza el embed original. El organizador se encarga de entregar el premio.
 
+En la duración de `/giveaway` puedes combinar unidades. Por ejemplo, `1 hora 30 minutos` equivale a `90 minutos`. Si un envío falla y el plazo termina antes de que vuelvas a pulsar **Publicar**, tendrás que preparar otro sorteo.
+
+### Torneos TSB
+
+Si se eliminó el canal original, el dueño puede recuperar el tablero en otro canal con `>tsb torneo trasladar CONFIRMAR`, o cancelar el torneo con `>tsb torneo cancelar CONFIRMAR`. Timmy comprueba la eliminación en Discord. Un error de permisos o de conexión impide trasladarlo.
+
 ### Agenda del servidor
 
 Como dueño o administrador, abre `/server evento`. Completa `nombre`, `inicio` y `fin`, y elige un solo destino entre `lugar` y `voz`. Puedes añadir una `descripcion` y elegir un canal en `aviso` para compartir el enlace. Para un canal de voz restringido, usa `/server evento` y deja `aviso` vacío.
@@ -25,6 +31,12 @@ Para preparar un anuncio como mensaje, prueba `>ask hazme un evento en #evento d
 Usa `/tiktok` con la opción `enlace` o escribe `>tiktok enlace` para un video público que tengas permiso de descargar. Timmy busca la variante de reproducción sin marca de TikTok de mayor calidad disponible, conserva sus dimensiones y muestra la resolución medida. Si el archivo supera el límite de Discord, busca una variante más pequeña de la fuente. Si no hay una variante adecuada, comparte el enlace oficial de TikTok.
 
 El comando usa el acceso público de TikTok, sin iniciar sesión ni importar cookies. Las marcas que ya forman parte del contenido del video se conservan. La edición de archivos se hace con `/media`.
+
+Si está configurado el respaldo de Apify y TikTok rechaza una descarga con 403, Timmy puede enviar la URL pública del video a Apify. Las reservas de las últimas 24 horas se guardan en `tiktok-apify.sqlite` en el directorio de datos. Se permiten hasta diez solicitudes por base de datos compartida. Si no se puede reservar el consumo, Timmy omite la solicitud de pago. Las reservas del sistema anterior solo existían en memoria.
+
+### Conversión de archivos
+
+Con `/media`, deja en blanco el campo de segundos si quieres conservar la duración del video al comprimirlo o convertirlo a MP4. Se admiten originales de hasta 60 segundos. Para extraer un clip, selecciona entre 1 y 10 segundos. Al convertir a GIF, Timmy avisa si va a limitar el video a los primeros 10 segundos. Se mantienen los límites de tamaño y recursos.
 
 ## Primeros pasos con la comunidad
 
@@ -143,10 +155,11 @@ Ejecuta los siguientes en Discord, reemplazando las menciones/IDs por los tuyos.
 ```
 
 - Bienvenidas/despedidas admiten `{user.mention}`, `{user.avatar}`, `{guild.name}`, `{guild.count}` y otras variables; consulta DISENO_Y_EMBEDS.md. Las variables anteriores `{user}`, `{username}`, `{server}`, `{count}` siguen funcionando, también en respuestas personalizadas.
-- `>autoreact remove "hola"` quita una reacción; `>autoreact list` muestra las configuradas.
+- `>autoreact remove "hola"` quita una reacción. `>autoreact list` envía la lista por DM. Con la versión slash, solo tú ves la respuesta. Si la lista supera los 2000 caracteres, se entrega como archivo de texto.
 - Los roles automáticos y voluntarios deben estar libres de permisos de moderación y de acceso reservado a soporte, arbitraje o mensajes eliminados. Timmy comprueba los permisos al configurar y entregar el rol. El dueño o el Admin designado puede usar `>serverpro check` para detectar conflictos anteriores. El diagnóstico no retira roles.
 - El panel web permite elegir hasta diez roles por nivel de Staff, Mod y Admin. Al apagar la protección se conservan los ajustes guardados, incluso si ya falta algún rol o el canal de avisos. Repara las referencias antes de reactivarla.
 - `>responder add redes ...` responde cuando alguien escribe `redes` solo, `>redes` o `>ask redes`.
+- Los nombres de comandos personalizados admiten de 1 a 24 letras sin acento, números, guiones y guiones bajos. Timmy reserva los nombres de sus comandos y alias. Usa `>customcmd rename nombre_actual nombre_nuevo` o la acción `rename` de `/customcmd` para cambiar un nombre antiguo sin sobrescribir otro comando. También puedes seleccionar el comando en el panel web y editar su nombre.
 - `>welcome off`, `>goodbye off`, `>autorole off` y `>logs off` desactivan esas funciones.
 - Snipe está apagado inicialmente. `>snipe` y `>editsnipe` requieren Gestionar mensajes, solo recuperan texto observado mientras el bot estaba en línea y caducan a los 5 minutos. No recuperan archivos borrados ni mensajes previos al arranque. La respuesta llega por DM al usar prefijo, o de forma privada al usar slash.
 - El antispam es una regla simple y opcional: 6 mensajes en 5 segundos en el mismo canal. Intenta eliminar el exceso y aplicar 1 minuto de timeout. Omite bots y moderadores. No es un sistema antiraid completo ni una garantía contra ataques.
@@ -193,8 +206,8 @@ Hay una sesión por servidor. Al cambiar entre reproducción local y Lavalink en
 1. Como dueño o administrador, configura categoría y rol específico de soporte con `>ticketsetup`. Para cambiar el rol o la categoría, primero cierra los tickets normales de soporte. Los paneles adicionales y las partidas competitivas se gestionan por separado.
 2. Como dueño o administrador, publica `>ticketpanel` en un canal de texto. Los miembros usan `>ticket` para encontrar ese panel.
 3. Personaliza el diseño con `>ticketdesign`, las opciones con `>ticketoption` y menú/botones con `>ticketstyle`. Publica de nuevo el panel después de guardar los cambios.
-4. El usuario selecciona categoría y rellena un formulario de hasta 1000 caracteres.
-5. Se permite un ticket abierto por usuario y servidor. La IA responde al texto que envía el autor dentro del ticket.
+4. El usuario selecciona categoría y rellena un formulario de hasta 1000 caracteres. Si el panel cambia antes del envío, usa `/ticket` para abrir el formulario vigente.
+5. Se permite un ticket normal abierto por usuario y servidor. La IA responde al autor cuando está habilitada en el servidor y en el ticket. Si soporte la pausa, `/ask` informa de la pausa.
 6. Soporte puede atender/reclamar el ticket y pausar/reactivar IA. Reclamar pausa IA automáticamente.
 7. Solo el autor y soporte pueden exportar/cerrar. El cierre necesita confirmación.
 8. Antes de eliminar un ticket o una verificación, Timmy guarda la transcripción en `/data/transcripts/ID.txt`. Si no puede leer el historial, guardar el archivo o confirmar que el último mensaje sigue siendo el mismo, deja el canal abierto.

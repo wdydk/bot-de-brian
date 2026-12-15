@@ -350,6 +350,7 @@ class Music {
     }
     async _startLava(s){
         if(s.current||s.destroyed)return;
+        if(s.remoteQueueHeld)return this._idleTimer(s);
         clearTimeout(s.idleTimer);
         while(s.queue.length&&!s.destroyed){
             const track=s.queue.shift();
@@ -361,6 +362,7 @@ class Music {
                 await s.connection.play(track,current.token,s.volume,s.effects?lavaFilters(s.effects):undefined);
                 if(current.failure)throw current.failure;
                 s.player.state.status='playing';
+                if(!track.test)this.safety.success(s.guildId);
                 this.recordPlayback(s,track,'started');
                 if(track.lavaTest){current.watchdog=setTimeout(()=>this._scheduleFinish(s,current.token,'end'),15000);current.watchdog.unref();}
                 if(track.lavaTest)await s.text.send({content:'🔊 Lavalink inició el tono de prueba de 5 segundos. Confirma si lo escuchaste.',allowedMentions:{parse:[]}}).catch(()=>{});
@@ -370,6 +372,13 @@ class Music {
                 this._cleanup(current);s.current=null;s.player.stop();
                 try{await s.connection.stop();}catch{this._destroy(s);}
                 await this.reportFailure(s,error,track);
+                if(s.destroyed)return;
+                if(s.remoteQueueHeld||!s.queue.length)break;
+                // Release the guild lock between attempts so a queued stop can run first.
+                setImmediate(() => this.serial.run(s.guildId, () => {
+                    if (this.sessions.get(s.guildId) === s && !s.destroyed && !s.remoteQueueHeld) return this._startLava(s);
+                }).catch(e => console.warn('[MUSIC]', e.name)));
+                return;
             }
         }
         if(!s.destroyed)this._idleTimer(s);
@@ -465,8 +474,10 @@ class Music {
         if(track?.officialAuto){s.queue=s.queue.filter(t=>!t.officialAuto);s.autoRetryAt=Date.now()+10*60000;s.loop='off';}
         if(track?.lavaEncoded){
             const d=this.safety.record(s.guildId,sourced(typed('UNAVAILABLE'),'LAVALINK'),false);
+            if(d.stop && !s.destroyed && s.queue.length)s.remoteQueueHeld=true;
             const detail = track.lavaCatalog ? 'Lavalink encontró la ficha, pero su fuente de audio no confirmó la reproducción de «'+track.title+'».' : 'Lavalink no pudo iniciar esa fuente.';
-            if(d.notice)await s.text.send({content:'❌ '+detail+' Revisa >musicdiag y los logs de Lavalink.',allowedMentions:{parse:[]}}).catch(()=>{});
+            if(s.remoteQueueHeld)await s.text.send({content:'❌ Varios intentos fallaron en Lavalink. Conservé las pistas pendientes. Usa /musica resume para reintentar o /musica stop para salir.',allowedMentions:{parse:[]}}).catch(()=>{});
+            else if(d.notice)await s.text.send({content:'❌ '+detail+' Revisa >musicdiag y los logs de Lavalink.',allowedMentions:{parse:[]}}).catch(()=>{});
             return;
         }
         if (track?.audiusId) {
@@ -786,11 +797,11 @@ class Music {
                 return 'Cola mezclada.';
             }
             if (action === 'resume' && !s.current && s.remoteQueueHeld) {
-                this.safety.check();
+                if(s.backend!=='lavalink')this.safety.check();
                 s.remoteQueueHeld=false;
                 await this._start(s);
                 if(s.current) return 'Cola reanudada.';
-                if(s.remoteQueueHeld) return 'La cola sigue retenida por una restricción.';
+                if(s.remoteQueueHeld) return s.backend==='lavalink'?'Lavalink sigue sin reproducir. Conservé la cola pendiente.':'La cola sigue retenida por una restricción.';
                 return s.queue.length ? 'Se continuará con las pistas pendientes.' : 'No se pudo iniciar ninguna pista pendiente.';
             }
             if (!s.current) throw new UserError('No hay una pista activa.');
