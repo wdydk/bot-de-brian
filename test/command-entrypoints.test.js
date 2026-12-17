@@ -572,9 +572,16 @@ test('Discord conversation keeps welcome channel through privacy reply and prepa
  assert.match(first.data.content,/#bienvenida/);
  const second=await say('privado',first.msg);assert.match(second.data.content,/#bienvenida será privado/);
  const missing=await say('Timmy, crea un canal privado para @Miembros');assert.match(missing.data.content,/todavía no existe/);
- const empty=await say('creame un rol llamado miembros sin permisos',missing.msg);assert.match(empty.data.embeds[0].description,/Crear rol.*miembros/);
- g.roles.cache.set(ROLE,{...g.roles.cache.get(ROLE),name:'miembros'});
- const draft=await say('Timmy, crea un canal privado para <@&'+ROLE+'>');
+ const added='410000000000000092';
+ g.roles.create=t.mock.fn(async ({name,permissions})=>{
+  const role={...g.roles.cache.get(ROLE),id:added,name,permissions:new PermissionsBitField(permissions)};
+  g.roles.cache.set(added,role);return role;
+ });
+ const empty=await say('creame un rol llamado miembros sin permisos',missing.msg);
+ assert.match(empty.data.embeds[0].description,/Rol miembros creado/);
+ assert.equal(g.roles.create.mock.callCount(),1);
+ assert.equal(g.roles.cache.get(added).permissions.bitfield,0n);
+ const draft=await say('Timmy, crea un canal privado para <@&'+added+'>');
  assert.match(draft.data.embeds[0].description,/Crear canal de texto.*bienvenida/);
  const rename=await say('timmy modifica el canal <#'+CHANNEL+'> por bienvenida con estilo de texto astetic');
  assert.match(rename.data.embeds[0].description,/✦・bienvenida/);assert.equal(writes.length,0);

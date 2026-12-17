@@ -64,6 +64,23 @@ Con la IA del servidor activada, el dueño o un administrador puede escribir est
 
 Selecciona la mención del rol en Discord. Si omites el nombre del canal, Timmy usa el del rol o `admin`. El dueño y quienes tienen Administrador siempre pueden ver los canales privados. Para aplicar la restricción de tres permisos, Discord exige que Timmy pueda desactivar también **Gestionar permisos**, algo reservado a bots con Administrador.
 
+### Cambiar canales existentes por chat
+
+Con la IA habilitada en el servidor, el dueño o un miembro con el rol Admin designado en `/setup` puede pedir cambios en un canal normal. Estas órdenes también funcionan con `>ask` o `/ask`.
+
+| Mensaje | Resultado |
+| --- | --- |
+| `Timmy, haz privados #bienvenidas, #despedidas y #logs solo para admins y dueños` | Restringe los tres canales en una sola orden. Timmy verifica el resultado en Discord. |
+| `Timmy, haz privado #logs` | Timmy pregunta si debe dejarlo solo para administradores y el dueño. Responde a esa pregunta con `sí`, `solo admins` o `cancelar`. |
+| `Timmy, renombra el canal #avisos a anuncios` | Cambia el nombre directamente si seleccionas la mención de Discord y usas un nombre sencillo de una palabra. |
+| `Timmy, crea un rol llamado Invitado sin permisos` | Crea el rol sin permisos adicionales. |
+
+Para hacer privados los canales, selecciona las menciones en Discord o escribe nombres exactos con `#`. Si un nombre se repite, usa la mención. Timmy comprueba la lista completa antes de empezar. Deniega **Ver canal** a @everyone y retira los permisos explícitos de visibilidad de roles y miembros. El dueño y quienes tengan **Administrador** mantienen el acceso. Timmy conserva acceso técnico. Los demás permisos no cambian. Los canales pueden dejar de estar sincronizados con su categoría.
+
+Las menciones individuales pueden incluir el canal de registros o los de bienvenida y despedida. Los miembros sin acceso dejarán de ver los mensajes que se publiquen allí. Se excluyen categorías, hilos, tickets activos y canales reservados para verificación o Comunidad. Si Discord interrumpe el cambio, revisa el resultado por canal antes de reintentar.
+
+Cuando falte información, responde directamente a la última pregunta de Timmy en los próximos cinco minutos. Si aparece una vista previa de administración, su autor dispone de dos minutos para responder `confirmo` o `cancelar`. Para planes que solo crean canales o roles también sirve `créalos`. Para eliminar un canal usa el botón de confirmación.
+
 ## Diseño
 
 | Comando | Función | Acceso |
