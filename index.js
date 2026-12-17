@@ -20,6 +20,7 @@ const emojiFinderModule=require('./src/emoji-finder');
 const supportPlan=require('./src/support-plan');
 const channelDialogue=require('./src/channel-dialogue');
 const channelPrivacy=require('./src/bulk-channel-privacy');
+const selectedPrivacy=require('./src/selected-channel-privacy');
 const adminConversation=require('./src/admin-conversation');
 const adminActions=require('./src/admin-actions');
 const expressions=require('./src/expression-import');
@@ -102,6 +103,8 @@ function buildBot({ store, client, ai } = {}) {
     const channelCreations = new Serial();
     const staffBuilds=new ExpiringCache(120000,1000);
     const adminPlans=new ExpiringCache(120000,1000);
+    const adminQuestions=new ExpiringCache(300000,1000);
+    const adminPreviewIds=new ExpiringCache(300000,1000);
     const emojiFinder=new emojiFinderModule.EmojiFinder();
     const channelDialog=new channelDialogue.ChannelDialogue();
     const bulkPrivacy=new channelPrivacy.BulkPrivacy();
@@ -339,6 +342,35 @@ function buildBot({ store, client, ai } = {}) {
         return false;
     }
     function privacyTickets(guildId){return Object.entries(store.data.tickets||{}).filter(([,t])=>t.guildId===guildId).map(([id])=>id);}
+    function requireAdminChannel(ctx){
+        const cfg=store.guild(ctx.guild.id);
+        if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())
+            throw new UserError('Usa un canal normal con la IA habilitada.');
+        return cfg;
+    }
+    async function handleSelectedPrivacy(ctx,request,prior=null){
+        const key=adminContext.key(ctx);
+        return channelCreations.run(ctx.guild.id,async()=>{
+            const cfg=requireAdminChannel(ctx);
+            await requireConfiguredAdmin(ctx,cfg);
+            if(prior&&adminQuestions.get(key)!==prior)throw new UserError('Esta solicitud ya se atendió o caducó.');
+            if(request.problem)throw new UserError(request.problem);
+            await ctx.channel.sendTyping?.().catch(()=>{});
+            const channels=await selectedPrivacy.resolve(ctx.guild,request.channels);
+            if(!request.audience){
+                const sent=await ctx.reply(selectedPrivacy.question(channels));
+                if(sent?.id)adminQuestions.set(key,{kind:'privacy',messageId:sent.id,channels});
+                return;
+            }
+            if(prior&&adminQuestions.get(key)!==prior)throw new UserError('Esta solicitud ya se atendió o caducó.');
+            adminQuestions.delete(key);
+            const result=await selectedPrivacy.execute(ctx,cfg,channels.map(ch=>ch.id),privacyTickets(ctx.guild.id));
+            const content=selectedPrivacy.summary(result);
+            await log(ctx.guild,'Privacidad de canales',{actor:ctx.user,channel:ctx.channel,detail:content}).catch(()=>{});
+            const sent=await ctx.reply({content,allowedMentions:{parse:[]}});
+            if(sent?.id)adminQuestions.set(key,{kind:'receipt',messageId:sent.id,content});
+        });
+    }
     async function finishPrivacy(ctx,token,cancel){
         const cfg=store.guild(ctx.guild.id);
         if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('Usa un canal normal con la IA habilitada.');
@@ -362,7 +394,17 @@ function buildBot({ store, client, ai } = {}) {
         if(!ctx.guild)return false;
         const cfg=store.guild(ctx.guild.id);
         if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
-        return channelDialog.route(ctx,cfg,text,options,(context,raw)=>previewAdminPlan(context,adminIntent.validate(raw)));
+        return channelDialog.route(ctx,cfg,text,options,(context,raw)=>{
+            const plan=adminIntent.validate(raw);
+            const command=adminConversation.clean(text,options.botId,Boolean(options.requireAddress));
+            const [action]=plan.actions;
+            // Only the local parser can take this shortcut. Model proposals go through preview.
+            const emptyRole=action.type==='create_role'&&!action.permissions.length;
+            const rename=action.type==='rename_channel'&&/^renombra (?:el )?canal <#\d{17,20}> (?:a|por) [\p{L}\p{N}_-]+[.!]?$/iu.test(command);
+            if(plan.actions.length===1&&(emptyRole||rename))
+                return channelCreations.run(context.guild.id,()=>applyAdminPlan(context,plan,requireAdminChannel(context)));
+            return previewAdminPlan(context,plan);
+        });
     }
     async function tryEmojiFinder(ctx,text,options={}){
         const query=emojiFinderModule.request(text,options);
@@ -414,18 +456,108 @@ function buildBot({ store, client, ai } = {}) {
         await previewAdminPlan(ctx,plan);return true;
         });
     }
-    async function tryAdminIntent(ctx,text,options={}){
-        if(!adminIntent.candidate(text,options))return false;
+    // Button and text confirmations consume the same one-use job and recheck
+    // the live permissions and targets inside the guild's serialized queue.
+    async function applyAdminPlan(ctx,plan,cfg){
+        const result=await adminIntent.execute({...ctx,isProtectedAdminChannel:id=>Boolean(tickets.get(id))},plan,cfg);
+        if(result.roleResults?.length===1)adminContext.recent.set(adminContext.key(ctx),result.roleResults[0]);
+        else if(result.roleResults?.length>1)adminContext.recent.delete(adminContext.key(ctx));
+        const content=(result.done.length?'Acciones confirmadas:\n'+result.done.join('\n'):'No se confirmó ninguna acción.')+(result.error?'\nOperación detenida: '+result.error:'');
+        await log(ctx.guild,'Plan administrativo IA',{actor:ctx.user,channel:ctx.channel,detail:content}).catch(()=>{});
+        await ctx.reply(card(ctx.guild,'Administración',result.error?'Revisa el resultado':'Plan aplicado',content));return;
+    }
+    async function tryPlanReply(message,text){
+        const token=adminPreviewIds.get(message.reference.messageId);
+        if(!token)return false;
+        const input=normalise(text).replace(/[.!]+$/u,'').trim();
+        const cancel=/^cancel(?:a|ar|o)$/u.test(input);
+        const create=/^crea(?:lo|la)s?$/u.test(input);
+        if(!cancel&&!create&&!/^(?:si[, ]+)?(?:confirm(?:o|ar)(?: (?:los cambios|el plan))?|ejecuta(?: el plan|lo)?|hazlo)$/u.test(input))return false;
+        const job=adminPlans.get(token);
+        if(!job?.plan||job.guildId!==message.guild.id||job.channelId!==message.channel.id||job.userId!==message.author.id)
+            throw new UserError('El plan ya no está activo o pertenece a otra persona.');
+        const deletion=job.plan.actions.some(a=>a.type==='delete_channel');
+        if(!cancel&&(deletion||create&&!job.plan.actions.every(a=>['create_role','create_channel'].includes(a.type)))){
+            await message.channel.send({content:deletion?'Para borrar un canal usa el botón «Eliminar canal» de la vista previa.':'Este plan incluye otros cambios. Revísalo y responde «confirmo» si quieres aplicar todo el plan.'});
+            return true;
+        }
+        adminPlans.delete(token);
+        const ctx=await makeContext(message);
+        const preview=await botReplyReference(message);
+        if(preview?.edit)await preview.edit({components:[]}).catch(()=>{});
+        if(cancel)await ctx.reply('Plan cancelado. No hice cambios.');
+        else await channelCreations.run(ctx.guild.id,()=>applyAdminPlan(ctx,job.plan,requireAdminChannel(ctx)));
+        return true;
+    }
+    // Only messages sent by this bot for this user and channel can resume an administrative request.
+    async function tryAdminReply(message,cfg){
+        const id=message.reference?.messageId;
+        if(!id||message.reference.type===1||!cfg?.ai||message.attachments?.size||tickets.get(message.channel.id)||
+            cfg.verificationTickets[message.channel.id]||message.channel.isThread?.())return false;
+        const key=adminContext.key({guild:message.guild,channel:message.channel,user:message.author});
+        const draft=adminQuestions.get(key);
+        const text=adminConversation.clean(message.content,client.user?.id);
+        if(!text)return false;
+        if(draft?.messageId!==id)return tryPlanReply(message,text);
+        if(draft.kind==='receipt'){
+            if(!selectedPrivacy.confirms(text))return false;
+            await message.channel.send({content:'Ya procesé esa solicitud. '+draft.content,allowedMentions:{parse:[]}});
+            return true;
+        }
+        if(/^(?:cancelar?|olv[ií]dalo|cancelado)[.!]?$/iu.test(text)||(draft.kind==='privacy'&&/^no[.!]?$/iu.test(text))){
+            adminQuestions.delete(key);
+            await message.channel.send({content:'Cancelé el borrador. No hice cambios.'});
+            return true;
+        }
+        if(draft.busy){
+            await message.channel.send({content:'Estoy procesando tu respuesta anterior. Espera a que termine antes de responder de nuevo.'});
+            return true;
+        }
+        draft.busy=true;
+        try{
+            const ctx=await makeContext(message);
+            if(draft.kind==='privacy'){
+                if(selectedPrivacy.confirms(text)){
+                    await handleSelectedPrivacy(ctx,{channels:draft.channels,audience:'admins'},draft);
+                }else{
+                    await requireConfiguredAdmin(ctx,cfg);
+                    const sent=await ctx.reply('Para esta orden puedo restringir el acceso a administradores. '+selectedPrivacy.question(draft.channels));
+                    if(sent?.id&&adminQuestions.get(key)===draft)adminQuestions.set(key,{...draft,busy:false,messageId:sent.id});
+                }
+                return true;
+            }
+            return await tryAdminIntent(ctx,text,{},draft);
+        }finally{draft.busy=false;}
+    }
+    async function tryAdminIntent(ctx,text,options={},draft=null){
+        if(!draft&&!adminIntent.candidate(text,options))return false;
         if(!ctx.guild)return false;
         const cfg=store.guild(ctx.guild.id);
         if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())return false;
         await requireConfiguredAdmin(ctx,cfg);
+        const key=adminContext.key(ctx);
+        const request=draft?draft.request:text;
+        const clarifications=draft?[...draft.clarifications,{question:draft.question,answer:text}]:[];
+        if(JSON.stringify(clarifications).length>12000)
+            throw new UserError('El borrador es demasiado largo. Resume los cambios en una nueva solicitud.');
         return working(ctx,async ctx=>{
-        const preset=adminIntent.parseDelete(text,options)||adminIntent.parsePreset(text,options);
-        const plan=preset?adminIntent.validate(preset):await adminIntent.propose(ai,ctx.user.id,text);
-        if(plan.kind!=='plan'){await ctx.reply(plan.message);return true;}
-        await previewAdminPlan(ctx,plan);
-        return true;
+            const preset=!draft&&(adminIntent.parseDelete(text,options)||adminIntent.parsePreset(text,options));
+            const plan=preset?adminIntent.validate(preset):await adminIntent.propose(ai,ctx.user.id,request,clarifications);
+            if(draft&&adminQuestions.get(key)!==draft)throw new UserError('El borrador ya no está activo. No hice cambios.');
+            if(plan.kind==='question'&&!draft){await ctx.reply(plan.message);return true;}
+            if(plan.kind!=='plan'){
+                // A side question does not answer the outstanding prompt or authorize the plan.
+                const pending=plan.kind==='clarify'?{request,clarifications,question:plan.message}
+                    :{request,clarifications:draft.clarifications,question:draft.question};
+                const prompt=plan.kind==='clarify'?pending.question:plan.message+'\n'+pending.question;
+                const sent=await ctx.reply(prompt+'\nResponde a este mensaje en los próximos 5 minutos. Para descartar el borrador, responde «cancelar».');
+                const messageId=sent?.id||ctx.workMessage?.id;
+                if(messageId)adminQuestions.set(key,{messageId,...pending});
+                return true;
+            }
+            await previewAdminPlan(ctx,plan);
+            if(draft&&adminQuestions.get(key)===draft)adminQuestions.delete(key);
+            return true;
         });
     }
     async function previewAdminPlan(ctx,plan){
@@ -438,8 +570,11 @@ function buildBot({ store, client, ai } = {}) {
             const sections=[];let part='';for(const line of description.split('\n')){if(part.length+line.length+1>3500){sections.push(part);part='';}part+=(part?'\n':'')+line;}if(part)sections.push(part);
             if(sections.length>5||description.length>5200)throw new UserError('El plan supera el límite de vista previa; divide la estructura.');
             adminPlans.set(token,{guildId:ctx.guild.id,userId:ctx.user.id,channelId:ctx.channel.id,plan});
-            await ctx.reply({embeds:sections.map((section,i)=>new EmbedBuilder().setAuthor({name:'Timmy Max 4.0  ·  Vista previa'}).setColor(0x6674ed).setTitle((plan.builder?'Diseño de tu servidor':'Plan de administración')+(sections.length>1?' · '+(i+1)+'/'+sections.length:'')).setDescription(section).setFooter({text:plan.builder?'Revisa los canales, los roles y quién tendrá acceso. El borrador caduca en 2 minutos.':'Revisa los cambios y confirma en 2 minutos. No se ha ejecutado nada todavía.'})),
-                components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:adminplan:'+token+':confirm').setLabel(plan.actions.some(a=>a.type==='delete_channel')?'Eliminar canal':'Ejecutar plan').setStyle(plan.actions.some(a=>a.type==='delete_channel')?ButtonStyle.Danger:ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:adminplan:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))],allowedMentions:{parse:[]}});
+            const deletion=plan.actions.some(a=>a.type==='delete_channel');
+            const footer=deletion?'Revisa el destino y usa el botón para eliminar. Caduca en 2 minutos.':'Responde «confirmo» o «cancelar» a este mensaje o usa los botones. Caduca en 2 minutos.';
+            const sent=await ctx.reply({embeds:sections.map((section,i)=>new EmbedBuilder().setAuthor({name:'Timmy Max 4.0  ·  Vista previa'}).setColor(0x6674ed).setTitle((plan.builder?'Diseño de tu servidor':'Plan de administración')+(sections.length>1?' · '+(i+1)+'/'+sections.length:'')).setDescription(section).setFooter({text:footer})),
+                components:[new ActionRowBuilder().addComponents(new ButtonBuilder().setCustomId('tm:adminplan:'+token+':confirm').setLabel(deletion?'Eliminar canal':'Ejecutar plan').setStyle(deletion?ButtonStyle.Danger:ButtonStyle.Success),new ButtonBuilder().setCustomId('tm:adminplan:'+token+':cancel').setLabel('Cancelar').setStyle(ButtonStyle.Secondary))],allowedMentions:{parse:[]}});
+            if(sent?.id)adminPreviewIds.set(sent.id,token);
         });
         return true;
     }
@@ -786,6 +921,8 @@ function buildBot({ store, client, ai } = {}) {
             if (await tryCommandHelp(ctx,text)) return;
             if (/^tsb(?:\s|$)/i.test(text.trim())) return competitive.run(ctx,tokenize(text.trim()).slice(1));
             const options={botId:client.user?.id};
+            const selected=ctx.guild&&selectedPrivacy.request(text,options);
+            if(selected)return handleSelectedPrivacy(ctx,selected);
             if(await tryBulkPrivacy(ctx,text,options))return;
             if(await tryEmojiFinder(ctx,text,options))return;
             if(await tryXpDesign(ctx,text,options))return;
@@ -1023,6 +1160,7 @@ function buildBot({ store, client, ai } = {}) {
     add('forget', 'Borra tu contexto de IA de este chat', '>forget', { guild: false, category: 'IA', aliases: ['clearmem'], private: true }, async ctx => {
         const chat = aiKey(ctx);
         ai.forget(chat); moderationChats.delete(chat);
+        if(ctx.guild)adminQuestions.delete(adminContext.key(ctx));
         await ctx.reply('Tu contexto de IA de este chat se ha borrado.');
     });
     add('privacy', 'Qué recuerda Timmy y durante cuánto tiempo', '>privacy', { guild: false, category: 'IA', private: true }, async ctx =>
@@ -1602,6 +1740,16 @@ function buildBot({ store, client, ai } = {}) {
                 }
                 await execute(ctx, name, args); return;
             }
+            if(message.guild&&!message.attachments?.size){
+                const options={botId:client.user?.id,requireAddress:true};
+                let selected=selectedPrivacy.request(message.content,options);
+                if(!selected&&message.reference?.messageId&&message.reference.type!==1){
+                    const possible=selectedPrivacy.request(message.content,{botId:client.user?.id});
+                    if(possible&&await botReplyReference(message))selected=possible;
+                }
+                if(selected)return await handleSelectedPrivacy(await makeContext(message),selected);
+                if(message.reference?.messageId&&await tryAdminReply(message,cfg))return;
+            }
             if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&!message.channel.isThread?.()&&!message.attachments?.size&&await loveVideo(message))return;
             if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&adminConversation.clean(message.content,client.user?.id,true)===null&&await bri.handle(message))return;
             const mediaRequest=mediaTools.request(message.content,client.user?.id,{addressRequired:Boolean(message.guild)});
@@ -1763,12 +1911,7 @@ function buildBot({ store, client, ai } = {}) {
                     if(!cfg.ai||tickets.get(ctx.channel.id)||cfg.verificationTickets[ctx.channel.id]||ctx.channel.isThread?.())throw new UserError('Usa un canal normal con IA habilitada.');
                     if(job.xp){const result=await xpDesigner.apply(ctx,store,job.xp);await log(ctx.guild,'Recompensas XP configuradas por IA',{actor:ctx.user,channel:ctx.channel,detail:result}).catch(()=>{});return ctx.reply(card(ctx.guild,'Level Designer','Recompensas activadas',result+'\n\nSe aplicarán automáticamente; las recompensas anteriores permanecen intactas.'));}
                     if(job.support){const member=await requireConfiguredAdmin(ctx,cfg);const result=await supportPlan.apply({guild:ctx.guild,member,store,tickets,plan:job.support});await log(ctx.guild,'Panel de soporte configurado por IA',{actor:ctx.user,channel:ctx.channel}).catch(()=>{});return ctx.reply(result);}
-                    const result=await adminIntent.execute({...ctx,isProtectedAdminChannel:id=>Boolean(tickets.get(id))},job.plan,cfg);
-                    if(result.roleResults?.length===1)adminContext.recent.set(adminContext.key(ctx),result.roleResults[0]);
-                    else if(result.roleResults?.length>1)adminContext.recent.delete(adminContext.key(ctx));
-                    const content=(result.done.length?'Acciones confirmadas:\n'+result.done.join('\n'):'No se confirmó ninguna acción.')+(result.error?'\nOperación detenida: '+result.error:'');
-                    await log(ctx.guild,'Plan administrativo IA',{actor:ctx.user,channel:ctx.channel,detail:content}).catch(()=>{});
-                    await ctx.reply(card(ctx.guild,'Administración',result.error?'Revisa el resultado':'Plan aplicado',content));return;
+                    return applyAdminPlan(ctx,job.plan,cfg);
                 });
             }
             if(interaction.isButton()&&interaction.customId.startsWith('tm:staffbuild:')){

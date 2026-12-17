@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Client, Guild, PermissionsBitField } = require('discord.js');
+const { Client, Guild, ChannelType, PermissionsBitField } = require('discord.js');
 const { P } = require('../src/permissions');
 const { validate, inspect, description, execute } = require('../src/admin-intent');
 
@@ -38,9 +38,11 @@ function fixture(t, { inherited = writeBits, botPermissions = [P.Administrator] 
         return members.find(m => url.endsWith(m.user.id));
     };
     const created = [];
+    let nextChannel = BigInt(channelId);
     client.rest.post = async (url, { body }) => {
         created.push(body);
-        return { ...body, guild_id: guildId, id: channelId };
+        if (url.endsWith('/roles')) return role('410000000000000004', body.name, body.permissions, 1);
+        return { ...body, guild_id: guildId, id: String(nextChannel++) };
     };
     return { ctx: { guild, user: { id: owner } }, created };
 }
@@ -104,4 +106,73 @@ test('un canal privado de voz no recibe las restricciones de texto', async t => 
     }] });
     assert.equal((await execute(ctx, plan, {})).error, null);
     assert.equal(BigInt(created[0].permission_overwrites.find(o => o.id === readRole).deny), 0n);
+});
+
+function welcomePlan() {
+    const access = [{
+        role: 'si', permissions: ['ViewChannel', 'SendMessages', 'ReadMessageHistory'], denyAttachments: true
+    }];
+    const channel = { type: 'create_channel', visibility: 'private', access };
+    return validate({ kind: 'plan', actions: [
+        { type: 'create_role', name: 'si', permissions: [] },
+        { ...channel, name: '##^', channelType: 'category', position: 'top' },
+        { ...channel, name: 'bienvenido', channelType: 'text', category: '##^' },
+        { ...channel, name: 'despedida', channelType: 'text', category: '##^' }
+    ] });
+}
+
+test('la categoría privada va arriba y sus dos canales permiten escribir sin adjuntos heredados', async t => {
+    const { ctx, created } = fixture(t, { inherited: [P.SendMessages, P.AttachFiles] });
+    const plan = welcomePlan();
+    await inspect(ctx, plan, {});
+    assert.equal(created.length, 0);
+    const preview = description(plan);
+    assert.match(preview, /categoría .*##\^.*primera posición/);
+    assert.equal(preview.match(/sin adjuntar archivos/g).length, 3);
+    assert.doesNotMatch(preview, /sin envío/);
+
+    const result = await execute(ctx, plan, {});
+    assert.equal(result.error, null);
+    assert.deepEqual(created.map(c => c.name), ['si', '##^', 'bienvenido', 'despedida']);
+    const roleId = result.roleResults[0].id;
+    assert.ok(ctx.guild.roles.everyone.permissions.has(P.AttachFiles));
+    assert.equal(created[1].type, ChannelType.GuildCategory);
+    assert.equal(created[1].position, 0);
+    for (const child of created.slice(2)) {
+        assert.equal(child.parent_id, channelId);
+        assert.equal(child.position, undefined);
+    }
+    for (const channel of ctx.guild.channels.cache.values()) {
+        const effective = channel.permissionsFor(roleId);
+        assert.ok(effective.has([P.ViewChannel, P.SendMessages, P.ReadMessageHistory]));
+        assert.equal(effective.has(P.AttachFiles), false);
+        assert.equal(channel.permissionsFor(outsider).has(P.ViewChannel), false);
+        assert.equal(channel.permissionsFor(owner).has(P.AttachFiles), true);
+    }
+});
+
+test('si Timmy no puede denegar adjuntos se detiene antes de crear el rol', async t => {
+    const { ctx, created } = fixture(t, {
+        botPermissions: [P.ManageRoles, P.ManageChannels, P.ReadMessageHistory]
+    });
+    await assert.rejects(execute(ctx, welcomePlan(), {}), /faltan permisos/);
+    assert.equal(created.length, 0);
+});
+
+test('la posición, las menciones y el bloqueo de adjuntos se validan según el destino', () => {
+    const role = { role: writeRole, permissions: ['ViewChannel'], denyAttachments: true };
+    const channel = { type: 'create_channel', name: 'grupo', channelType: 'text', visibility: 'private', access: [role] };
+    const category = { ...channel, channelType: 'category', position: 'top' };
+    const plan = (...actions) => validate({ kind: 'plan', actions });
+    assert.equal(plan({ ...channel, category: '<#' + channelId + '>' }).actions[0].category, channelId);
+    for (const invalid of [
+        { ...channel, position: 'top' }, { ...category, position: 0 },
+        { ...channel, name: '#grupo' }, { type: 'create_role', name: '##^', permissions: [] },
+        { ...category, name: '<#' + channelId + '>' }, { ...channel, category: '<@&' + writeRole + '>' },
+        { ...channel, category: '<#&' + channelId + '>' }, { ...channel, category: '@everyone' },
+        { ...channel, channelType: 'voice' }, { ...channel, visibility: 'public' },
+        { ...channel, denyAttachments: true }, { ...channel, access: [{ ...role, denyAttachments: 'true' }] },
+        { ...channel, access: [{ ...role, permissions: ['ViewChannel', 'AttachFiles'] }] }
+    ]) assert.throws(() => plan(invalid));
+    assert.throws(() => plan(category, { ...category, name: 'otra' }), /primera posición/);
 });

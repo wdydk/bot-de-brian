@@ -23,7 +23,7 @@ function parse(text,options={}){
   if(/\b(?:y|pero|sin|excepto|permisos|privado|publico|mueve|elimina|estilo)\b/u.test(fold(name)))return null;
   return {kind:'rename',channel:m[1].replace(/^<#|>$|^#/gu,''),name:styled(name,style?.[1])};
  }
- const noPerm=/^(?:haz(?:me)?|crea(?:me)?)\s+(?:un\s+)?rol(?:e)?\s+(?:(?:llamad[oa]|de nombre)\s+)?([\p{L}\p{N}_ -]{1,60}?)\s+sin permisos(?: adicionales)?[.!]?$/iu.exec(t);
+ const noPerm=/^(?:haz(?:me)?|cr[eé]a(?:me)?)\s+(?:un\s+)?rol(?:e)?\s+(?:(?:llamad[oa]|de nombre)\s+)?([\p{L}\p{N}_ -]{1,60}?)\s+sin permisos(?: adicionales)?[.!]?$/iu.exec(t);
  if(noPerm&&!/\b(?:y|pero|excepto|no|con)\b/u.test(fold(noPerm[1])))return {kind:'emptyRole',name:noPerm[1].trim()};
  const make=/^(?:haz(?:me)?|crea(?:me)?|abre(?:me)?)\s+(?:un\s+)?canal\s+(?:de\s+)?(?:bienvenida|welcome)[.!]?$/u.exec(f);
  if(make)return {kind:'start',name:'bienvenida'};
@@ -79,7 +79,7 @@ class ChannelDialogue{
   if(!role&&/^\d{17,20}$/u.test(roleName))throw new UserError('Ese rol ya no existe. Elige otro rol del servidor.');
   const name=old?.name||styled(role?.name||roleName);
   if(!role){
-   const message='❌ El rol «'+roleName+'» todavía no existe. Pídeme «crea un rol llamado '+roleName+' sin permisos» y confirma su creación; después dime «Timmy, crea un canal privado para @'+roleName+'».';
+   const message='❌ El rol «'+roleName+'» todavía no existe. Pídeme «crea un rol llamado '+roleName+' sin permisos». Después dime «Timmy, crea un canal privado para @'+roleName+'».';
    if(old)return ask({name,stage:'audience'},message+' Conservaré #'+name+' durante cinco minutos.');
    await ctx.reply(message);return true;
   }
