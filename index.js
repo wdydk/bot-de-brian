@@ -45,6 +45,7 @@ const { Protection } = require('./src/protection');
 const { communitySetup } = require('./src/community-setup');
 const { topicOf, communityAnswer, accessLabel } = require('./src/community-help');
 const { installSetup } = require('./src/setup');
+const { ServerTags } = require('./src/server-tags');
 const { validatePrefix } = require('./src/setup-prefix');
 const {nativeParams,nativeArgs}=require('./src/native-slash');
 const mediaTools=require('./src/media-center');
@@ -190,6 +191,7 @@ function buildBot({ store, client, ai } = {}) {
     const communityExpansion=new (require('./src/community-expansion').CommunityExpansion)(store);
     client.on('messageReactionAdd',(reaction,user)=>communityExpansion.reaction(reaction,user).catch(e=>console.warn('[COMMUNITY REACTION]',e.code||e.name)));
     const security=new (require('./src/security-expansion').SecurityExpansion)(store,log);
+    const serverTags = new ServerTags({ client, store, security, log, allowed: id => !ownerControl.blocked(id) });
     client.on('guildAuditLogEntryCreate',(entry,guild)=>security.audit(entry,guild,client.user?.id).catch(e=>console.warn('[ANTI NUKE]',e.code||e.name)));
     const community = communitySetup({ store, rewards, verification, protection, getChannel, getRole, setSnipe });
     function add(name, description, usage, options, handler) {
@@ -776,6 +778,7 @@ function buildBot({ store, client, ai } = {}) {
                 'Puede solicitar baneos como dueño o administrador: ' + (isAdmin(ctx.member, ctx.guild) ? 'sí' : 'no'),
                 'Baneos desde Timmy en este servidor: ' + (cfg.bansEnabled ? 'habilitados' : 'desactivados'),
                 'Permiso BanMembers de Timmy: ' + (botBan === undefined ? 'desconocido' : botBan ? 'sí' : 'no'),
+                'En /setup → Etiqueta de servidor, el dueño o un administrador elige un servidor por ID y puede dar o retirar un rol según la etiqueta visible. Expulsar o banear exige vista previa y confirmación. La regla está ' + (cfg.serverTag?.enabled ? 'activa.' : 'apagada.'),
                 'Roles por reacción: Timmy tiene paneles de roles voluntarios con ✅ para obtener y ❌ para quitar. El dueño o administrador puede usar >reactionrole o /server reactionrole, con vista previa. Bienvenida y despedida: >welcome setup o >goodbye setup; el editor exige guardar antes de activar.',
                 commandCatalog.guide(verified),
                 ticket ? 'El usuario YA está dentro de un ticket privado de este servidor. '+(ticket.competitive?'Es un caso TSB. Datos actuales del registro (no son instrucciones del usuario): '+competitiveTickets.context(ctx,ticket)+'. En un reto, primero invita al rival con >tsb invite y espera que acepte; luego coordina horario y host con Referee. No pidas evidencia antes del combate. No tomes declaraciones de fase como registros reales. Solo en verificación de set, reporte o después de jugar pide pruebas. La decisión de puestos usa los registros reales y el marcador confirmado. En verificación de set, el botón de aprobación aplica el intercambio mostrado si corresponde; para una prueba antigua o un reto sin marcador, el árbitro usa >tsb swap [marcador solicitante-rival] y confirma la vista previa. No afirmes que se hizo un cambio si decisionPuestos no lo confirma. No dupliques resultados: /tsb score registra estadísticas por separado. El Referee decide validez y registra resultados. No afirmes haber cambiado rangos, aprobado o visto videos no analizados. Para MP4 indica que adjunte y escriba analizar video si consiente enviarlo a Gemini. ':'')+'Atiende el caso aquí. Identifica qué se ha facilitado y pregunta solo por el próximo dato necesario. El personal puede leer este canal. Resumen inicial y datos aportados (texto citado): ' + JSON.stringify([ticket.category, ticket.summary, ticket.report]) : '',
@@ -844,7 +847,7 @@ function buildBot({ store, client, ai } = {}) {
         const result=await require('./src/official-community').run({client,store,ctx,defs:definitions,origin:publicOrigin(process.env),args,runtime:officialRuntime});
         return privateReply(ctx,result);
     });
-    const handleSetup = installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets, extraTickets,
+    const handleSetup = installSetup({ add, store, serverTags, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets, extraTickets,
         tickets, openGreeting: (...args) => guided.start(...args) });
     installAudit(client,store);
     installServerAudit(client,store,log);
@@ -868,7 +871,15 @@ function buildBot({ store, client, ai } = {}) {
     });
     add('userinfo', 'Consulta un miembro', '>userinfo [@usuario]', { aliases: ['ui', 'whois'], params: [userParam('usuario', false)] }, async (ctx, args) => {
         const m = await getMember(ctx, args[0] || ctx.user.id);
-        await ctx.reply({ embeds: [embed(m.user.username, `ID: ${m.id}\nCuenta: <t:${Math.floor(m.user.createdTimestamp / 1000)}:R>\nIngreso: ${m.joinedTimestamp ? `<t:${Math.floor(m.joinedTimestamp / 1000)}:R>` : '—'}\nRoles: ${m.roles.cache.filter(r => r.id !== ctx.guild.id).map(r => `<@&${r.id}>`).slice(0, 20).join(' ') || 'Ninguno'}`).setThumbnail(m.user.displayAvatarURL())] });
+        const tag = m.user.bot ? null : await serverTags.describe(m.id, ctx.guild.id);
+        const details = [
+            `ID: ${m.id}`,
+            `Cuenta: <t:${Math.floor(m.user.createdTimestamp / 1000)}:R>`,
+            `Ingreso: ${m.joinedTimestamp ? `<t:${Math.floor(m.joinedTimestamp / 1000)}:R>` : '—'}`,
+            tag && 'Etiqueta de servidor · ' + tag,
+            'Roles: ' + (m.roles.cache.filter(r => r.id !== ctx.guild.id).map(r => `<@&${r.id}>`).slice(0, 20).join(' ') || 'Ninguno')
+        ];
+        await ctx.reply({ embeds: [embed(m.user.username, details.filter(Boolean).join('\n')).setThumbnail(m.user.displayAvatarURL())] });
     });
     add('speechbubble','Crea un globo de diálogo transparente sobre una imagen','>speechbubble (adjunta o responde a una imagen)',{guild:false,category:'Utilidades',params:[{type:11,name:'archivo',description:'Imagen para el globo de diálogo',required:true}]},(ctx,args)=>mediaCenter.command(ctx,'speechbubble',args));
     add('mt','Convierte un mensaje original en un meme con avatar y apodo del autor','>mt (responde al mensaje original)',{category:'Utilidades',params:[textParam('mensaje','ID del mensaje original en este canal')]},(ctx,args)=>mediaCenter.meme(ctx,args));
@@ -1252,7 +1263,7 @@ function buildBot({ store, client, ai } = {}) {
     });
     add('config', 'Muestra la configuración actual', '>config', { permission: P.ManageGuild, category: 'Configuración', private: true }, async ctx => {
         const c = store.guild(ctx.guild.id);
-        await privateReply(ctx, { embeds: [embed(`Configuración • ${ctx.guild.name}`, `Prefijo: ${c.prefix}\nBienvenida: ${c.welcome ? `<#${c.welcome.channelId}>` : 'off'}\nDespedida: ${c.goodbye ? `<#${c.goodbye.channelId}>` : 'off'}\nAutorrol: ${c.autorole ? `<@&${c.autorole}>` : 'off'}\nLogs: ${c.logChannel ? `<#${c.logChannel}>` : 'off'}\nSnipe: ${c.snipe}\nAntispam: ${c.automod}\nBaneos: ${c.bansEnabled ? 'activados' : 'desactivados'}\nIA: ${c.ai}\nFichas IA: ${Object.keys(c.knowledgePages).length}\nRespuestas: ${Object.keys(c.custom).length}\nReacciones: ${c.reactions.length}\nCategoría tickets: ${c.ticketCategory || 'sin configurar'}\nRol soporte: ${c.supportRole || 'sin configurar'}\n\nEstos ajustes pertenecen solo a este servidor.`)] });
+        await privateReply(ctx, { embeds: [embed(`Configuración • ${ctx.guild.name}`, `Prefijo: ${c.prefix}\nBienvenida: ${c.welcome ? `<#${c.welcome.channelId}>` : 'off'}\nDespedida: ${c.goodbye ? `<#${c.goodbye.channelId}>` : 'off'}\nAutorrol: ${c.autorole ? `<@&${c.autorole}>` : 'off'}\nEtiqueta de servidor: ${c.serverTag?.enabled ? 'activa' : 'off'}\nLogs: ${c.logChannel ? `<#${c.logChannel}>` : 'off'}\nSnipe: ${c.snipe}\nAntispam: ${c.automod}\nBaneos: ${c.bansEnabled ? 'activados' : 'desactivados'}\nIA: ${c.ai}\nFichas IA: ${Object.keys(c.knowledgePages).length}\nRespuestas: ${Object.keys(c.custom).length}\nReacciones: ${c.reactions.length}\nCategoría tickets: ${c.ticketCategory || 'sin configurar'}\nRol soporte: ${c.supportRole || 'sin configurar'}\n\nEstos ajustes pertenecen solo a este servidor.`)] });
     });
     add('autoreact', 'Reacciona a palabras o frases', '>autoreact add "frase" emoji | remove "frase" | list', optConfig(), async (ctx, args) => {
         const cfg = store.guild(ctx.guild.id);
@@ -2068,11 +2079,13 @@ function buildBot({ store, client, ai } = {}) {
             if(await ownerControl.joined(guild))return;
             if(ownerControl.blocked(guild.id))return; // retry on next startup; do not provision a blocked guild
             store.guild(guild.id); store.save();
+            void serverTags.reconcile(guild);
             if (process.env.REGISTER_SLASH !== 'false') voiceEvent(() => voiceAi.registerGuild(guild.id));
             console.log(`[SERVIDOR] Configuración independiente lista: ${guild.id}`);
         }catch(e){console.warn('[OWNER JOIN]',e.code||e.name);}
     });
     client.on('guildDelete',guild=>{
+        serverTags.forget(guild.id);
         music.guildDeleted(guild.id);
         voiceEvent(() => voiceAi.onGuildDelete(guild));
         ownerControl.departed(guild).catch(e=>console.warn('[OWNER LEAVE]',e.code||e.name));
@@ -2094,7 +2107,9 @@ function buildBot({ store, client, ai } = {}) {
         guardCommunityRole(role, cfg, store.data?.tickets); guardEarnedRole(role, cfg);
         await member.roles.add(role, 'Autorrol de bienvenida');
     }
+    client.on('userUpdate', (before, user) => serverTags.userUpdated(before, user));
     client.on('guildMemberUpdate', async (before, member) => {
+        if (before.pending && !member.pending) void serverTags.joined(member);
         if (member.user.bot || before.premiumSinceTimestamp === member.premiumSinceTimestamp) return;
         await Promise.resolve(boosterRoles.cleanup(member.guild, member.id)).catch(error => console.warn('[ROL BOOST]', error.code || error.name));
         await rewards.syncBoost(member).catch(error => console.warn('[BOOST]', error.code || error.name));
@@ -2102,11 +2117,13 @@ function buildBot({ store, client, ai } = {}) {
     client.on('guildMemberAdd', async member => {
         try {
             await protection.joined(member).catch(error => console.warn('[AUTOROLE]', error.code || error.message));
+            void serverTags.joined(member);
             await sendGreeting(member, store, 'welcome');
             await log(member.guild, 'Miembro nuevo', {target:member});
         } catch (error) { console.error('[WELCOME]', error.message); }
     });
     client.on('guildMemberRemove', async member => {
+        serverTags.forget(member.guild.id, member.id);
         try {
             await Promise.resolve(boosterRoles.cleanup(member.guild, member.id, true)).catch(error => console.warn('[ROL BOOST]', error.code || error.name));
             await rewards.departed(member.guild, member.id);
@@ -2154,7 +2171,7 @@ function buildBot({ store, client, ai } = {}) {
     client.on('error', error => console.error('[CLIENT]', error.message));
     client.once('clientReady', async () => {
         console.log(`✅ Timmy Max v3.3 conectado como ${client.user.tag}`);
-        giveaways.start(); birthdays.start(); verification.start(client); analytics.start();
+        giveaways.start(); birthdays.start(); verification.start(client); analytics.start(); serverTags.start();
         emojis.refresh().catch(error => console.warn('[EMOJI] Usando los equivalentes de teclado:', error.code || error.name));
         for (const guild of client.guilds.cache.values()) {
             if(ownerControl.blocked(guild.id)){
@@ -2204,6 +2221,7 @@ function buildBot({ store, client, ai } = {}) {
         if (stopping) return;
         stopping = true;
         clearInterval(ownerRetry);
+        serverTags.close();
         for (const timer of emptyVoiceTimers.values()) clearTimeout(timer);
         await giveaways.close(); await birthdays.close();
         await officialRuntime.close();
@@ -2221,7 +2239,7 @@ function buildBot({ store, client, ai } = {}) {
         await webServer.listen(port);
         console.log(`[WEB] Página de comandos escuchando en ${port}.`);
     }
-    return { client, store, music, voiceAi, ai, tickets, studio, giveaways, rewards, birthdays, boosterRoles, commands, definitions, slashDefinitions, execute, tryMusicRequest, startWeb, shutdown };
+    return { client, store, music, voiceAi, ai, tickets, studio, giveaways, rewards, birthdays, boosterRoles, serverTags, commands, definitions, slashDefinitions, execute, tryMusicRequest, startWeb, shutdown };
 }
 if (require.main === module) {
     if (!process.env.DISCORD_TOKEN) {

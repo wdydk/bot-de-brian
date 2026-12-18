@@ -35,7 +35,7 @@ function guardSelfAssignable(roleId, cfg) {
 function guardEarnedRole(role, cfg) {
     if (isProtected(cfg,role.id)) throw new UserError('Ese rol pertenece a la jerarquía de staff.');
     if (automaticRoleIds(cfg, 'community').has(role.id)) {
-        throw new UserError('Ese rol se obtiene mediante verificación, nivel, rango, cumpleaños o boost. Elige un rol de bienvenida o voluntario distinto.');
+        throw new UserError('Ese rol se obtiene mediante verificación, etiqueta de servidor, nivel, rango, cumpleaños o boost. Elige un rol de bienvenida o voluntario distinto.');
     }
 }
 function isReservedRole(cfg, id, ticketRoles) {

@@ -12,7 +12,7 @@ Consulta [DISENO_Y_EMBEDS.md](DISENO_Y_EMBEDS.md) para los ejemplos completos de
 | `>ping` | Comprueba conexión y latencia | Miembros |
 | `>avatar [@usuario]` | Muestra un avatar · Alias: `av`, `pfp` | Miembros |
 | `>banner [@usuario]` | Muestra el banner de un usuario | Miembros |
-| `>userinfo [@usuario]` | Consulta un miembro · Alias: `ui`, `whois` | Miembros |
+| `>userinfo [@usuario]` | Consulta el perfil y la etiqueta visible de un miembro · Alias: `ui`, `whois` | Miembros |
 | `>serverinfo` | Consulta el servidor · Alias: `si` | Miembros |
 | `>sf [@usuario]` | Muestra Spotify compartido en Discord | Miembros |
 | `/tiktok` con la opción `enlace` o `>tiktok enlace` | Descarga un video público autorizado y muestra su resolución medida | Miembros |
@@ -29,6 +29,7 @@ Timmy busca la mejor variante de reproducción sin marca de TikTok y conserva su
 | `>setup` | Panel privado con permisos, canal de registros y antispam | Administrador / dueño |
 | `>welcome add #canal <plantilla> \| edit\|view\|test\|remove #canal \| list \| off` | Bienvenidas con texto, embeds y editor | Administrador / dueño |
 | `>goodbye add #canal <plantilla> \| edit\|view\|test\|remove #canal \| list \| off` | Despedidas con texto, embeds y editor | Administrador / dueño |
+| `/setup` → [Etiqueta de servidor](README.md#etiqueta-de-servidor) | Sincronizar un rol con la etiqueta visible de un servidor. Expulsión y baneo opcionales con vista previa y confirmación. | Administrador / dueño |
 | `>autorole @rol \| off` | Rol automático para nuevos miembros | Administrador / dueño |
 | `>logs #canal \| off` | Canal de registros | Administrador / dueño |
 | `>djrole @rol \| off` | Restringe controles al rol DJ | Administrador / dueño |

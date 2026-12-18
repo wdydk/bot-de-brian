@@ -30,7 +30,8 @@ class Protection {
         const events = (this.windows.get(key) || []).filter(t => now - t < 10000);
         events.push(now); this.windows.set(key, events.slice(-5));
         const wave = events.length >= (joins ? 5 : 3);
-        if (joins && cfg.protection.gate && cfg.autorole && (wave || cfg.gateUntil > now)) {
+        const gate = cfg.protection.gate && (cfg.autorole || cfg.serverTag?.enabled && cfg.serverTag.roleId);
+        if (joins && gate && (wave || cfg.gateUntil > now)) {
             this.store.patchGuild(guild.id, { gateUntil: now + 60000 });
             this.schedule(guild);
         }
@@ -38,7 +39,7 @@ class Protection {
         if (this.alerts.get(key)) return;
         this.alerts.set(key, true);
         await this.log(guild, joins ? 'Entradas rápidas' : 'Eliminaciones rápidas', joins
-            ? 'Al menos 5 personas entraron en 10 segundos.' + (cfg.protection.gate && cfg.autorole ? ' Se aplaza el autorrol por un minuto de calma.' : '')
+            ? 'Al menos 5 personas entraron en 10 segundos.' + (gate ? ' Se aplaza el autorrol por un minuto de calma.' : '')
             : 'Se eliminaron al menos 3 canales o roles en 10 segundos. Revisa el registro de auditoría de Discord.');
     }
     async joined(member) {
