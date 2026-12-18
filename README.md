@@ -76,6 +76,23 @@ Escribe **brian** como un mensaje normal. Timmy contesta **ola soy yo**. Con **h
 
 Los baneos por mención, por prefijo y por `/ban` requieren dueño o Administrador. Timmy necesita **Banear miembros** y un rol por encima del objetivo. Si quien solicita el baneo es administrador, su rol también debe estar por encima. Los servidores existentes empiezan con los baneos habilitados. El panel y el comando `>logs` comparten el canal de registros del servidor.
 
+## Etiqueta de servidor
+
+Usa `>userinfo @miembro` para ver la etiqueta pública de una persona y el servidor de origen. El dueño o un administrador puede abrir `/setup` → **Etiqueta de servidor**. Cada servidor empieza con la función apagada. Timmy necesita **Server Members Intent** en el portal de Discord.
+
+1. Elige **Este servidor** o pulsa **Otro servidor** y pega su ID. Puedes copiarlo desde el menú del servidor al activar el modo de desarrollador en Discord. Timmy comprueba el servidor de origen aunque dos etiquetas tengan las mismas letras.
+2. Selecciona un rol exclusivo y deja **Sin sanción**. El rol debe estar por debajo de Timmy y carecer de permisos de moderación. Timmy necesita **Gestionar roles**.
+3. Pulsa **Vista previa** para consultar cuántas personas muestran la etiqueta. Vuelve al panel y pulsa **Activar**. Timmy da el rol a quienes la muestran y lo retira al ocultarla o cambiarla. También sincroniza los roles asignados a mano.
+4. Usa **Pausar** para cambiar la regla o detenerla. Los miembros conservan los roles que tienen al pausar. **Quitar rol** libera el rol para otros módulos.
+
+Timmy revisa a los miembros al activar la regla, al iniciar y cada diez minutos. También intenta sincronizar el rol al entrar y cuando Discord avisa de cambios de etiqueta. Si faltan datos, espera a otra revisión. La protección antirraid puede aplazar las entregas.
+
+**Expulsar** y **Banear** son opcionales y se pueden usar con o sin rol. Selecciona la acción, pulsa **Revisar antes de activar** y lee el recuento antes de confirmar. La regla abarca a miembros actuales y nuevos, incluso si nunca usaron la etiqueta. Timmy necesita el permiso correspondiente y los baneos deben estar habilitados en **Moderación** para usar **Banear**.
+
+- La confirmación caduca en dos minutos. Para activar sanciones, al menos una persona debe mostrar la etiqueta elegida. Si deja de detectarse en todos los perfiles, Timmy suspende las sanciones.
+- Se concede al menos una hora desde que se detecta la ausencia y se vuelve a consultar el perfil antes de actuar. El plazo empieza de nuevo si Timmy se reinicia. Cada revisión permite hasta cinco intentos.
+- Se excluyen bots, dueño, administradores, personal de moderación, roles reservados y personas protegidas por la jerarquía o la lista de excepciones de Staff. Las sanciones se guardan como casos y aparecen en el canal de registros si está configurado.
+
 ## Dar acceso al rol de moderación
 
 Escribe `/access fakepermissions add` en Discord. En **role** elige el rol del menú. En **permissions** pega `manage_messages, moderate_members, manage_nicknames, kick_members`. Puedes hacerlo con el dueño del servidor o una cuenta con Administrador. Los miembros del rol pueden usar los comandos correspondientes de Timmy desde ese momento.

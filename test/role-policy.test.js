@@ -56,7 +56,7 @@ test('roles comunitarios rechazan permisos sensibles globales y de canal', async
 
 test('los equipos de soporte, árbitros y Snipe rechazan todas las fuentes de entrega automática', async () => {
     for (const cfg of [
-        { autorole: id }, { roleButtons: { panel: id } }, { voluntaryPanels: { panel: { role: id } } },
+        { autorole: id }, { serverTag: { roleId: id } }, { roleButtons: { panel: id } }, { voluntaryPanels: { panel: { role: id } } },
         { birthday: { roleId: id } }, { boosts: { roleId: id } }, { verification: { roleId: id } },
         { birthdayDeliveries: { member: { roleId: id } } }, { boostMembers: { member: { roleId: id } } },
         { verification: { removeRoleId: id } }, { personalRoles: { member: id } },
@@ -92,7 +92,7 @@ test('no se entrega un rol reservado desde premios o paneles antiguos y el diagn
     ]) {
         const { guild, bot, ctx, recipient, store, changes } = fixture(cfg);
         await assert.rejects(volunteer(guild, cfg, id), /staff/);
-        for (const kind of ['levels', 'verification', 'boosts', 'birthday']) {
+        for (const kind of ['levels', 'verification', 'boosts', 'birthday', 'serverTag']) {
             await assert.rejects(checkedRole(guild, id, cfg, null, kind), /staff/);
         }
         cfg.voluntaryPanels = { [panelId]: { channel: ctx.channel.id, role: id, kind: 'reaction' } };

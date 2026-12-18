@@ -5,6 +5,7 @@
 function automaticRoleIds(cfg, except) {
     const groups = {
         autorole: [cfg.autorole],
+        serverTag: [cfg.serverTag?.roleId],
         birthday: [cfg.birthday?.roleId, ...Object.values(cfg.birthdayDeliveries || {}).map(entry => entry?.roleId)],
         boosts: [cfg.boosts?.roleId, ...Object.values(cfg.boostMembers || {}).map(entry => entry?.roleId)],
         verification: [cfg.verification?.roleId, cfg.verification?.removeRoleId],

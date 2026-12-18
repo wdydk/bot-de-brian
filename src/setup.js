@@ -14,6 +14,7 @@ const { sections: communitySections } = require('./community-setup');
 const { state:tsbState } = require('./competitive');
 const { embedSections, installEmbedDesign } = require('./embed-setup');
 const { PREFIX_INPUT, prefixModal, savePrefix } = require('./setup-prefix');
+const { installServerTagSetup, opensTagModal } = require('./server-tag-setup');
 
 const sections = [
     { value: 'designs', label: 'Diseños de embeds', description: 'Estilos y vistas previas para mensajes del servidor' },
@@ -24,6 +25,7 @@ const sections = [
     ...communitySections,
     {value:'tsb',label:'TSB Competitive',description:'Fases, árbitros, clasificación y combates'},
     { value: 'autorole', label: 'Autorrol de bienvenida', description: 'Entrega un rol automáticamente al entrar' },
+    { value: 'tag', label: 'Etiqueta de servidor', description: 'Asigna o retira un rol según la etiqueta visible en el perfil' },
     {value:'staffpolicy',label:'Jerarquía de Staff',description:'Staff, Mod, Admin, avisos y protección'},
     {value:'serverpro',label:'Server Pro',description:'Copias, auditoría, historial y diagnóstico'},
     { value: 'assistant', label: 'Asistente', description: 'Activa la IA y revisa las fichas del servidor' }
@@ -85,6 +87,9 @@ function setupOverview(cfg, designated) {
         toggleLine('Asistente', cfg.ai, 'habilitado'),
         toggleLine('Antispam', cfg.automod),
         line('Autorrol', cfg.autorole ? 'configurado' : 'sin asignar', cfg.autorole ? 'ready' : 'pending'),
+        cfg.serverTag?.enabled && cfg.serverTag.action === 'ban' && !cfg.bansEnabled
+            ? line('Etiqueta de servidor', 'baneos en pausa', 'pending')
+            : toggleLine('Etiqueta de servidor', cfg.serverTag?.enabled, 'activa', 'desactivada'),
         toggleLine('Niveles', cfg.levels.enabled),
         greetingLine('Bienvenidas', 'welcome'),
         greetingLine('Despedidas', 'goodbye'),
@@ -288,9 +293,10 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
 
 function extraTicketsAvailable(cfg){return Object.keys(cfg.extraTicketPanels||{}).length<25;}
 
-function installSetup({ add, store, getRole, setLogChannel, setAutorole, community, competitive, competitiveTickets, extraTickets, tickets, openGreeting }) {
+function installSetup({ add, store, getRole, setLogChannel, setAutorole, serverTags, community, competitive, competitiveTickets, extraTickets, tickets, openGreeting }) {
     const home = (ctx, notice) => setupPage(ctx, store.guild(ctx.guild.id), 'home', notice);
     const embedDesign = installEmbedDesign({ store, tickets, idFor, button, row });
+    const tagSetup = installServerTagSetup({ store, serverTags, idFor, button, row });
     add('setup', 'Abre el panel privado de configuración del servidor', '>setup',
         { adminOnly: true, private: true, category: 'Configuración' }, async ctx => {
             if (ctx.isSlash) return ctx.reply(home(ctx));
@@ -307,14 +313,15 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
             return true;
         }
         const opensPrefix = action === 'prefix' && i.isButton();
+        const opensModal = opensPrefix || opensTagModal(action, i);
         if (action === 'open') await i.deferReply({ flags: MessageFlags.Ephemeral });
-        else if (!opensPrefix) await i.deferUpdate();
+        else if (!opensModal) await i.deferUpdate();
         const member = await i.guild.members.fetch({ user: userId, force: true });
         const cfg = store.guild(guildId);
         const authorized = isAdmin(member, i.guild);
         if (!authorized || action === 'close') {
             const content = authorized ? 'Panel cerrado.' : 'Solo el dueño o alguien con el permiso Administrador de Discord puede usar este panel.';
-            if (opensPrefix) await i.reply({ content, flags: MessageFlags.Ephemeral });
+            if (opensModal) await i.reply({ content, flags: MessageFlags.Ephemeral });
             else await i.editReply({ content, embeds: [], components: [] });
             return true;
         }
@@ -330,6 +337,10 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
         }
         if (opensPrefix) {
             await i.showModal(prefixModal(idFor(ctx, 'save-prefix'), cfg.prefix));
+            return true;
+        }
+        if (page === 'tag' || action.startsWith('tag:')) {
+            await tagSetup(ctx, i, page);
             return true;
         }
         if (action === 'save-prefix' && i.isModalSubmit()) {
@@ -409,6 +420,7 @@ function installSetup({ add, store, getRole, setLogChannel, setAutorole, communi
         if (change && i.isButton()) {
             const { key, page: target } = switches[change[1]];
             store.patchGuild(guildId, { [key]: change[2] === 'on' });
+            if (key === 'bansEnabled' && !cfg.bansEnabled && cfg.serverTag?.action === 'ban') serverTags.forget(guildId);
             if (key === 'ai') void tickets.refreshAI(i.guild).catch(error=>console.warn('[TICKETS · IA]', error.code || error.name));
             page = target;
             notice = 'Ajuste guardado.';
