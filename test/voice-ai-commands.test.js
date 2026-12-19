@@ -11,7 +11,7 @@ const { CREATOR_ID } = require('../src/sensei');
 const { buildBot } = require('../index');
 const { createVoiceCommands, definition, registerPilotCommand } = require('../src/voice-ai/commands');
 const { createVoiceAi, readPilot } = require('../src/voice-ai');
-const { initializeVoiceBudget } = require('../src/voice-ai/budget');
+const { initializeVoiceBudget, openVoiceBudget } = require('../src/voice-ai/budget');
 const { openProbeBudget } = require('./fixtures/voice-ai-legacy-budget');
 const { createVoiceOwnership } = require('../src/voice-ai/ownership');
 const { createVoicePolicy } = require('../src/voice-ai/policy');
@@ -134,6 +134,36 @@ test('Discord slash routing is private, leaves the global menu intact and reads 
     assert.equal(allowed[0].flags, MessageFlags.Ephemeral);
     assert.match(allowed[1].content, /\$20.*\n.*Reservado \$0.10/);
     assert.match(allowed[1].content, /Pruebas acumuladas · \$1.00/);
+});
+
+test('join checks the local limit before connecting and only the creator sees budget details', async t => {
+    const dir = tmp(t);
+    initializeVoiceBudget(dir);
+    const budget = openVoiceBudget(dir, { getGuildLimitUsd: id => id === guildId ? 0.10 : 20 });
+    t.after(() => budget.close());
+    budget.forParticipant(guildId, CREATOR_ID).reserve('echo');
+    const events = [];
+    const sessions = { status: () => null, join: async () => ({ phase: 'armed', channelId }) };
+    const policy = { isEmergency: () => false, getPolicy: () => ({ mode: 'public' }),
+        channelAllowed: () => true, canParticipate: () => true };
+    const { handle } = createVoiceCommands({ store: new Store(dir), policy, sessions, budget, log: event => events.push(event) });
+    const creator = interaction('join');
+    await assert.rejects(handle(creator.request), { code: 'VOICE_BUDGET_GUILD', message: /este servidor.*\$0\.10.*\/voice usage/ });
+    assert.equal(creator.replies[0].flags, MessageFlags.Ephemeral);
+    assert.deepEqual(events, [{ phase: 'JOIN', code: 'VOICE_BUDGET_GUILD' }]);
+    await assert.rejects(handle(interaction('join', { user: '200000000000000001' }).request), error => {
+        assert.match(error.message, /presupuesto/);
+        assert.doesNotMatch(error.message, /servidor|\$|usage/);
+        return true;
+    });
+    const usage = interaction('usage');
+    await handle(usage.request);
+    assert.match(usage.replies[1].content, /este servidor.*\$0\.10/);
+    assert.doesNotMatch(usage.replies[1].content, /\/voice usage/);
+    const other = interaction('join', { guild: otherGuildId });
+    await handle(other.request);
+    assert.match(other.replies[1].content, /Activar Timmy/);
+    assert.equal(budget.totals().heldUsd, 0.10);
 });
 
 test('settings are persistent and the only authorized join and leave route through the voice session manager', async t => {

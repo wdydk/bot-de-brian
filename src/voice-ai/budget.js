@@ -11,6 +11,7 @@ const NANO_USD = 1_000_000_000;
 const MONTHLY_LIMIT = 20 * NANO_USD;
 const TEST_LIMIT = NANO_USD;
 const RESERVATION = NANO_USD / 10;
+const RESERVATION_USD = RESERVATION / NANO_USD;
 const TEST_ATTEMPTS = 'attempts';
 const MONTHLY_ATTEMPTS = 'voice_monthly_attempts';
 const ALL_ATTEMPTS = 'voice_all_attempts';
@@ -173,6 +174,18 @@ function currency(row, limit) {
     return { ...amounts(row), availableUsd: available / NANO_USD };
 }
 
+// The snapshot already includes outstanding reservations. Report global limits
+// first so a server setting isn't blamed for a block it cannot resolve.
+function budgetBlock(totals) {
+    if (!Number.isFinite(totals?.availableUsd) || totals.availableUsd < 0) return 'VOICE_LEDGER_UNAVAILABLE';
+    if (totals.availableUsd >= RESERVATION_USD) return null;
+    const insufficient = balance => Number.isFinite(balance) && balance >= 0 && balance < RESERVATION_USD;
+    if (insufficient(totals.testing?.availableUsd)) return 'VOICE_BUDGET_TRIAL';
+    if (insufficient(totals.monthly?.availableUsd)) return 'VOICE_BUDGET_MONTHLY';
+    if (insufficient(totals.guild?.availableUsd)) return 'VOICE_BUDGET_GUILD';
+    return 'VOICE_DIALOGUE_BUDGET_LIMIT';
+}
+
 function validateScope(scope, requireUser = false) {
     if (scope === undefined && !requireUser) return;
     const { guildId, userId } = scope ?? {};
@@ -294,4 +307,4 @@ function openVoiceBudget(directory, { testing = true, now = () => new Date(),
     }
 }
 
-module.exports = { MODEL, VOICES, RESERVATION_USD: RESERVATION / NANO_USD, initializeVoiceBudget, initializeVoiceBudgetOnce, openVoiceBudget };
+module.exports = { MODEL, VOICES, RESERVATION_USD, budgetBlock, initializeVoiceBudget, initializeVoiceBudgetOnce, openVoiceBudget };

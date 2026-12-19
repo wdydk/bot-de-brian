@@ -3,6 +3,8 @@
 const { ApplicationCommandOptionType: Option, MessageFlags } = require('discord.js');
 const { UserError } = require('../core');
 const { CREATOR_ID } = require('../sensei');
+const { budgetBlock } = require('./budget');
+const { checkBudget, budgetMessage } = require('./diagnostics');
 
 const DEFAULTS = Object.freeze({ voice: 'echo', locale: 'auto', idleSeconds: 60 });
 const LOCALES = Object.freeze({ auto: 'Automático', es: 'Español', en: 'Inglés' });
@@ -59,6 +61,8 @@ function usageText(totals) {
     const lines = [line(`Mes UTC ${totals.month}`, totals.monthly, totals.monthlyLimitUsd)];
     if (totals.guild) lines.push(line('Servidor', totals.guild, totals.guild.monthlyLimitUsd));
     if (totals.testing) lines.push(line('Pruebas acumuladas', totals.testing, totals.testLimitUsd));
+    const blocked = budgetBlock(totals);
+    if (blocked) lines.push(budgetMessage(blocked, true, false));
     return lines.join('\n\n');
 }
 
@@ -74,7 +78,7 @@ function joinError(code, message) {
     return Object.assign(new UserError(message), { code });
 }
 
-function createVoiceCommands({ policy, store, sessions, budget, ownership, wakeAvailable }) {
+function createVoiceCommands({ policy, store, sessions, budget, ownership, wakeAvailable, log = () => {} }) {
     async function handle(interaction) {
         const guild = interaction.guild;
         const userId = interaction.user?.id;
@@ -111,6 +115,13 @@ function createVoiceCommands({ policy, store, sessions, budget, ownership, wakeA
                 ? `Discord te muestra en <#${channelId}>. Para usar Voice AI, entra a un canal de voz autorizado o guarda ese canal en Timmy Voice Control.`
                 : 'Tu canal actual no está habilitado para Timmy Voice AI.');
             if (!policy.canParticipate(guild, userId, channelId)) throw joinError('VOICE_ACCESS_DENIED', 'Tu cuenta no tiene acceso a Voice AI en este canal.');
+            if (budget && !sessions.status(guild.id)) {
+                const blocked = checkBudget(budget, { guildId: guild.id });
+                if (blocked) {
+                    log({ phase: 'JOIN', code: blocked });
+                    throw joinError(blocked, budgetMessage(blocked, creator));
+                }
+            }
             const settings = { ...settingsFrom(store.guild(guild.id).voiceAi), wake: access.wake && wakeAvailable };
             const session = await sessions.join({ guild, channelId, userId, settings });
             return reply(`${statusText(session)} Si aún no participas, pulsa **Activar Timmy** una vez en el chat del canal. Habla cuando recibas la confirmación privada.`);
@@ -120,7 +131,12 @@ function createVoiceCommands({ policy, store, sessions, budget, ownership, wakeA
         if (action === 'settings') return reply(settingsText(settingsFrom(store.guild(guild.id).voiceAi), policy.getPolicy(guild.id), wakeAvailable));
         if (action === 'usage') {
             if (!budget) throw new UserError('El registro de consumo de voz no está disponible.');
-            const totals = budget.totals({ guildId: guild.id, userId: creator ? undefined : userId });
+            let totals;
+            try { totals = budget.totals({ guildId: guild.id, userId: creator ? undefined : userId }); }
+            catch {
+                log({ phase: 'USAGE', code: 'VOICE_LEDGER_UNAVAILABLE' });
+                throw new UserError('El registro de consumo de voz no está disponible.');
+            }
             return reply(creator ? usageText(totals) : `**Tu consumo · ${totals.month} UTC**\n${amounts(totals.user)}`);
         }
         throw new UserError('Este subcomando de voz no está disponible.');

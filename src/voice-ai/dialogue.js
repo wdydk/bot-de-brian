@@ -3,6 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const WebSocket = require('ws');
 const { MODEL, VOICES, RESERVATION_USD } = require('./budget');
+const { checkBudget } = require('./diagnostics');
 const { DETECTIVE_PERSONALITY } = require('../timmy-personality');
 
 const PCM_RATE = 24_000;
@@ -103,8 +104,11 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
         throw new Error('VOICE_DIALOGUE_INVALID_IDLE_TIMEOUT');
     }
     if (signal?.aborted) throw new Error('VOICE_DIALOGUE_ABORTED');
-    const availableUsd = ledger.totals().availableUsd;
-    if (!Number.isFinite(availableUsd) || availableUsd < RESERVATION_USD) throw new Error('VOICE_DIALOGUE_BUDGET_LIMIT');
+    const blocked = checkBudget(ledger);
+    if (blocked) {
+        const message = blocked === 'VOICE_LEDGER_UNAVAILABLE' ? blocked : 'VOICE_DIALOGUE_BUDGET_LIMIT';
+        throw Object.assign(new Error(message), { code: blocked });
+    }
 
     return new Promise((resolve, reject) => {
         let socket;
@@ -146,7 +150,7 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
             socket?.terminate();
             const result = { code };
             if (ready) report('closed', result);
-            else reject(new Error(code));
+            else reject(Object.assign(new Error(code), { code }));
         }
 
         const abort = () => close('VOICE_DIALOGUE_ABORTED');

@@ -10,6 +10,7 @@ const OpusScript = require('opusscript');
 const { CREATOR_ID } = require('../src/sensei');
 const { createVoiceOwnership } = require('../src/voice-ai/ownership');
 const { createVoiceSessions } = require('../src/voice-ai/session');
+const { openDialogue } = require('../src/voice-ai/dialogue');
 const { createVoicePolicy } = require('../src/voice-ai/policy');
 
 const GUILD_ID = '100000000000000001';
@@ -143,6 +144,7 @@ function fixture(t, options = {}) {
             if (entry.phase === 'CLOSED') audit.emit('closed', entry.code);
         }, ...options, async connectDialogue(params) {
             engine = params;
+            if (options.connectDialogue) return options.connectDialogue(params);
             const inputs = [];
             const context = { params, inputs, discards: 0, clearing: false };
             engines.push(context);
@@ -382,6 +384,75 @@ test('a stale voice session does not send a leave or destroy a successor adapter
 
 const rolePolicy = { mode: 'roles', roles: [ROLE_ID], channels: [ROOM_ID], limitUsd: 20, wake: false };
 
+test('a trial balance exhausted after join explains activation privately and never opens audio', async t => {
+    let sockets = 0;
+    const state = fixture(t, { config: rolePolicy, connectDialogue: params => openDialogue({
+        ...params, ledger: { totals: () => ({ availableUsd: 0.04, testing: { availableUsd: 0.04 } }) },
+        createSocket: () => { sockets++; throw new Error('unexpected'); }
+    }) });
+    addParticipant(state, CREATOR_ID, [ROLE_ID]);
+    addParticipant(state, OTHER_ID, [ROLE_ID]);
+    await state.join();
+    const creator = await state.click(CREATOR_ID);
+    assert.match(creator[1], /pruebas.*\$0\.10.*\/voice usage/);
+    const participant = await state.click(OTHER_ID);
+    assert.match(participant[1], /presupuesto/);
+    assert.doesNotMatch(participant[1], /pruebas|\$|usage/);
+    assert.doesNotMatch(state.notices.at(-1).content, /presupuesto|\$|usage/);
+    assert.deepEqual(state.events.filter(e => e.phase === 'PARTICIPANT').map(e => e.code), ['VOICE_BUDGET_TRIAL', 'VOICE_BUDGET_TRIAL']);
+    assert.equal(sockets, 0);
+    assert.deepEqual(state.receivedBy, []);
+    assert.equal(state.sessions.status(GUILD_ID).phase, 'armed');
+});
+
+test('unknown activation errors stay private and another participant keeps their conversation', async t => {
+    const state = fixture(t, { config: rolePolicy, connectDialogue(params) {
+        if (!params.participant.isCreator) throw Object.assign(new Error('sensitive details'), { code: 'PRIVATE_ID' });
+        return { close() {} };
+    } });
+    addParticipant(state, CREATOR_ID, [ROLE_ID]);
+    addParticipant(state, OTHER_ID, [ROLE_ID]);
+    await state.join();
+    await state.click(CREATOR_ID);
+    const replies = await state.click(OTHER_ID);
+    assert.match(replies[1], /\/voice status/);
+    assert.equal(state.events.at(-1).code, 'ACTIVATION_FAILED');
+    assert.doesNotMatch(JSON.stringify([replies, state.events, state.notices]), /sensitive details|PRIVATE_ID/);
+    assert.deepEqual(state.receivedBy, [CREATOR_ID]);
+    assert.deepEqual(state.sessions.list()[0].participants, [CREATOR_ID]);
+});
+
+test('wake activation reports OpenAI throttling privately and stops the local receiver', async t => {
+    let wake;
+    const state = fixture(t, { config: { ...rolePolicy, wake: true }, wakeConfig: { model: '/isolated-model' },
+        startWake(_options, onWake) { wake = onWake; return { close() {} }; },
+        connectDialogue() { throw Object.assign(new Error('private provider text'), { code: 'VOICE_DIALOGUE_HTTP_429' }); }
+    });
+    addParticipant(state, CREATOR_ID, [ROLE_ID]);
+    await state.join();
+    const replies = await state.click(CREATOR_ID, 1);
+    wake();
+    await flush();
+    assert.match(replies[1], /OpenAI limitó/);
+    assert.equal(state.events.at(-1).code, 'VOICE_DIALOGUE_HTTP_429');
+    assert.doesNotMatch(JSON.stringify([replies, state.events]), /private provider text/);
+    assert.equal(state.receiver.destroyed, true);
+});
+
+test('a late connection rejection after withdrawal does not send a second failure', async t => {
+    let fail;
+    const state = fixture(t, { config: rolePolicy, connectDialogue: () => new Promise((_resolve, reject) => { fail = reject; }) });
+    addParticipant(state, CREATOR_ID, [ROLE_ID]);
+    await state.join();
+    const activation = await state.click(CREATOR_ID);
+    await state.click(CREATOR_ID, 1);
+    fail(new Error('VOICE_DIALOGUE_DISCONNECTED'));
+    await flush();
+    assert.deepEqual(activation, ['deferred']);
+    assert.equal(state.events.at(-1).code, 'CONSENT_WITHDRAWN');
+    assert.deepEqual(state.receivedBy, []);
+});
+
 test('unconfirmed noise releases a shared turn, late events cannot take another listener’s turn', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const state = fixture(t, { config: rolePolicy, publicRoom: true });
@@ -546,7 +617,8 @@ test('emergency switch revokes every participant and closes the room before furt
     state.sessions.onPolicyChanged();
     assert.equal(state.engines.every(engine => engine.params.signal.aborted), true);
     assert.equal(state.receivers.get(OTHER_ID).destroyed, true);
-    assert.deepEqual(await closed, ['ROOM_CHANGED']);
+    assert.deepEqual(await closed, ['VOICE_GLOBAL_PAUSE']);
+    assert.match(state.notices.at(-1).content, /pausa global/);
     assert.deepEqual(state.sessions.list(), []);
 });
 
@@ -576,4 +648,65 @@ test('rooms in different servers have independent turns and consent and retain t
     assert.equal(primaryEngine.params.signal.aborted, true);
     assert.equal(secondaryEngine.params.signal.aborted, false);
     assert.deepEqual(state.sessions.list().map(room => room.guildId), [secondary.guild.id, third.guild.id]);
+});
+
+for (const [change, code, message] of [
+    [{ channelId: null }, 'VOICE_DISCONNECTED', /conexión de voz/],
+    [{ channelId: '200000000000000002' }, 'VOICE_BOT_MOVED', /otro canal/],
+    [{ serverMute: true }, 'VOICE_BOT_MUTED', /silenció/],
+    [{ serverDeaf: true, serverMute: true }, 'VOICE_BOT_DEAFENED', /ensordeció/]
+]) {
+    test('bot voice state immediately stops capture and explains ' + code, async t => {
+        const state = fixture(t, { config: rolePolicy });
+        addParticipant(state, CREATOR_ID, [ROLE_ID]);
+        await state.join();
+        await state.click(CREATOR_ID);
+        const states = state.guild.voiceStates.cache;
+        const old = states.get(BOT_ID);
+        const next = { ...old, ...change };
+        if (next.channelId) states.set(BOT_ID, next);
+        else states.delete(BOT_ID);
+        const closed = once(state.audit, 'closed');
+        state.ownership.observeBotVoiceState(old, next);
+        state.sessions.onVoiceStateUpdate(old, next);
+        assert.equal(state.engine.signal.aborted, true);
+        assert.deepEqual(await closed, [code]);
+        assert.match(state.notices.at(-1).content, message);
+        assert.doesNotMatch(state.notices.at(-1).content, /autorizada|\d{17,20}/);
+    });
+}
+
+test('channel renames preserve consent and a real permission loss closes with a Discord notice', async t => {
+    const state = fixture(t, { config: rolePolicy });
+    addParticipant(state, CREATOR_ID, [ROLE_ID]);
+    await state.join();
+    await state.click(CREATOR_ID);
+    const room = state.guild.channels.cache.get(ROOM_ID);
+    const renamed = { ...room, name: 'Private channel name' };
+    state.sessions.onChannelChanged({ ...room, id: '200000000000000002' }, null);
+    state.sessions.onChannelChanged(room, renamed);
+    assert.equal(state.sessions.status(GUILD_ID).phase, 'listening');
+    assert.equal(state.engine.signal.aborted, false);
+    const closed = once(state.audit, 'closed');
+    state.sessions.onChannelChanged(renamed, { ...renamed, permissionsFor: () => ({ has: () => false }) });
+    assert.equal(state.receiver.destroyed, true);
+    assert.deepEqual(await closed, ['VOICE_ROOM_PERMISSIONS']);
+    assert.match(state.notices.at(-1).content, /permisos de Discord/);
+    assert.doesNotMatch(JSON.stringify(state.events), /Private channel name|\d{17,20}/);
+});
+
+test('a removed channel and a revoked channel policy report distinct causes', async t => {
+    for (const deleted of [true, false]) {
+        const state = fixture(t, { config: rolePolicy });
+        addParticipant(state, CREATOR_ID, [ROLE_ID]);
+        await state.join();
+        const closed = once(state.audit, 'closed');
+        if (deleted) state.sessions.onChannelChanged(state.guild.channels.cache.get(ROOM_ID), null);
+        else {
+            state.store.data.guilds[GUILD_ID].voiceAiPolicy = { ...rolePolicy, channels: ['200000000000000002'] };
+            state.sessions.onPolicyChanged(GUILD_ID);
+        }
+        assert.deepEqual(await closed, [deleted ? 'VOICE_ROOM_UNAVAILABLE' : 'VOICE_CHANNEL_REVOKED']);
+        assert.match(state.notices.at(-1).content, deleted ? /disponible/ : /Timmy Voice Control/);
+    }
 });

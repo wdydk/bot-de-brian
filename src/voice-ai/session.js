@@ -9,6 +9,7 @@ const { CREATOR_ID } = require('../sensei');
 const { createParticipationControls, replyPrivate, followUpPrivate } = require('./participation');
 const { createPlayback, downsampleStereo48 } = require('./audio');
 const { openDialogue } = require('./dialogue');
+const { activationFailure } = require('./diagnostics');
 const { startWakeWorker } = require('./wake-worker');
 
 const { VoiceConnectionStatus, EndBehaviorType } = discordVoice;
@@ -120,6 +121,14 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
         if (reason === 'VOICE_DIALOGUE_IDLE' || reason === 'ARM_IDLE') return `${FINISHED} Cerrada por inactividad.`;
         if (reason === 'VOICE_DIALOGUE_BUDGET_LIMIT') return `${FINISHED} Se alcanzó el presupuesto de voz.`;
         if (reason === 'ROOM_CHANGED') return `${FINISHED} La sala dejó de estar autorizada.`;
+        if (reason === 'VOICE_BOT_MOVED') return `${FINISHED} Me movieron a otro canal. Usa \`/voice join\` en el canal autorizado.`;
+        if (reason === 'VOICE_DISCONNECTED') return `${FINISHED} Se perdió la conexión de voz con Discord.`;
+        if (reason === 'VOICE_BOT_MUTED') return `${FINISHED} El servidor me silenció. Pide a un moderador que me permita hablar.`;
+        if (reason === 'VOICE_BOT_DEAFENED') return `${FINISHED} El servidor me ensordeció. Pide a un moderador que me permita escuchar.`;
+        if (reason === 'VOICE_ROOM_PERMISSIONS') return `${FINISHED} Revisa mis permisos de Discord para ver el canal, conectarme, hablar y enviar mensajes.`;
+        if (reason === 'VOICE_ROOM_UNAVAILABLE') return `${FINISHED} El canal de voz o el servidor ya no está disponible.`;
+        if (reason === 'VOICE_GLOBAL_PAUSE') return `${FINISHED} Timmy Voice AI está en pausa global.`;
+        if (reason === 'VOICE_CHANNEL_REVOKED') return `${FINISHED} Este canal ya no está habilitado en Timmy Voice Control.`;
         if (reason === 'ACTIVATION_FAILED') return `${FINISHED} No pude conectar con OpenAI.`;
         return FINISHED;
     }
@@ -178,10 +187,10 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
         worker?.close();
     }
 
-    function dropParticipant(session, participant, reason) {
+    function dropParticipant(session, participant, reason, diagnostic = reason) {
         if (session.participants.get(participant.userId) !== participant) return;
         session.participants.delete(participant.userId);
-        log({ phase: 'PARTICIPANT', code: reason });
+        log({ phase: 'PARTICIPANT', code: diagnostic });
         participant.controller.abort();
         if (participant.output) session.playback.interrupt(participant.output.key);
         releaseTurn(session, participant);
@@ -362,6 +371,14 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
         return true;
     }
 
+    async function reportActivationFailure(session, participant, interaction, error) {
+        // Withdrawal, disconnection or revocation already removed this participant.
+        if (session.participants.get(participant.userId) !== participant) return;
+        const { code, message } = activationFailure(error, participant.userId === CREATOR_ID);
+        dropParticipant(session, participant, 'ACTIVATION_FAILED', code);
+        await followUpPrivate(interaction, message);
+    }
+
     async function consentWake(session, participant, interaction) {
         if (!wakeAllowed(session)) throw issue('VOICE_WAKE_UNAVAILABLE', 'La activación experimental no está disponible en esta sala.');
         if (wakeSlots >= LIMITS.wake) throw issue('VOICE_WAKE_LIMIT', 'El detector local está ocupado. Usa Activar Timmy.');
@@ -371,7 +388,7 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
         participant.wakeWorker = startWake(wakeConfig, () => {
             void activate(session, participant, 'wake')
                 .then(ready => { if (ready) return followUpPrivate(interaction, ACTIVATION_READY); })
-                .catch(() => dropParticipant(session, participant, 'ACTIVATION_FAILED'));
+                .catch(error => reportActivationFailure(session, participant, interaction, error));
         }, event => {
             if (/^WAKE_WORKER_[A-Z_]+$/.test(event?.code ?? '')) dropParticipant(session, participant, 'WAKE_FAILED');
         });
@@ -424,8 +441,7 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
             if (action === 'wake') await consentWake(session, participant, interaction);
             else if (await activate(session, participant, 'button')) await followUpPrivate(interaction, ACTIVATION_READY);
         } catch (error) {
-            dropParticipant(session, participant, 'ACTIVATION_FAILED');
-            await followUpPrivate(interaction, error instanceof UserError ? error.message : 'No pude iniciar la conversación de voz.');
+            await reportActivationFailure(session, participant, interaction, error);
         }
     }
 
@@ -556,9 +572,18 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
         return true;
     }
 
-    function revalidate(session) {
+    function roomCloseReason(room) {
+        if (!policy) return 'ROOM_CHANGED';
+        if (policy.isEmergency()) return 'VOICE_GLOBAL_PAUSE';
+        if (room?.type !== ChannelType.GuildVoice || room.guild.available === false ||
+            room.guild.channels.cache.get(room.id)?.type !== ChannelType.GuildVoice) return 'VOICE_ROOM_UNAVAILABLE';
+        return policy.channelAllowed(room.guild, room.id) ? 'VOICE_ROOM_PERMISSIONS' : 'VOICE_CHANNEL_REVOKED';
+    }
+
+    function revalidate(session, room = session.room) {
         if (session.phase === 'closing') return;
-        if (!roomAllowed(session.room)) return markClosed(session, 'ROOM_CHANGED');
+        if (!roomAllowed(room)) return markClosed(session, roomCloseReason(room));
+        session.room = room;
         for (const userId of session.consentRequests.keys()) {
             if (!eligible(session.guild, userId, session.channelId)) session.consentRequests.delete(userId);
         }
@@ -571,7 +596,10 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
         if (!session || session.phase === 'closing') return;
         const botStateChanged = next.id === client.user.id;
         if (botStateChanged && session.joined && (next.channelId !== session.channelId || next.serverMute || next.serverDeaf)) {
-            markClosed(session, 'ROOM_CHANGED');
+            const reason = next.channelId === null ? 'VOICE_DISCONNECTED'
+                : next.channelId !== session.channelId ? 'VOICE_BOT_MOVED'
+                : next.serverDeaf ? 'VOICE_BOT_DEAFENED' : 'VOICE_BOT_MUTED';
+            markClosed(session, policy ? reason : 'ROOM_CHANGED');
             if (next.channelId === null && old?.channelId === session.channelId) ownership.confirmDiscordExit(session.lease);
             return;
         }
@@ -604,9 +632,7 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
     function onChannelChanged(old, next) {
         const session = sessions.get(old.guildId ?? old.guild?.id);
         if (!session || session.channelId !== old.id) return;
-        if (!roomAllowed(next)) return markClosed(session, 'ROOM_CHANGED');
-        session.room = next;
-        revalidate(session);
+        revalidate(session, next ?? null);
     }
 
     function onGuildDelete(guild) {

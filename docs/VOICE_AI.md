@@ -45,6 +45,10 @@ El bot procesa el audio en memoria. El registro persistente contiene ajustes, ID
 
 ## Operación y validación
 
+Al arrancar, `VOICE_BUDGET_READY` indica que el saldo global cubre la reserva de otro turno. Antes de entrar a un canal nuevo y al activar la voz, Timmy también comprueba el saldo del servidor. Los códigos `VOICE_BUDGET_TRIAL`, `VOICE_BUDGET_MONTHLY` y `VOICE_BUDGET_GUILD` identifican el límite que impide continuar. El creador puede revisar el desglose en `/voice usage`. El importe reservado incluye turnos pendientes de confirmación y se descuenta del saldo disponible.
+
+Si **Activar Timmy** falla, el aviso privado distingue problemas de presupuesto, acceso a OpenAI y conexión. Los avisos de cierre de sala distinguen cambios de canal, permisos de Discord, pausa global e inactividad. Los diagnósticos de activación solo registran códigos conocidos y omiten el texto del proveedor.
+
 `VOICE_AI_ENABLED=true` habilita el motor de voz de la instancia. El creador elige el modo y los canales para cada servidor en `/creator/voice` mediante el OAuth de Discord. Timmy registra `/voice` en los servidores habilitados. El motor reutiliza `OPENAI_API_KEY` y exige el volumen persistente de Railway o el directorio local configurado en `VOICE_AI_LEDGER_DIR`.
 
 `VOICE_AI_TESTING=true` aplica el límite inicial acumulado de 1 USD. En modo mensual, `VOICE_AI_TESTING=false` aplica el límite global de 20 USD al mes y el límite configurado por servidor. El piloto y el bot principal tienen registros separados.
