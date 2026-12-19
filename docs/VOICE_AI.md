@@ -19,6 +19,8 @@ Los IDs de roles y canales se validan contra el servidor seleccionado. El modo p
 
 ## Sesiones, consentimiento e interrupciones
 
+Al empezar a hablar o interrumpir una respuesta, Timmy busca al menos 120 ms de señal en una ventana de 200 ms. Conserva el inicio en memoria para incluir la primera sílaba. Descarta los picos aislados antes de enviar audio o reservar presupuesto. Tras la última señal espera un segundo de silencio antes de solicitar la respuesta. Si sigues hablando durante esa pausa, el reloj vuelve a empezar. Si detecta un sonido justo al cumplirse el segundo, dedica hasta 200 ms a comprobar si estás retomando la frase. El tiempo que tarda OpenAI en generar la voz se suma a esa espera.
+
 `/voice join` conecta al canal en el que está el solicitante si su acceso es válido, publica el aviso y presenta **Activar Timmy**. Cada usuario elegible acepta por separado. Sin aceptación, Timmy permanece sin suscripción a esa pista. El participante puede retirar el consentimiento con el botón o `/voice leave`. El creador puede cerrar toda la sesión. Si se habilita «Oye, Timmy», otro botón permite aceptar el detector local. En ese modo, el audio se envía a OpenAI a partir de la detección, con una comprobación de permisos previa.
 
 El aviso muestra cuándo hay escucha o detección local y a quién corresponde el turno. Informa que las respuestas de Timmy se escuchan en el canal, incluidos quienes asisten sin participar. La autorización se revalida al iniciar, cuando llega audio y cuando cambian el rol, la pertenencia al servidor, la sala o la política. Si se revoca el acceso, se elimina la suscripción, se cierra el contexto de ese participante y se descarta su salida en cola.

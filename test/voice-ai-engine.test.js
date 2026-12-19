@@ -7,7 +7,7 @@ const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
 const { MODEL, initializeVoiceBudget, openVoiceBudget } = require('../src/voice-ai/budget');
-const { DEFAULT_VOICE, openDialogue } = require('../src/voice-ai/dialogue');
+const { DEFAULT_VOICE, END_OF_SPEECH_MS, openDialogue, openLegacyDialogue } = require('../src/voice-ai/dialogue');
 const { DETECTIVE_PERSONALITY } = require('../src/timmy-personality');
 
 const PCM = Buffer.alloc(960, 32);
@@ -39,13 +39,13 @@ class Peer extends EventEmitter {
     }
 }
 
-function harness(t, { testing = false } = {}) {
+function harness(t, { testing = false, engine = openDialogue } = {}) {
     const directory = mkdtempSync(join(tmpdir(), 'timmy-voice-engine-'));
     initializeVoiceBudget(directory);
     const ledger = openVoiceBudget(directory, { testing });
     const state = { ledger, events: [], audio: [], peer: null, dialogue: null };
     const open = async options => {
-        state.dialogue = await openDialogue({ key: 'test-credential', ledger,
+        state.dialogue = await engine({ key: 'test-credential', ledger,
             onEvent: event => state.events.push(event), onAudio: frame => state.audio.push(frame),
             createSocket: () => { state.peer = new Peer(); return state.peer; }, ...options });
         return state.dialogue;
@@ -194,6 +194,73 @@ test('extended playback can finish before inactivity and an incomplete reply lea
     assert.equal(state.events.at(-1).code, 'VOICE_DIALOGUE_IDLE');
 });
 
+test('pilot waits for a full second of silence and pads a single turn in bounded PCM chunks', async t => {
+    const { state, open } = harness(t);
+    const dialogue = await open();
+    const vad = state.peer.matching('session.update')[0].session.audio.input.turn_detection;
+    assert.equal(END_OF_SPEECH_MS, 1_000);
+    assert.equal(vad.type, 'server_vad');
+    assert.equal(vad.silence_duration_ms, END_OF_SPEECH_MS);
+    assert.equal(vad.threshold, 0.6);
+    assert.equal(dialogue.endUtterance(), false);
+    assert.equal(state.ledger.totals().heldUsd, 0);
+    assert.equal(dialogue.append(PCM), true);
+    state.peer.emitEvent('input_audio_buffer.speech_started', { item_id: 'user-1' });
+    assert.equal(dialogue.endUtterance(), true);
+    assert.equal(dialogue.endUtterance(), false);
+    const padding = state.peer.matching('input_audio_buffer.append').slice(1).map(frame => Buffer.from(frame.audio, 'base64'));
+    assert.ok(padding.every(chunk => chunk.length > 0 && chunk.length <= 250 * 48));
+    assert.deepEqual(Buffer.concat(padding), Buffer.alloc(1_100 * 48));
+    assert.equal(state.ledger.totals().heldUsd, 0.1);
+    assert.equal(state.peer.matching('response.create').length, 0);
+    commit(state.peer, 1);
+    assert.equal(state.peer.matching('response.create').length, 1);
+    complete(state, 1);
+    assert.equal(state.ledger.totals().heldUsd, 0);
+});
+
+test('legacy dialogue keeps its original voice activity detection settings', async t => {
+    const { state, open } = harness(t, { engine: openLegacyDialogue });
+    await open({ voice: DEFAULT_VOICE });
+    const vad = state.peer.matching('session.update')[0].session.audio.input.turn_detection;
+    assert.equal(vad.silence_duration_ms, 350);
+    assert.equal(vad.threshold, 0.5);
+});
+
+test('early VAD commits remain queued until local input ends, with one reservation per turn', async t => {
+    const { state, open } = harness(t);
+    let speaking = true;
+    const dialogue = await open({ inputActive: () => speaking });
+    for (const turn of [1, 2]) {
+        assert.equal(dialogue.append(PCM), true);
+        state.peer.emitEvent('input_audio_buffer.speech_started', { item_id: `user-${turn}` });
+        commit(state.peer, turn);
+    }
+    assert.equal(state.peer.matching('response.create').length, 0);
+    assert.equal(state.ledger.totals().heldUsd, 0.2);
+    speaking = false;
+    dialogue.endUtterance();
+    dialogue.endUtterance();
+    assert.equal(state.peer.matching('input_audio_buffer.append').length, 2);
+    assert.equal(state.peer.matching('response.create').length, 1);
+    state.peer.emitEvent('response.created', { response: { id: 'response-1' } });
+    state.peer.emitEvent('response.output_audio.delta', { response_id: 'response-1', item_id: 'audio-1',
+        content_index: 0, delta: PCM.toString('base64') });
+    state.peer.emitEvent('response.done', { response: { id: 'response-1', status: 'completed', usage: USAGE } });
+    assert.equal(dialogue.responsePending, true);
+    assert.equal(state.peer.matching('response.create').length, 1);
+    assert.equal(state.ledger.totals().heldUsd, 0.1);
+    speaking = true;
+    dialogue.playbackComplete({ itemId: 'audio-1', responseId: 'response-1' });
+    assert.equal(state.peer.matching('response.create').length, 1);
+    speaking = false;
+    dialogue.endUtterance();
+    assert.equal(state.peer.matching('response.create').length, 2);
+    complete(state, 2);
+    assert.equal(dialogue.responsePending, false);
+    assert.equal(state.ledger.totals().heldUsd, 0);
+});
+
 test('a long pilot utterance preserves its reservation and lets the next turn continue', async t => {
     const { state, open } = harness(t);
     await open();
@@ -206,7 +273,7 @@ test('a long pilot utterance preserves its reservation and lets the next turn co
     assert.equal(state.events.at(-1).type, 'input_capped');
     const uploaded = state.peer.matching('input_audio_buffer.append');
     const uploadedBytes = uploaded.reduce((total, frame) => total + Buffer.from(frame.audio, 'base64').length, 0);
-    assert.equal(uploadedBytes, (30_000 + 440) * 48);
+    assert.equal(uploadedBytes, (30_000 + 1_100) * 48);
     commit(state.peer, 1);
     assert.equal(state.dialogue.append(chunk), false);
     assert.equal(state.peer.matching('response.create').length, 0);
