@@ -6,6 +6,7 @@ const { initializeVoiceBudgetOnce, openVoiceBudget } = require('./budget');
 const { createVoiceSessions } = require('./session');
 const { createVoiceCommands, definition, registerPilotCommand } = require('./commands');
 const { createVoicePolicy, requireCreator } = require('./policy');
+const { checkBudget } = require('./diagnostics');
 
 const LAB_PROJECT_ID = 'ef724dec-f708-42cd-bfb2-e130b9057705';
 
@@ -54,8 +55,11 @@ function createVoiceAi({ client, store, env = process.env, guildAllowed = () => 
     const ownership = pilot && budget && key ? createVoiceOwnership() : null;
     const sessions = ownership ? createVoiceSessions({ client, ownership, ledger: budget, key,
         trial: pilot.testing, wakeConfig: pilot.wakeConfig, policy, log: voiceLog }) : null;
-    if (sessions) console.info('[VOICE AI] VOICE_READY', pilot.testing ? 'trial' : 'monthly');
-    const commands = createVoiceCommands({ policy, store, sessions, budget, ownership, wakeAvailable: Boolean(pilot?.wakeConfig) });
+    if (sessions) {
+        console.info('[VOICE AI] VOICE_READY', pilot.testing ? 'trial' : 'monthly');
+        voiceLog({ phase: 'BUDGET', code: checkBudget(budget) || 'VOICE_BUDGET_READY' });
+    }
+    const commands = createVoiceCommands({ policy, store, sessions, budget, ownership, log: voiceLog, wakeAvailable: Boolean(pilot?.wakeConfig) });
 
     const offersCommand = id => Boolean(sessions) && guildAllowed(id) && policy.getPolicy(id).mode !== 'disabled';
     async function registerGuild(id, syncedGuild) {

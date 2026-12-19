@@ -81,6 +81,27 @@ function speak(state, number) {
     complete(state, number);
 }
 
+test('a failed ledger read blocks the socket and only exposes the diagnostic code', async t => {
+    const { open, state } = harness(t);
+    await assert.rejects(open({ ledger: { totals() { throw new Error('private path'); } } }),
+        { code: 'VOICE_LEDGER_UNAVAILABLE', message: 'VOICE_LEDGER_UNAVAILABLE' });
+    assert.equal(state.peer, null);
+});
+
+test('HTTP handshake failures preserve only recognized status codes', async t => {
+    const { open } = harness(t);
+    for (const statusCode of [401, 403, 404, 429, 500]) {
+        const socket = new EventEmitter();
+        let terminated = false;
+        socket.terminate = () => { terminated = true; };
+        await assert.rejects(open({ createSocket() {
+            queueMicrotask(() => socket.emit('unexpected-response', null, { statusCode, resume() {} }));
+            return socket;
+        } }), { code: statusCode === 500 ? 'VOICE_DIALOGUE_WEBSOCKET' : 'VOICE_DIALOGUE_HTTP_' + statusCode });
+        assert.equal(terminated, true);
+    }
+});
+
 test('pilot initializes Echo with its sensei, Spanish fallback and session context', async t => {
     const { state, open } = harness(t);
     await open();

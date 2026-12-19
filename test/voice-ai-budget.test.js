@@ -5,7 +5,7 @@ const { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
-const { initializeVoiceBudget, initializeVoiceBudgetOnce, openVoiceBudget } = require('../src/voice-ai/budget');
+const { RESERVATION_USD, budgetBlock, initializeVoiceBudget, initializeVoiceBudgetOnce, openVoiceBudget } = require('../src/voice-ai/budget');
 const { openProbeBudget } = require('./fixtures/voice-ai-legacy-budget');
 
 const FILE = 'realtime-probe-usage.sqlite';
@@ -22,6 +22,24 @@ function directory(t) {
     t.after(() => rmSync(path, { recursive: true, force: true }));
     return path;
 }
+
+test('budget diagnosis accepts the exact reserve and distinguishes missing data from a low balance', () => {
+    for (const invalid of [undefined, null, {}, { availableUsd: NaN }, { availableUsd: Infinity },
+        { availableUsd: -0.01 }, { availableUsd: '0.10' }, { availableUsd: null }]) {
+        assert.equal(budgetBlock(invalid), 'VOICE_LEDGER_UNAVAILABLE');
+    }
+    assert.equal(budgetBlock({ availableUsd: RESERVATION_USD }), null);
+    assert.equal(budgetBlock({ availableUsd: 0.099999999 }), 'VOICE_DIALOGUE_BUDGET_LIMIT');
+    assert.equal(budgetBlock({ availableUsd: 0, testing: null, guild: { availableUsd: null } }), 'VOICE_DIALOGUE_BUDGET_LIMIT');
+});
+
+test('simultaneous limits report trial, then monthly, then guild', () => {
+    const low = Object.freeze({ availableUsd: 0.08 });
+    const totals = Object.freeze({ ...low, testing: low, monthly: low, guild: low });
+    assert.equal(budgetBlock(totals), 'VOICE_BUDGET_TRIAL');
+    assert.equal(budgetBlock({ ...totals, testing: null }), 'VOICE_BUDGET_MONTHLY');
+    assert.equal(budgetBlock({ ...totals, testing: null, monthly: { availableUsd: 20 } }), 'VOICE_BUDGET_GUILD');
+});
 
 test('requires a persistent existing ledger and never replaces one during initialization', t => {
     const path = directory(t);
@@ -86,7 +104,9 @@ test('stage two and the legacy spike share the $1 cumulative cap across restarts
     try {
         assert.equal(ledger.totals().estimatedUsd, ESTIMATE);
         assert.equal(ledger.totals().heldUsd, 0.8);
+        assert.equal(budgetBlock(ledger.totals()), null);
         ledger.reserve('echo');
+        assert.equal(budgetBlock(ledger.totals()), 'VOICE_BUDGET_TRIAL');
         assert.throws(() => ledger.reserve('echo'), { message: 'VOICE_BUDGET_LIMIT' });
         assert.throws(() => legacy.reserve('echo'), { message: 'VOICE_PROBE_BUDGET_LIMIT' });
     } finally {
@@ -97,6 +117,7 @@ test('stage two and the legacy spike share the $1 cumulative cap across restarts
     try {
         assert.equal(restarted.totals().estimatedUsd, ESTIMATE);
         assert.equal(restarted.totals().heldUsd, 0.9);
+        assert.equal(budgetBlock(restarted.totals()), 'VOICE_BUDGET_TRIAL');
         assert.throws(() => restarted.reserve('echo'), { message: 'VOICE_BUDGET_LIMIT' });
     } finally { restarted.close(); }
 });
@@ -131,7 +152,9 @@ test('an overlapping legacy probe cannot exceed the common $20 monthly gate', t 
     const second = openVoiceBudget(path, { testing: false });
     try {
         for (let i = 0; i < 199; i++) (i % 2 ? first : second).reserve('echo');
+        assert.equal(budgetBlock(second.totals()), null);
         older.reserve('cedar');
+        assert.equal(budgetBlock(second.totals()), 'VOICE_BUDGET_MONTHLY');
         assert.throws(() => older.reserve('echo'), { message: 'VOICE_BUDGET_LIMIT' });
         assert.throws(() => first.reserve('echo'), { message: 'VOICE_BUDGET_LIMIT' });
         assert.equal(second.totals().heldUsd, 20);
@@ -241,12 +264,14 @@ test('guild cap and report keep unknown reservations across UTC periods and rest
         const a = restarted.forParticipant(GUILD_A, USER_A);
         assert.equal(a.totals().month, '2027-02');
         assert.equal(a.totals().guild.availableUsd, 0);
+        assert.equal(budgetBlock(a.totals()), 'VOICE_BUDGET_GUILD');
         assert.deepEqual(restarted.guildUsage(GUILD_A).users, [{ userId: USER_A, estimatedUsd: 0, heldUsd: 0.1 }]);
         assert.throws(() => a.reserve('echo'), /VOICE_BUDGET_LIMIT/);
         assert.equal(a.settle(pending, null), null);
         assert.equal(a.totals().guild.heldUsd, 0.1);
         assert.equal(a.settle(pending, USAGE), ESTIMATE);
         assert.equal(a.totals().guild.availableUsd, 0.1);
+        assert.equal(budgetBlock(a.totals()), null);
         assert.deepEqual(restarted.guildUsage(GUILD_A).users, []);
     } finally { restarted.close(); }
 });
