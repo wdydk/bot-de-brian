@@ -8,7 +8,8 @@ const { UserError } = require('../core');
 const { CREATOR_ID } = require('../sensei');
 const { createParticipationControls, replyPrivate, followUpPrivate } = require('./participation');
 const { createPlayback, downsampleStereo48 } = require('./audio');
-const { openDialogue } = require('./dialogue');
+const { openDialogue, END_OF_SPEECH_MS } = require('./dialogue');
+const { createSpeechGate, ONSET_WINDOW_MS } = require('./speech-gate');
 const { activationFailure } = require('./diagnostics');
 const { startWakeWorker } = require('./wake-worker');
 
@@ -28,13 +29,6 @@ function issue(code, message) {
 function daveIsReady(connection) {
     const dave = connection?.state?.networking?.state.dave;
     return connection?.state?.status === VoiceConnectionStatus.Ready && dave?.protocolVersion > 0 && dave.session?.ready === true;
-}
-
-function hasMicrophoneSignal(pcm) {
-    for (let offset = 0; offset + 1 < pcm.length; offset += 2) {
-        if (Math.abs(pcm.readInt16LE(offset)) >= 120) return true;
-    }
-    return false;
 }
 
 function createVoiceSessions({ client, ownership, ledger, key, guildId, channelId, policy, trial = false, wakeConfig,
@@ -171,7 +165,9 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
     function releaseTurn(session, participant) {
         if (session.turn !== participant) return;
         clearTimeout(session.turnTimer);
+        clearTimeout(participant.silenceTimer);
         clearTimeout(participant.confirmationTimer);
+        participant.speaking = false;
         participant.awaitingSpeech = false;
         session.turn = undefined;
         refreshNotice(session);
@@ -190,6 +186,7 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
     function dropParticipant(session, participant, reason, diagnostic = reason) {
         if (session.participants.get(participant.userId) !== participant) return;
         session.participants.delete(participant.userId);
+        participant.gate?.reset();
         log({ phase: 'PARTICIPANT', code: diagnostic });
         participant.controller.abort();
         if (participant.output) session.playback.interrupt(participant.output.key);
@@ -255,6 +252,9 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
 
     function claimTurn(session, participant) {
         if (session.turn) return session.turn === participant;
+        for (const other of session.participants.values()) {
+            if (other !== participant) other.gate?.reset();
+        }
         session.turn = participant;
         participant.awaitingSpeech = true;
         watchTurn(session, participant);
@@ -277,9 +277,25 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
     }
 
     function finishResponse(session, participant) {
-        if (participant.speaking || participant.output) return;
+        if (participant.speaking || participant.output || participant.dialogue.responsePending) return;
         if (participant.responseGeneration === participant.generation) releaseTurn(session, participant);
         else waitForSpeech(session, participant);
+    }
+
+    function scheduleSpeechEnd(session, participant, grace = false) {
+        clearTimeout(participant.silenceTimer);
+        participant.silenceTimer = setTimeout(() => {
+            if (session.turn !== participant || !participant.speaking || !checkParticipant(session, participant)) return;
+            // Allow one bounded check for a syllable starting just before the deadline.
+            if (!grace && participant.gate.pending) return scheduleSpeechEnd(session, participant, true);
+            participant.speaking = false;
+            participant.gate.reset();
+            try {
+                participant.dialogue.endUtterance();
+                waitForSpeech(session, participant);
+            } catch { dropParticipant(session, participant, 'AUDIO_PIPELINE_ERROR'); }
+        }, grace ? ONSET_WINDOW_MS : END_OF_SPEECH_MS);
+        participant.silenceTimer.unref?.();
     }
 
     function subscribeParticipant(session, participant) {
@@ -287,6 +303,7 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
         const incoming = session.connection.receiver;
         const decoder = new OpusScript(48_000, 2, OpusScript.Application.AUDIO);
         participant.decoder = decoder;
+        participant.gate = createSpeechGate();
         const receiver = incoming.subscribe(participant.userId, { end: { behavior: EndBehaviorType.Manual } });
         participant.receiver = receiver;
         receiver.on('error', () => dropParticipant(session, participant, 'RECEIVER_ERROR'));
@@ -295,16 +312,18 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
             try {
                 if (participant.phase === 'wake') return participant.wakeWorker?.input(downsampleStereo48(decoder.decode(opus), 3));
                 if (participant.phase !== 'listening' || participant.dialogue.clearing || (session.turn && session.turn !== participant)) return;
-                const pcm = decoder.decode(opus);
+                const frame = participant.gate.push(downsampleStereo48(decoder.decode(opus), 2));
+                if (!frame) return;
                 if (!participant.speaking) {
-                    if (!hasMicrophoneSignal(pcm) || !claimTurn(session, participant)) return;
+                    if (!claimTurn(session, participant)) return;
                     clearTimeout(participant.confirmationTimer);
                     // A second burst during playback might be an interruption, or just noise.
                     if (participant.responseGeneration === participant.generation) participant.awaitingSpeech = true;
                     participant.speaking = true;
                     participant.generation++;
                 }
-                participant.dialogue.append(downsampleStereo48(pcm, 2));
+                if (frame.active) scheduleSpeechEnd(session, participant);
+                participant.dialogue.append(frame.pcm);
             } catch { dropParticipant(session, participant, 'AUDIO_PIPELINE_ERROR'); }
         });
     }
@@ -345,6 +364,7 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
             participant: { isCreator: participant.userId === CREATOR_ID }, idleMs: session.settings.idleSeconds * 1000,
             key, ledger: policy ? ledger.forParticipant(session.guild.id, participant.userId) : ledger,
             trial, signal: participant.controller.signal,
+            inputActive: () => participant.speaking === true,
             onAudio: ({ itemId, responseId, pcm }) => {
                 if (!checkParticipant(session, participant) || session.turn !== participant || participant.phase !== 'listening') return;
                 const output = participant.output ?? { itemId, key: `${participant.userId}:${itemId}` };
@@ -491,11 +511,9 @@ function createVoiceSessions({ client, ownership, ledger, key, guildId, channelI
             const participant = session.participants.get(id);
             if (!participant || !checkParticipant(session, participant)) return;
             if (participant.phase === 'wake') participant.wakeWorker?.endUtterance();
-            if (participant.speaking && session.turn === participant) {
-                participant.speaking = false;
-                participant.dialogue.endUtterance();
-                waitForSpeech(session, participant);
-            }
+            // Discord reports a packet gap after ~100 ms, often mid-sentence.
+            // Validate the next burst again, without ending the existing turn.
+            participant.gate?.reset();
         };
         connection.receiver.speaking.on('end', session.onSpeechEnd);
         const controls = createParticipationControls({ client, guildId: session.guild.id, channelId: session.channelId,

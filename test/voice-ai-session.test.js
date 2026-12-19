@@ -11,6 +11,7 @@ const { CREATOR_ID } = require('../src/sensei');
 const { createVoiceOwnership } = require('../src/voice-ai/ownership');
 const { createVoiceSessions } = require('../src/voice-ai/session');
 const { openDialogue } = require('../src/voice-ai/dialogue');
+const { MODEL } = require('../src/voice-ai/budget');
 const { createVoicePolicy } = require('../src/voice-ai/policy');
 
 const GUILD_ID = '100000000000000001';
@@ -226,17 +227,21 @@ function addParticipant(state, id, roles = [], extra = {}) {
     return member;
 }
 
-function packet() {
+function packet(amplitude = 4000) {
     const codec = new OpusScript(48_000, 2, OpusScript.Application.AUDIO);
     try {
         const pcm = Buffer.alloc(3840);
         for (let sample = 0; sample < 960; sample++) {
-            const value = Math.round(Math.sin(Math.PI * 2 * sample / 48) * 4000);
+            const value = Math.round(Math.sin(Math.PI * 2 * sample / 48) * amplitude);
             pcm.writeInt16LE(value, sample * 4);
             pcm.writeInt16LE(value, sample * 4 + 2);
         }
         return Buffer.from(codec.encode(pcm, 960));
     } finally { codec.delete(); }
+}
+
+function speak(receiver, frames = 6, opus = packet()) {
+    for (let frame = 0; frame < frames; frame++) receiver.emit('data', opus);
 }
 
 test('creator, authorized private room and free adapter are required before connecting', async t => {
@@ -274,8 +279,8 @@ test('manual activation is the Echo default and only the creator is subscribed a
     assert.match((await state.click(CREATOR_ID))[1], /Ya puedes hablar/);
     assert.equal(state.engines.length, 1);
     assert.deepEqual(state.receivedBy, [CREATOR_ID]);
-    state.receiver.emit('data', packet());
-    assert.deepEqual(state.input.map(pcm => pcm.length), [960]);
+    speak(state.receiver);
+    assert.deepEqual(state.input.map(pcm => pcm.length), [6 * 960]);
     state.engine.onAudio({ itemId: 'answer', responseId: 'response', pcm: Buffer.alloc(960) });
     assert.ok(state.player.resource.read());
     assert.equal(state.engine.onInterrupt({ itemId: 'answer' }), 20);
@@ -453,6 +458,192 @@ test('a late connection rejection after withdrawal does not send a second failur
     assert.deepEqual(state.receivedBy, []);
 });
 
+test('isolated clicks and a quiet microphone never take a turn or start an upload', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const state = fixture(t, { config: rolePolicy });
+    addParticipant(state, CREATOR_ID, [ROLE_ID]);
+    await state.join();
+    await state.click(CREATOR_ID);
+    for (const packets of [1, 4, 5, 3]) {
+        speak(state.receiver, packets);
+        state.endSpeech(CREATOR_ID);
+        t.mock.timers.tick(150);
+    }
+    speak(state.receiver, 80, packet(40));
+    t.mock.timers.tick(2_000);
+    assert.equal(state.engine.inputActive(), false);
+    assert.equal(state.sessions.list()[0].speakerId, undefined);
+    assert.deepEqual(state.input, []);
+    assert.equal(state.ends, 0);
+    assert.equal(state.engines[0].discards, 0);
+});
+
+test('a pause of 500 or 999 ms stays in one turn, and the first full second ends it exactly once', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const state = fixture(t, { config: rolePolicy });
+    addParticipant(state, CREATOR_ID, [ROLE_ID]);
+    await state.join();
+    await state.click(CREATOR_ID);
+    speak(state.receiver);
+    state.engine.onEvent({ type: 'speech_started' });
+    for (const pause of [500, 999]) {
+        t.mock.timers.tick(100);
+        state.endSpeech(CREATOR_ID);
+        t.mock.timers.tick(pause - 100);
+        assert.equal(state.ends, 0);
+        assert.equal(state.engine.inputActive(), true);
+        speak(state.receiver);
+    }
+    t.mock.timers.tick(100);
+    state.endSpeech(CREATOR_ID);
+    t.mock.timers.tick(899);
+    assert.equal(state.ends, 0);
+    t.mock.timers.tick(1);
+    assert.equal(state.engine.inputActive(), false);
+    assert.equal(state.ends, 1);
+    assert.equal(Buffer.concat(state.input).length, 18 * 960);
+    state.endSpeech(CREATOR_ID);
+    t.mock.timers.tick(1_500);
+    assert.equal(state.ends, 1);
+});
+
+test('isolated clicks inside the pause cannot keep the microphone turn open', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const state = fixture(t);
+    await state.join();
+    await state.click(CREATOR_ID);
+    speak(state.receiver);
+    state.endSpeech(CREATOR_ID);
+    for (let i = 0; i < 4; i++) {
+        t.mock.timers.tick(200);
+        state.receiver.emit('data', packet());
+        state.endSpeech(CREATOR_ID);
+    }
+    t.mock.timers.tick(200);
+    assert.equal(state.ends, 1);
+    assert.equal(state.input.length, 1);
+});
+
+test('a new syllable starting at 990 ms gets time to qualify without a second turn', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const state = fixture(t);
+    await state.join();
+    await state.click(CREATOR_ID);
+    speak(state.receiver);
+    state.endSpeech(CREATOR_ID);
+    t.mock.timers.tick(990);
+    const opus = packet();
+    for (let i = 0; i < 6; i++) {
+        if (i) t.mock.timers.tick(20);
+        state.receiver.emit('data', opus);
+    }
+    state.endSpeech(CREATOR_ID);
+    t.mock.timers.tick(999);
+    assert.equal(state.ends, 0);
+    assert.equal(state.input.length, 2);
+    t.mock.timers.tick(1);
+    assert.equal(state.ends, 1);
+});
+
+test('Discord and Realtime together reserve once and never respond early to a split sentence', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    let holds = 0;
+    const sent = [];
+    const peer = new EventEmitter();
+    const event = (type, fields) => peer.emit('message', JSON.stringify({ type, ...fields }));
+    peer.terminate = () => {};
+    peer.send = (raw, cb) => {
+        const packet = JSON.parse(raw);
+        sent.push(packet.type);
+        cb();
+        if (packet.type === 'session.update') event('session.updated', { session: packet.session });
+    };
+    const state = fixture(t, { connectDialogue: params => openDialogue({
+        ...params, ledger: { totals: () => ({ availableUsd: 1 }), reserve: () => ++holds },
+        createSocket() {
+            queueMicrotask(() => event('session.created', { session: { model: MODEL } }));
+            return peer;
+        }
+    }) });
+    await state.join();
+    await state.click(CREATOR_ID);
+    speak(state.receiver, 2);
+    state.endSpeech(CREATOR_ID);
+    assert.equal(holds, 0);
+    assert.deepEqual(sent, ['session.update']);
+    speak(state.receiver);
+    event('input_audio_buffer.speech_started', { item_id: 'one' });
+    state.endSpeech(CREATOR_ID);
+    t.mock.timers.tick(500);
+    assert.equal(sent.filter(type => type === 'input_audio_buffer.append').length, 1);
+    speak(state.receiver);
+    state.endSpeech(CREATOR_ID);
+    event('input_audio_buffer.speech_stopped', { item_id: 'one' });
+    event('input_audio_buffer.committed', { item_id: 'one' });
+    event('conversation.item.done', { item: { id: 'one', role: 'user' } });
+    t.mock.timers.tick(999);
+    assert.equal(sent.includes('response.create'), false);
+    t.mock.timers.tick(1);
+    assert.equal(sent.filter(type => type === 'response.create').length, 1);
+    assert.equal(holds, 1);
+});
+
+test('silent PCM without a Discord end event cannot postpone the response indefinitely', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const state = fixture(t);
+    await state.join();
+    await state.click(CREATOR_ID);
+    speak(state.receiver);
+    state.engine.onEvent({ type: 'speech_started' });
+    const silence = packet(0);
+    for (let i = 0; i < 60; i++) {
+        t.mock.timers.tick(20);
+        state.receiver.emit('data', silence);
+    }
+    assert.equal(state.ends, 1);
+    assert.equal(state.engine.inputActive(), false);
+    assert.ok(state.input.length < 12);
+});
+
+test('a click during playback never cancels the answer or keeps the turn busy', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const state = fixture(t);
+    await state.join();
+    await state.click(CREATOR_ID);
+    speak(state.receiver);
+    t.mock.timers.tick(1_000);
+    state.engine.onEvent({ type: 'response_started' });
+    state.engine.onAudio({ itemId: 'item', responseId: 'response', pcm: Buffer.alloc(960) });
+    state.receiver.emit('data', packet());
+    state.endSpeech(CREATOR_ID);
+    assert.equal(state.input.length, 1);
+    assert.equal(state.stops, 0);
+    state.engine.onEvent({ type: 'audio-done', itemId: 'item' });
+    state.engine.onEvent({ type: 'response_done' });
+    assert.ok(state.player.resource.read());
+    state.player.stop();
+    assert.equal(state.sessions.list()[0].speakerId, undefined);
+    assert.equal(state.engines[0].discards, 0);
+});
+
+test('withdrawal and access loss during a pause cancel the pending end of speech', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    for (const withdraw of [true, false]) {
+        const state = fixture(t, { config: rolePolicy });
+        const member = addParticipant(state, CREATOR_ID, [ROLE_ID]);
+        await state.join();
+        await state.click(CREATOR_ID);
+        speak(state.receiver);
+        t.mock.timers.tick(700);
+        if (withdraw) await state.click(CREATOR_ID, 1);
+        else member.roles.cache.delete(ROLE_ID);
+        t.mock.timers.tick(300);
+        assert.equal(state.ends, 0);
+        assert.equal(state.engine.signal.aborted, true);
+        assert.equal(state.sessions.list()[0].speakerId, undefined);
+    }
+});
+
 test('unconfirmed noise releases a shared turn, late events cannot take another listener’s turn', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const state = fixture(t, { config: rolePolicy, publicRoom: true });
@@ -462,19 +653,20 @@ test('unconfirmed noise releases a shared turn, late events cannot take another 
     await state.click(CREATOR_ID);
     await state.click(OTHER_ID);
     const [first, second] = state.engines;
-    state.receiver.emit('data', packet());
+    speak(state.receiver);
     state.endSpeech(CREATOR_ID);
     t.mock.timers.tick(600);
-    state.receiver.emit('data', packet());
+    speak(state.receiver);
     t.mock.timers.tick(600);
     assert.equal(first.discards, 0);
     state.endSpeech(CREATOR_ID);
+    t.mock.timers.tick(400);
     t.mock.timers.tick(1_100);
     assert.equal(first.discards, 1);
     assert.equal(state.sessions.list()[0].speakerId, undefined);
     state.receiver.emit('data', packet());
     assert.equal(first.inputs.length, 2);
-    state.receivers.get(OTHER_ID).emit('data', packet());
+    speak(state.receivers.get(OTHER_ID));
     state.endSpeech(OTHER_ID);
     second.params.onEvent({ type: 'speech_started' });
     first.params.onEvent({ type: 'speech_started' });
@@ -494,11 +686,12 @@ test('noise during playback waits for the audible response to finish before free
     addParticipant(state, CREATOR_ID, [ROLE_ID]);
     await state.join();
     await state.click(CREATOR_ID);
-    state.receiver.emit('data', packet());
+    speak(state.receiver);
     state.endSpeech(CREATOR_ID);
+    t.mock.timers.tick(1_000);
     state.engine.onEvent({ type: 'response_started' });
     state.engine.onAudio({ itemId: 'item', responseId: 'response', pcm: Buffer.alloc(960) });
-    state.receiver.emit('data', packet());
+    speak(state.receiver);
     state.endSpeech(CREATOR_ID);
     state.engine.onEvent({ type: 'audio-done', itemId: 'item' });
     state.engine.onEvent({ type: 'response_done' });
@@ -512,6 +705,7 @@ test('noise during playback waits for the audible response to finish before free
 });
 
 test('only an authorized participant who accepted is subscribed and each turn stays in its own context', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
     const state = fixture(t, { config: rolePolicy, publicRoom: true });
     addParticipant(state, CREATOR_ID, [ROLE_ID]);
     addParticipant(state, OTHER_ID, [ROLE_ID]);
@@ -530,20 +724,21 @@ test('only an authorized participant who accepted is subscribed and each turn st
     assert.deepEqual(state.engines.map(engine => engine.params.participant.isCreator), [true, false]);
     assert.notEqual(state.engines[0].params.signal, state.engines[1].params.signal);
     assert.deepEqual(state.sessions.list()[0].participants, [CREATOR_ID, OTHER_ID]);
-    state.receiver.emit('data', packet());
-    state.receivers.get(OTHER_ID).emit('data', packet());
+    speak(state.receiver);
+    speak(state.receivers.get(OTHER_ID));
     assert.equal(state.engines[0].inputs.length, 1);
     assert.equal(state.engines[1].inputs.length, 0);
     state.endSpeech(CREATOR_ID);
+    t.mock.timers.tick(1_000);
     state.engines[0].params.onEvent({ type: 'response_started' });
     state.engines[0].params.onAudio({ itemId: 'first-item', responseId: 'first-response', pcm: Buffer.alloc(960) });
     state.engines[0].params.onEvent({ type: 'audio-done', itemId: 'first-item' });
     state.engines[0].params.onEvent({ type: 'response_done' });
-    state.receivers.get(OTHER_ID).emit('data', packet());
+    speak(state.receivers.get(OTHER_ID));
     assert.equal(state.engines[1].inputs.length, 0);
     assert.ok(state.player.resource.read());
     state.player.stop();
-    state.receivers.get(OTHER_ID).emit('data', packet());
+    speak(state.receivers.get(OTHER_ID));
     assert.equal(state.engines[0].inputs.length, 1);
     assert.equal(state.engines[1].inputs.length, 1);
     assert.equal(state.sessions.list()[0].speakerId, OTHER_ID);
@@ -557,7 +752,7 @@ test('a role revocation destroys the stream, stops queued playback and leaves ot
     await state.click(CREATOR_ID);
     await state.click(OTHER_ID);
     const [owner, other] = state.engines;
-    state.receiver.emit('data', packet());
+    speak(state.receiver);
     owner.params.onEvent({ type: 'response_started' });
     owner.params.onAudio({ itemId: 'same-id', responseId: 'response', pcm: Buffer.alloc(960) });
     assert.ok(state.player.resource);
@@ -570,7 +765,7 @@ test('a role revocation destroys the stream, stops queued playback and leaves ot
     assert.equal(other.params.signal.aborted, false);
     state.receiver.emit('data', packet());
     owner.params.onAudio({ itemId: 'same-id', responseId: 'response', pcm: Buffer.alloc(960) });
-    state.receivers.get(OTHER_ID).emit('data', packet());
+    speak(state.receivers.get(OTHER_ID));
     assert.equal(owner.inputs.length, 1);
     assert.equal(other.inputs.length, 1);
     assert.equal(state.sessions.list()[0].speakerId, OTHER_ID);
@@ -638,10 +833,10 @@ test('rooms in different servers have independent turns and consent and retain t
     await state.click(CREATOR_ID, 0, secondary.noticeId, secondary);
     const [primaryEngine, secondaryEngine] = state.engines;
     assert.deepEqual(state.scoped, [{ guildId: GUILD_ID, userId: CREATOR_ID }, { guildId: secondary.guild.id, userId: CREATOR_ID }]);
-    state.receiver.emit('data', packet());
+    speak(state.receiver);
     assert.equal(primaryEngine.inputs.length, 1);
     assert.equal(secondaryEngine.inputs.length, 0);
-    secondary.receivers.get(CREATOR_ID).emit('data', packet());
+    speak(secondary.receivers.get(CREATOR_ID));
     assert.equal(primaryEngine.inputs.length, 1);
     assert.equal(secondaryEngine.inputs.length, 1);
     await state.sessions.forceLeave(GUILD_ID);

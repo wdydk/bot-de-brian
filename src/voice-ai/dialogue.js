@@ -24,7 +24,7 @@ const PILOT_OUTPUT_TOKENS = 1_024;
 const CHUNK_BYTES = BYTES_PER_MS * 250;
 const CONTEXT_TOKENS = 5_000;
 const RECENT_EVENT_IDS = 256;
-const SILENCE_MS = 440;
+const END_OF_SPEECH_MS = 1_000;
 const LEGACY_INSTRUCTIONS = 'Eres Timmy, un androide analítico y sereno. Responde con una frase breve, natural y precisa en el idioma de tu creador. Usa español por defecto.';
 const VOICE_STYLE = 'Habla como en una llamada entre amigos y adapta tu manera de hablar al idioma de tu interlocutor. Sigue el hilo cuando te respondan «ajá» o continúen un chiste. Deja que un remate breve haga su trabajo y evita repetir saludos o risas. Si te piden una explicación, desarrolla la idea y termina con una frase completa.';
 const LOCALE_NAMES = new Intl.DisplayNames(['es'], { type: 'language', fallback: 'none' });
@@ -51,7 +51,7 @@ function connect(key) {
     });
 }
 
-function config(voice, instructions, outputTokens) {
+function config(voice, { instructions, outputTokens, silenceMs, threshold }) {
     return {
         type: 'realtime', instructions, tools: [], tracing: null,
         output_modalities: ['audio'], max_output_tokens: outputTokens,
@@ -62,7 +62,7 @@ function config(voice, instructions, outputTokens) {
         audio: {
             input: { format: { type: 'audio/pcm', rate: PCM_RATE }, turn_detection: {
                 type: 'server_vad', create_response: false, interrupt_response: false,
-                prefix_padding_ms: 200, silence_duration_ms: 350, threshold: 0.5,
+                prefix_padding_ms: 200, silence_duration_ms: silenceMs, threshold,
             } },
             output: { format: { type: 'audio/pcm', rate: PCM_RATE }, voice },
         },
@@ -89,8 +89,8 @@ function remember(set, id) {
 }
 
 async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = () => {}, onEvent = () => {},
-    onInterrupt = () => null, createSocket = connect, signal, timeoutMs, idleMs }, policy) {
-    const { instructions, maxTurns, sessionMs, inputMs, handshakeMs, outputMs, outputTokens } = policy;
+    onInterrupt = () => null, inputActive = () => false, createSocket = connect, signal, timeoutMs, idleMs }, policy) {
+    const { maxTurns, sessionMs, inputMs, handshakeMs, outputMs, outputTokens } = policy;
     const inputBytes = BYTES_PER_MS * inputMs;
     const outputBytes = BYTES_PER_MS * outputMs;
     timeoutMs ??= sessionMs;
@@ -195,7 +195,9 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
         function padUtterance() {
             if (!recording || recording.padded || state !== 'ready') return false;
             recording.padded = true;
-            const bytes = SILENCE_MS * BYTES_PER_MS;
+            // Discord stops sending PCM during a pause. Supply enough quiet
+            // frames for server VAD to see the end of this same recording.
+            const bytes = policy.paddingMs * BYTES_PER_MS;
             for (let offset = 0; offset < bytes; offset += CHUNK_BYTES) {
                 if (!append(Buffer.alloc(Math.min(CHUNK_BYTES, bytes - offset)), true)) return false;
             }
@@ -204,10 +206,10 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
 
         function endUtterance() {
             const padded = padUtterance();
-            if (waitingForInputEnd) {
-                waitingForInputEnd = false;
-                pump();
-            }
+            // VAD may have committed the recording before the local pause elapsed.
+            // Release queued turns even if there is no recording left to pad.
+            waitingForInputEnd = false;
+            pump();
             return padded;
         }
 
@@ -223,7 +225,8 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
         }
 
         function pump() {
-            if (state !== 'ready' || active || sourceSpeaking || waitingForInputEnd || truncating || !items.has(queue[0]?.itemId)) return;
+            if (state !== 'ready' || active || playback || sourceSpeaking || waitingForInputEnd ||
+                truncating || !items.has(queue[0]?.itemId) || inputActive()) return;
             active = { ...queue.shift(), requestedAt: performance.now(), outputBytes: 0 };
             refreshIdle();
             send({ type: 'response.create', response: { max_output_tokens: outputTokens } });
@@ -268,6 +271,7 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
             if (playback?.outputItem === itemId && playback.responseId === responseId) {
                 playback = undefined;
                 refreshIdle();
+                pump();
             }
             if (attempts === maxTurns && !active && !recording && !queue.length && !playback) close('VOICE_DIALOGUE_TURN_LIMIT');
         }
@@ -281,7 +285,7 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
                 const model = event.session?.model;
                 if (model !== MODEL && !(typeof model === 'string' && model.startsWith(`${MODEL}-`))) return close('VOICE_DIALOGUE_MODEL_MISMATCH');
                 state = 'configuring';
-                return send({ type: 'session.update', session: config(voice, instructions, outputTokens) });
+                return send({ type: 'session.update', session: config(voice, policy) });
             }
             if (state === 'configuring' && event.type === 'session.updated') {
                 if (!confirmsLimits(event.session, voice, outputTokens)) return close('VOICE_DIALOGUE_CONFIG_MISMATCH');
@@ -289,7 +293,10 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
                 ready = true;
                 clearTimeout(handshakeTimer);
                 refreshIdle();
-                resolve({ append, endUtterance, discardUnconfirmed, get clearing() { return clearing; }, playbackComplete, close: () => close() });
+                resolve({ append, endUtterance, discardUnconfirmed, playbackComplete, close: () => close(),
+                    get clearing() { return clearing; },
+                    get responsePending() { return Boolean(active || queue.length); }
+                });
                 return report('ready');
             }
             if (state !== 'ready') return;
@@ -393,6 +400,7 @@ async function openWithPolicy({ voice = DEFAULT_VOICE, key, ledger, onAudio = ()
 async function openDialogue({ locale = 'auto', participant, ...options }) {
     return openWithPolicy(options, {
         instructions: instructionsFor(locale, participant),
+        silenceMs: END_OF_SPEECH_MS, threshold: 0.6, paddingMs: END_OF_SPEECH_MS + 100,
         inputMs: PILOT_INPUT_MS, outputMs: PILOT_OUTPUT_MS, outputTokens: PILOT_OUTPUT_TOKENS,
         handshakeMs: PILOT_HANDSHAKE_MS,
         idleMs: DEFAULT_IDLE_MS
@@ -403,8 +411,9 @@ async function openLegacyDialogue(options) {
     if (!VOICES.includes(options.voice)) throw new Error('VOICE_DIALOGUE_INVALID_VOICE');
     return openWithPolicy({ ...options, idleMs: 0 }, {
         instructions: LEGACY_INSTRUCTIONS, maxTurns: LEGACY_TURNS, sessionMs: LEGACY_SESSION_MS,
+        silenceMs: 350, threshold: 0.5, paddingMs: 440,
         inputMs: LEGACY_INPUT_MS, outputMs: LEGACY_OUTPUT_MS, outputTokens: LEGACY_OUTPUT_TOKENS, idleMs: 0
     });
 }
 
-module.exports = { DEFAULT_VOICE, openDialogue, openLegacyDialogue };
+module.exports = { DEFAULT_VOICE, END_OF_SPEECH_MS, openDialogue, openLegacyDialogue };
