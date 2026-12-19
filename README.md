@@ -61,7 +61,7 @@ La web incluye una **Guía rápida** en `/guia` con ejemplos para copiar. Las co
 >ask recuerda que los tryouts son los viernes
 ```
 
-Escribe **brian** como un mensaje normal. Timmy contesta **ola soy yo**. Con **hay tarea** verás la reacción. La pregunta `>ask ¿cuándo son los tryouts?` usa la nota de este servidor. Las respuestas y reacciones guardadas también funcionan si Gemini está desconectado. Puedes añadir una respuesta y una reacción para la misma frase.
+Escribe **brian** como un mensaje normal. Timmy contesta **ola soy yo**. Con **hay tarea** verás la reacción. La pregunta `>ask ¿cuándo son los tryouts?` usa la nota de este servidor. Las respuestas y reacciones guardadas también funcionan si el proveedor de IA está desconectado. Puedes añadir una respuesta y una reacción para la misma frase.
 
 - `>recuerda lista` te envía por privado las frases y notas. `>recuerda quitar brian` borra la regla. Para quitar un dato, usa el identificador `nota_…` que Timmy te da al guardarlo.
 - Una frase se reconoce como palabras completas, incluso dentro de una oración, con mayúsculas o signos. Si coinciden varias, gana la más larga. Las reglas automáticas ignoran bots, webhooks, DMs y canales de tickets.
@@ -121,7 +121,7 @@ Los ejemplos de diseño están en [DISENO_Y_EMBEDS.md](DISENO_Y_EMBEDS.md). Para
 3. En GitHub, abre `wdydk/bot-de-brian` → **Add file → Upload files**.
 4. Sube **el contenido** de la carpeta del proyecto, no el ZIP ni una carpeta que deje `index.js` anidado. Deben quedar `index.js`, `package.json`, `package-lock.json`, `Dockerfile`, `railway.json`, `src/`, `scripts/` y `web/` en la raíz. Sube también los archivos de documentación y `test/` si quieres las pruebas. Actualiza `.gitignore` y `.dockerignore` si el selector oculta esos archivos.
 5. Haz un solo commit con todos los cambios. **Reemplazar únicamente index.js no funciona:** ahora usa los módulos de `src/` y dependencias diferentes.
-6. En Railway conserva `DISCORD_TOKEN` y `GEMINI_API_KEY`. Añade `GUILD_ID` (ID de tu servidor), `GEMINI_MODEL=gemini-3.5-flash-lite`, `PREFIX=>` y `REGISTER_SLASH=true`.
+6. En Railway conserva `DISCORD_TOKEN`. Para Sol y Astra usa `OPENAI_API_KEY` con acceso a ambos modelos. Para usar Gemini configura `GEMINI_API_KEY` y `AI_PROVIDER=gemini`. Añade `GUILD_ID` (ID de tu servidor), `PREFIX=>` y `REGISTER_SLASH=true`.
 7. Conecta un volumen al servicio con ruta **`/data`**. Railway inyecta `RAILWAY_VOLUME_MOUNT_PATH`. No montes el volumen sobre `/app`, donde está el código.
 8. Usa **una sola réplica**. Desactiva Serverless/suspensión si estuviera activo. El Dockerfile instala FFmpeg y FFprobe para el audio, Python 3 para los emojis y una versión fijada del binario oficial de `yt-dlp` para TikTok. El comando funciona con las credenciales de Discord que Timmy ya usa. Para la página de comandos, sigue PAGINA_Y_ACTUALIZACION.md y activa WEB_ENABLED.
 9. Comprueba en los logs la conexión de Timmy, la ruta `/data/timmy-v3.json` y el número de comandos registrados con `/`.
@@ -185,18 +185,34 @@ Ejecuta los siguientes en Discord, reemplazando las menciones/IDs por los tuyos.
 
 ## IA y mensajes privados
 
-- Funciona con tu variable **GEMINI_API_KEY**. Si falta la clave, el resto del bot funciona.
+### Elegir el modelo de conversación
+
+Con `OPENAI_API_KEY`, Timmy responde con [GPT-6.2 Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol) por defecto. Brian recibe [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) en todos los chats con IA habilitada, incluidos los mensajes directos. Timmy comprueba su ID de Discord. Un apodo, un rol o la propiedad del servidor no otorgan este acceso.
+
+1. Brian envía `>setup creador` por DM a Timmy. También puede pulsar **Setup del creador** donde tenga permiso para usar `/setup`.
+2. Elige el servidor, comprueba su nombre e ID y pulsa **Activar Astra**. Todos sus miembros usarán Astra solo dentro de ese servidor. El cambio queda guardado al reiniciar y no altera los permisos ni activa la IA donde esté apagada.
+3. Para retirar el beneficio, entra en el mismo panel y pulsa **Volver a Sol**. Los demás servidores y los mensajes directos de los miembros conservan su modelo.
+4. Pregunta «¿Qué modelo usas?» en el chat de Discord para consultar la selección sin gastar tokens.
+
+Astra tiene un coste por token superior. En el chat de Discord usa razonamiento medio y un máximo de 3600 tokens de generación, incluido el razonamiento. Sol usa razonamiento bajo y un máximo de 1800. Los límites de frecuencia siguen vigentes.
+
+La selección se aplica a conversaciones de texto y fotos, soporte y traducciones. El asistente web usa Sol salvo para la sesión verificada de Brian. Voz, borradores y acciones internas mantienen su configuración. `OPENAI_MODEL` controla las tareas internas de OpenAI. Al arrancar, Timmy consulta el catálogo de OpenAI sin generar texto. Si la clave carece de permiso para listar modelos, esta comprobación no interrumpe el bot.
+
+Con `GEMINI_API_KEY` y sin clave de OpenAI, o con `AI_PROVIDER=gemini`, Timmy usa Gemini. Sin claves siguen funcionando los comandos que no requieren IA.
+
+### Consultas y privacidad
+
 - Consulta con `>ask pregunta`, `/ask` o una mención directa al bot.
-- Como administrador, `>embedai #anuncios instrucciones` prepara un borrador con botones de edición y publicación. También puedes empezar `>ask crea un embed ... #anuncios`. El contenido se envía a Gemini sin el historial del chat. El modelo no publica ni elige permisos; el editor confirma el destino y requiere pulsar **Publicar**.
+- Como administrador, `>embedai #anuncios instrucciones` prepara un borrador con botones de edición y publicación. También puedes empezar `>ask crea un embed ... #anuncios`. El contenido se envía al proveedor configurado sin el historial del chat. El modelo no publica ni elige permisos; el editor confirma el destino y requiere pulsar **Publicar**.
 - Por DM, escribe directamente al bot. No hace falta prefijo. La IA responde a mensajes recibidos; no envía DMs masivos ni contacta por iniciativa propia a miembros.
 - El usuario debe permitir los DMs correspondientes en Discord. El bot no puede eludir sus ajustes.
 - Para leer un meme o una captura, adjunta la foto al mismo mensaje que «¿Qué dice ahí?». Por DM también puedes enviar solo la foto. En un servidor, menciona a Timmy con la foto, usa `>ask` con el adjunto o selecciona `imagen` en `/ask`. Admite JPG, PNG y WebP, hasta 10 MiB en total por consulta.
-- Gemini recibe las fotos de esa consulta y hasta 6 turnos de texto del mismo usuario y chat. El historial del bot guarda la pregunta y la respuesta, incluida la transcripción que dé Timmy. Las fotos se procesan en memoria para ese turno. En los tickets, el staff revisa las pruebas. Para consultar una foto con la IA, adjúntala al mencionar a Timmy o al usar `ask`.
+- El proveedor configurado recibe las fotos de esa consulta y hasta 6 turnos de texto del mismo usuario y chat. El historial del bot guarda la pregunta y la respuesta, incluida la transcripción que dé Timmy. Las fotos se procesan en memoria para ese turno. En los tickets, el staff revisa las pruebas. Para consultar una foto con la IA, adjúntala al mencionar a Timmy o al usar `ask`.
 - El contexto se mantiene en RAM, caduca tras 2 horas sin uso y se pierde al reiniciar. `>forget` elimina el contexto de ese usuario en ese chat. `>privacy` explica el uso de datos.
 - `>aiconfig off` desactiva IA en el servidor. `AI_DM_ENABLED=false` desactiva la IA en DMs.
 - `>knowledge add nombre texto` permite hasta 20 fichas por servidor (4000 caracteres por ficha, 16000 en total). El formato anterior `>knowledge texto` sigue disponible. Para vaciar el texto general, las fichas y las notas, usa `/knowledge accion:clear confirmacion:CONFIRMAR` o `>knowledge clear CONFIRMAR`. En la acción `general` de Discord incluso la palabra `clear` se guarda como texto. Los DMs no usan información de servidores.
 - La IA no ejecuta moderación, no lee otros canales, no entrega roles y no toma decisiones sobre reportes. Ya no existe Berserk/Hellflash ni castigos por insultar al personaje.
-- Hay cooldown por usuario y máximo 3 consultas simultáneas. No se envían múltiples llamadas al fallar por cuota. El consumo de Gemini es independiente de Railway. El modelo es configurable: si tu cuenta no tiene acceso al predeterminado, usa un modelo disponible para tu clave.
+- Hay cooldown por usuario y máximo 3 consultas simultáneas. No se envían múltiples llamadas al fallar por cuota. El proveedor de IA factura su consumo por separado de Railway.
 
 ## Música en Discord y Spotify
 

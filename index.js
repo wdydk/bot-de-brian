@@ -61,6 +61,7 @@ const { lavalinkInfo, formatLavalinkInfo } = require('./src/lavalink-info');
 const { MusicSelectionError, parseVoiceInput, supportsSpotifyPlayback, musicLinkInChannel } = require('./src/music-selection');
 const { musicContextKey, spotifyQuery, musicIntent } = require('./src/music-context');
 const { Assistant, casualModeRequest } = require('./src/ai');
+const { createCreatorSetup } = require('./src/creator-setup');
 const { relevantKnowledge } = require('./src/knowledge-retrieval');
 const commandCatalog = require('./src/command-catalog');
 const commandHelp = require('./src/command-help');
@@ -99,6 +100,10 @@ function buildBot({ store, client, ai } = {}) {
     const sensei=createSensei();
     const loveVideo=createLoveVideo();
     const ownerControl=require('./src/owner-control').createOwnerControl(client,store);
+    const creatorSetup = createCreatorSetup({
+        client, store, guildAllowed: id => !ownerControl.blocked(id),
+        enabled: ai.available && ai.provider === 'openai'
+    });
     ai.emojiGuide=()=>emojis.guide();
     const banPrompts = new ExpiringCache(120000, 1000);
     const channelCreations = new Serial();
@@ -791,7 +796,7 @@ function buildBot({ store, client, ai } = {}) {
         const generate = async output => {
             let generated;
             const verify = attachments.length ? undefined : answer => commandCatalog.validateAnswer(answer,verified);
-            try { generated = await ai.ask(chat, ctx.user.id, text, knowledge, false, capabilities, attachments, verify, quotedReply); }
+            try { generated = await ai.ask(chat, ctx.user.id, text, knowledge, false, capabilities, attachments, verify, quotedReply, cfg?.astraEnabled); }
             catch (error) {
                 if (ticket && !allowMemory && error.code === 'AI_BUSY') return;
                 throw error;
@@ -1158,7 +1163,7 @@ function buildBot({ store, client, ai } = {}) {
     add('translate','Detecta idioma y traduce texto suministrado','>translate es|en|pt|fr|zh|ja|ko|de texto',{guild:false,category:'IA',private:true,params:[textParam('idioma','Idioma destino'),textParam('texto','Texto a traducir')]},async(ctx,args)=>{
         if(!ctx.guild && process.env.AI_DM_ENABLED==='false')throw new UserError('El administrador desactivó la IA por DM.');
         if(ctx.guild&&!store.guild(ctx.guild.id).ai)throw new UserError('IA desactivada en este servidor.');
-        return privateReply(ctx,await utilityCenter.translate(ctx.user.id,args[0],args.slice(1).join(' ')));
+        return privateReply(ctx,await utilityCenter.translate(ctx.user.id,args[0],args.slice(1).join(' '),ctx.guild && store.guild(ctx.guild.id).astraEnabled));
     });
     add('support','Pregunta sobre los comandos de Timmy','>support pregunta',{guild:false,category:'IA',private:true,params:[textParam('pregunta','Pregunta de soporte',false)]},async(ctx,args)=>{
         const enabled=ctx.guild ? store.guild(ctx.guild.id).ai : process.env.AI_DM_ENABLED!=='false';
@@ -1166,7 +1171,7 @@ function buildBot({ store, client, ai } = {}) {
         const cfg=ctx.guild?store.guild(ctx.guild.id):null;
         const candidate=ctx.guild?tickets.get(ctx.channel.id):null;
         const verified=aiCommands(ctx,cfg,candidate?.guildId===ctx.guild?.id?candidate:null);
-        return privateReply(ctx,await utilityCenter.support(ctx.user.id,args.join(' '),definitions,verified,cfg?.prefix || '>'));
+        return privateReply(ctx,await utilityCenter.support(ctx.user.id,args.join(' '),definitions,verified,cfg?.prefix || '>',cfg?.astraEnabled));
     });
     add('forget', 'Borra tu contexto de IA de este chat', '>forget', { guild: false, category: 'IA', aliases: ['clearmem'], private: true }, async ctx => {
         const chat = aiKey(ctx);
@@ -1722,7 +1727,10 @@ function buildBot({ store, client, ai } = {}) {
                 const name = args.shift()?.toLowerCase(); if (!name) return;
                 const ctx = await makeContext(message);
                 ctx.rawArgs = message.content.slice(prefix.length).trim().replace(/^\S+\s*/, '');
-                // Prefix-only creator preference: the slash catalog is already at its 100-command limit.
+                if (name === 'setup' && args[0]?.toLowerCase() === 'creador') {
+                    if (!ctx.guild && (message.guildId || ctx.channel.type !== ChannelType.DM)) throw new UserError('Usa el chat privado con Timmy.');
+                    return await privateReply(ctx, creatorSetup.panel(ctx.user.id));
+                }
                 if (name === 'ticketextra') return args[0]==='actualizar'?await extraTickets.refresh(ctx):await extraTickets.start(ctx);
                 if (name === 'bri') {
                     if(args.length>2)throw new UserError('Usa >bri on|off|status [@usuario], o responde a un mensaje.');
@@ -1886,6 +1894,7 @@ function buildBot({ store, client, ai } = {}) {
     client.on('interactionCreate', async interaction => {
         if(stopping||(interaction.guildId&&ownerControl.blocked(interaction.guildId)))return;
         try {
+            if (await creatorSetup.handle(interaction)) return;
             if (interaction.commandName === 'voice' && interaction.isChatInputCommand()) return await voiceAi.handle(interaction);
             if(await tsbMenu.handle(interaction))return;
             if(await profileSetup.handle(interaction))return;
@@ -2171,6 +2180,11 @@ function buildBot({ store, client, ai } = {}) {
     client.on('error', error => console.error('[CLIENT]', error.message));
     client.once('clientReady', async () => {
         console.log(`✅ Timmy Max v3.3 conectado como ${client.user.tag}`);
+        if (require.main === module && ai.provider === 'openai') {
+            require('./src/openai-provider').checkChatModels(process.env.OPENAI_API_KEY)
+                .then(status => console.log('[IA] Catálogo OpenAI:', status))
+                .catch(() => console.warn('[IA] No se pudo consultar el catálogo de OpenAI.'));
+        }
         giveaways.start(); birthdays.start(); verification.start(client); analytics.start(); serverTags.start();
         emojis.refresh().catch(error => console.warn('[EMOJI] Usando los equivalentes de teclado:', error.code || error.name));
         for (const guild of client.guilds.cache.values()) {

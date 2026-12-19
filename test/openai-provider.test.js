@@ -1,8 +1,19 @@
 'use strict';
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {makeRequest,createOpenAIGenerate}=require('../src/openai-provider');
+const {makeRequest,createOpenAIGenerate,checkChatModels}=require('../src/openai-provider');
 const {conversationReasoning}=require('../src/ai-generation');
+
+test('startup checks only the chat model IDs without generating text or logging account data', async () => {
+ const status = await checkChatModels('fake', async (url, options) => {
+  assert.equal(url, 'https://api.openai.com/v1/models');
+  assert.equal(options.method ?? 'GET', 'GET');
+  assert.equal(options.headers.Authorization, 'Bearer fake');
+  return Response.json({data:[{id:'gpt-6.2-sol'}, {id:'private-model'}]});
+ });
+ assert.equal(status, 'gpt-6.2-sol disponible, gpt-6.3-astra sin confirmar');
+ assert.equal(await checkChatModels('fake',async()=>new Response('private',{status:403})), 'HTTP 403');
+});
 
 test('maps conversation, images and JSON mode without storing requests',()=>{
  const r=makeRequest({model:'gpt-6-luna',contents:[{role:'model',parts:[{text:'Hola'}]},{role:'user',parts:[{inlineData:{mimeType:'image/png',data:'abcd'}},{text:'JSON'}]}],config:{systemInstruction:'Return JSON',responseMimeType:'application/json',maxOutputTokens:500}});
@@ -13,6 +24,40 @@ test('maps conversation, images and JSON mode without storing requests',()=>{
  assert.equal(r.max_completion_tokens,500);
  assert.equal(r.reasoning_effort,'none');
  assert.equal(r.store,false);
+});
+test('Sol and Astra use supported reasoning for text and images and preserve the caller’s limits',()=>{
+ for(const [model,defaultEffort] of [['gpt-6.2-sol','low'],['gpt-6.3-astra','medium']]){
+  assert.equal(makeRequest({model,contents:'Hola'}).reasoning_effort,defaultEffort);
+  for(const [reasoningEffort,expected] of [['none',defaultEffort],['low','low'],['medium','medium']]){
+   const request=makeRequest({model,contents:[{role:'user',parts:[
+    {inlineData:{mimeType:'image/jpeg',data:'abcd'}},{text:'Describe esta foto'}
+   ]}],config:{reasoningEffort,maxOutputTokens:3400}});
+   assert.equal(request.model,model);
+   assert.equal(request.reasoning_effort,expected);
+   assert.equal(request.messages[0].content[0].image_url.url,'data:image/jpeg;base64,abcd');
+   assert.equal(request.max_completion_tokens,3400);
+   assert.equal(request.store,false);
+  }
+ }
+});
+test('Sol and Astra never retry with none or switch models on failure',async()=>{
+ for(const model of ['gpt-6.2-sol','gpt-6.3-astra']){
+  for(const status of [400,401,403,404,429,500]){
+   const calls=[];
+   const generate=createOpenAIGenerate('test-key',async(url,options)=>{
+    calls.push({body:JSON.parse(options.body),signal:options.signal});
+    return Response.json({error:{param:'reasoning_effort',code:'unsupported_value'}},{status});
+   });
+   await assert.rejects(generate({model,contents:'Hola'}),{status});
+   assert.equal(calls.length,status===400?2:1);
+   assert.equal(calls[0].body.model,model);
+   if(status===400){
+    const {reasoning_effort,...fallback}=calls[0].body;
+    assert.deepEqual(calls[1].body,fallback);
+    assert.equal(calls[1].signal,calls[0].signal);
+   }
+  }
+ }
 });
 test('maps constrained tool proposal and never executes it',async()=>{
  const generate=createOpenAIGenerate('test-key',async(url,opts)=>{
