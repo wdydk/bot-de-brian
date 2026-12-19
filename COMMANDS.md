@@ -50,7 +50,8 @@ Timmy busca la mejor variante de reproducción sin marca de TikTok y conserva su
 | Comando | Función | Acceso |
 | --- | --- | --- |
 | `>emojis` | Colección de Timmy. El dueño de la aplicación importa el ZIP por DM con `>emojis importar` | Miembros |
-| `>ask [pregunta] [foto adjunta]` | Pregunta por texto o adjunta una foto para leerla con Gemini. En `/ask`, selecciona `imagen`. Alias `ia`. | Miembros |
+| `>ask [pregunta] [foto adjunta]` | Pregunta por texto o adjunta una foto. En `/ask`, selecciona `imagen`. Alias `ia`. | Miembros |
+| `>setup creador` | Abre por DM el selector privado de servidores para compartir GPT-6.3 Astra o volver a GPT-6.2 Sol. | Solo Brian |
 | `>forget` | Borra tu contexto de IA de este chat · Alias: `clearmem` | Miembros |
 | `>privacy` | Explica el uso de datos de IA y snipe | Miembros |
 

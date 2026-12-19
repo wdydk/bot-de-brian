@@ -10,6 +10,7 @@ const { createAudioPlayer, NoSubscriberBehavior, VoiceConnectionStatus } = requi
 const { buildBot } = require('../index');
 const { Store } = require('../src/core');
 const { Assistant } = require('../src/ai');
+const { CREATOR_ID } = require('../src/sensei');
 const { toneBuffer } = require('../src/music');
 const { TikTokDownloads } = require('../src/tiktok');
 
@@ -38,7 +39,7 @@ function prepareAudio(dir) {
     ]));
 }
 
-function fixture(t) {
+function fixture(t, assistant) {
     const directory=fs.mkdtempSync(path.join(os.tmpdir(),'timmy-commands-'));
     const store=new Store(directory);
     prepareAudio(directory);
@@ -104,7 +105,7 @@ function fixture(t) {
     guild.channels={cache:new Collection([[CHANNEL,text],[CATEGORY,category],[VOICE,voice],[ANNOUNCEMENTS,announcements]]),
         fetch:async id=>id?guild.channels.cache.get(id):guild.channels.cache};
     for(const m of members.values())m.voice={channelId:VOICE,channel:voice,serverMute:false};
-    const ai=new Assistant({key:'',generate:async req=>({text:
+    const ai=assistant || new Assistant({key:'',generate:async req=>({text:
         req.config.systemInstruction.includes('borrador de anuncio')?'{embed}$v{description: Hola}':'Respuesta de prueba'
     })});
     const app=buildBot({store,client,ai});
@@ -193,6 +194,64 @@ function fixture(t) {
     }
     return {app,store,invoke,publishDraw,deletedAndEditedMessages,nativeCall,member,messages,mediaMessage,dm,dmMessage};
 }
+
+test('solo Brian administra Astra y el servidor elegido no comparte el beneficio con los DM', async t => {
+    const requests = [];
+    const ai = new Assistant({openaiKey:'fake', generate:async req => {
+        requests.push(req);
+        return {text:'Una explicación de prueba.'};
+    }});
+    const {app, store, member, nativeCall, dm, dmMessage} = fixture(t, ai);
+    member(CREATOR_ID, 80, true);
+    const [home] = await nativeCall('setup', {}, CREATOR_ID);
+    assert.match(JSON.stringify(home.components), /tm:creator:open/);
+    const [ownerHome] = await nativeCall('setup', {}, OWNER);
+    assert.doesNotMatch(JSON.stringify(ownerHome), /tm:creator|Astra/);
+    assert.match((await dmMessage('>setup creador', OWNER))[0].content, /Solo el creador/);
+    const [panel] = await dmMessage('>setup creador', CREATOR_ID);
+    assert.equal(panel.components[0].components[0].options[0].value, G);
+    const ask = who => nativeCall('ask', {pregunta:'Explica el ciclo del agua.'}, who);
+    await ask(OWNER);
+    assert.equal(requests.at(-1).model, 'gpt-6.2-sol');
+    const change = async (actor, action) => {
+        let payload;
+        const send = async data => { payload = data; };
+        await app.client.listeners('interactionCreate')[0]({
+            ...dm, customId:'tm:creator:' + action + ':0:' + G, user:{id:actor},
+            isButton:()=>true, deferUpdate:noop, editReply:send, reply:send
+        });
+        return payload;
+    };
+    assert.match((await change(OWNER,'on')).content,/Solo el creador/);
+    assert.equal(store.guild(G).astraEnabled,false);
+    await change(CREATOR_ID,'on');
+    for (const user of [OWNER,OTHER]) {
+        await ask(user);
+        assert.equal(requests.at(-1).model, 'gpt-6.3-astra');
+        assert.match((await nativeCall('ask',{pregunta:'¿Qué modelo usas?'},user))[0].content,/gpt-6\.3-astra/);
+    }
+    const image = {url:'https://cdn.discordapp.com/attachments/'+CHANNEL+'/510000000000000001/test.png',size:68};
+    await nativeCall('ask', {pregunta:'Describe la foto', imagen:image}, OTHER);
+    assert.equal(requests.at(-1).model, 'gpt-6.3-astra');
+    assert.ok(requests.at(-1).contents.at(-1).parts.some(p => p.inlineData?.mimeType === 'image/png'));
+    await nativeCall('translate', {idioma:'es', texto:'hello'}, OTHER);
+    assert.equal(requests.at(-1).model, 'gpt-6.3-astra');
+    assert.match(requests.at(-1).config.systemInstruction,/traduce/);
+    await nativeCall('support', {pregunta:'Necesito ayuda para organizar mi comunidad'}, OTHER);
+    assert.equal(requests.at(-1).model, 'gpt-6.3-astra');
+    assert.match(requests.at(-1).config.systemInstruction,/soporte de Timmy/);
+    await dmMessage('>ask Explica el ciclo del agua.', OTHER);
+    assert.equal(requests.at(-1).model, 'gpt-6.2-sol');
+    await change(CREATOR_ID,'off');
+    await ask(OTHER);
+    assert.equal(requests.at(-1).model, 'gpt-6.2-sol');
+    await ask(CREATOR_ID);
+    assert.equal(requests.at(-1).model, 'gpt-6.3-astra');
+    const count = requests.length;
+    store.patchGuild(G, {ai:false});
+    await ask(CREATOR_ID);
+    assert.equal(requests.length, count);
+});
 
 test('hug, kiss y slap funcionan sin activar Social Center y conservan las preferencias del DM', async t => {
     const {app,store,nativeCall,dm,dmMessage}=fixture(t);

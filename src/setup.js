@@ -5,6 +5,7 @@ const {
     EmbedBuilder, MessageFlags, RoleSelectMenuBuilder, StringSelectMenuBuilder, UserSelectMenuBuilder
 } = require('discord.js');
 const { isAdmin } = require('./access');
+const { CREATOR_ID } = require('./sensei');
 const { canConfigure, roleIds, policyOf, savePolicy } = require('./staff-policy');
 const { UserError } = require('./core');
 const { P } = require('./permissions');
@@ -142,6 +143,10 @@ function setupPage(ctx, cfg, page = 'home', notice = '') {
             .setPlaceholder('Elige una función').addOptions(available)));
         rows.push(row(button(ctx, 'quick-start', 'Inicio rápido', ButtonStyle.Primary), button(ctx, 'designs', 'Embeds'),
             button(ctx, 'prefix', 'Prefijo')));
+        if (ctx.user.id === CREATOR_ID) {
+            rows.at(-1).addComponents(new ButtonBuilder().setCustomId('tm:creator:open')
+                .setLabel('Setup del creador').setStyle(ButtonStyle.Primary));
+        }
     } else if (page === 'quick-start') {
         const welcomeCount = greetings(cfg, 'welcome').length;
         card.setTitle('Inicio rápido').setDescription('Prepara los registros, el soporte y el mensaje que reciben los nuevos miembros.').addFields(

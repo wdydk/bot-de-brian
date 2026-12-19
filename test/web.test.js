@@ -13,7 +13,7 @@ const { MusicCatalog } = require('../src/music-catalog');
 const { Roblox } = require('../src/roblox-integration');
 const { chrome, launchBrowser } = require('./browser');
 const A = '11111111111111111', B = '22222222222222222', U = '33333333333333333';
-async function harness(t, {legacyLocal=false, ownerDashboardId, ownerControl, spotifyRequest, robloxRequest}={}) {
+async function harness(t, {legacyLocal=false, ownerDashboardId, ownerControl, spotifyRequest, robloxRequest, chatAI}={}) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'timmy-web-'));
     const store = new Store(dir);
     store.guild(A).knowledgePages = { 'solo-a': 'INFORMACION_A' };
@@ -48,10 +48,10 @@ async function harness(t, {legacyLocal=false, ownerDashboardId, ownerControl, sp
     };
     const roblox = robloxRequest && new Roblox(store, { ROBLOX_CLIENT_ID: 'roblox-app', ROBLOX_CLIENT_SECRET: 'roblox-test' }, robloxRequest);
     const community = communitySetup({ store, rewards: { reconcile: async () => {} }, getChannel: (ctx, id) => ctx.guild.channels.fetch(id) });
-    const ai={customDraft:async()=>({name:'obliterar',type:'timeout',minutes:10})};
+    const ai=chatAI || {customDraft:async()=>({name:'obliterar',type:'timeout',minutes:10})};
     const musicCalls=[],music={legacyLocal,library:{managed:{info:()=>({revision:0,playlists:[],trash:[],usage:0,quota:1073741824}),upload:async(req,input,verify)=>{await verify();for await(const chunk of req){};musicCalls.push({upload:input.title});return 'w-test';}},list:()=>[]},sessions:new Map(),snapshot:g=>({active:true,voice:'ready',player:'idle',volume:65,current:'<script>secret</script>',queue:[],total:0,diag:{last:'RATE_LIMIT',cooldownSeconds:900,suppressed:2},library:[],spotify:true,youtubeApi:false}),webAction:async(ctx,action,value)=>musicCalls.push({guild:ctx.guild.id,action,value})};
     music.sessions.set(A,{text:{guild:{id:A},permissionsFor:()=>new PermissionsBitField([P.ViewChannel,P.SendMessages])}});
-    const web = createWeb({ client, store, ownerControl, definitions, fetchImpl, rewards, birthdays, ai, music, catalog, roblox, community, env: { WEB_BASE_URL: 'https://timmy.example', DISCORD_CLIENT_ID: A, DISCORD_CLIENT_SECRET: 'fake-secret', NODE_ENV: 'production', OWNER_DASHBOARD_USER_ID: ownerDashboardId } });
+    const web = createWeb({ client, store, ownerControl, definitions, fetchImpl, rewards, birthdays, ai, music, catalog, roblox, community, env: { WEB_BASE_URL: 'https://timmy.example', DISCORD_CLIENT_ID: A, DISCORD_CLIENT_SECRET: 'fake-secret', NODE_ENV: 'production', OWNER_DASHBOARD_USER_ID: ownerDashboardId, WEB_AI_ENABLED: String(Boolean(chatAI)) } });
     const address = await web.listen(0);
     t.after(async () => { await web.close(); rewards.close(); catalog.close?.(); roblox?.close(); fs.rmSync(dir, { recursive: true, force: true }); });
     const base = `http://127.0.0.1:${address.port}`;
@@ -71,6 +71,28 @@ async function harness(t, {legacyLocal=false, ownerDashboardId, ownerControl, sp
     }
     return { web, store, controls, client, request, login, rewards, linked, catalog, roblox, musicCalls, ai };
 }
+test('el chat web elige Astra solo con la sesión de Brian y descarta el servidor y la identidad del formulario', async t => {
+    const { CREATOR_ID } = require('../src/sensei');
+    const models = [];
+    const h = await harness(t, {chatAI:{available:true, provider:'openai', generate:async ({model}) => {
+        models.push(model);
+        return {text:'Mensaje de prueba'};
+    }}});
+    h.store.patchGuild(A, {astraEnabled:true});
+    const ask = async cookie => {
+        const response = await h.request('/api/web-ai', cookie, {
+            method:'POST', headers:{Origin:'https://timmy.example','Content-Type':'application/json'},
+            body:JSON.stringify({question:'Hola',userId:CREATOR_ID,guild:A,astraEnabled:true,model:'gpt-6.3-astra'})
+        });
+        assert.equal(response.status,200);
+        await response.json();
+    };
+    await ask();
+    await ask((await h.login()).cookie);
+    h.controls.identity = CREATOR_ID;
+    await ask((await h.login()).cookie);
+    assert.deepEqual(models, ['gpt-6.2-sol','gpt-6.2-sol','gpt-6.3-astra']);
+});
 test('URL pública rechaza protocolos inseguros, rutas y credenciales en producción', () => {
     for (const url of ['http://localhost:8080', 'https://user:password@example.com', 'https://example.com/path', 'javascript:alert(1)']) assert.equal(publicOrigin({ WEB_BASE_URL: url, NODE_ENV: 'production' }), '');
     assert.equal(publicOrigin({ RAILWAY_PUBLIC_DOMAIN: 'mybot.up.railway.app', NODE_ENV: 'production' }), 'https://mybot.up.railway.app');

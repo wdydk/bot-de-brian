@@ -333,7 +333,8 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                         return json(400,{message:'Acción inválida.'});
                     }
                     const action=typeof input?.question==='string'?suggestion(input.question):null;
-                    const answer=await webAI.ask(session?.user?.id||req.socket.remoteAddress||'anonymous',input?.question,input?.history);
+                    const userId = session?.expires > Date.now() && sessions.get(sid) === session ? session.user?.id : undefined;
+                    const answer=await webAI.ask(userId||req.socket.remoteAddress||'anonymous',input?.question,input?.history,userId);
                     return json(200,{answer,action});
                 }catch(error){return json(error instanceof WebAIError||error instanceof WebError?error.status:error instanceof UserError?400:503,{message:error instanceof WebAIError||error instanceof WebError||error instanceof UserError?error.message:'No pude completar la solicitud. Revisa Discord antes de repetir una acción.'});}
             }

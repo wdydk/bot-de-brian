@@ -1,5 +1,17 @@
 'use strict';
 
+const { SOL_MODEL, ASTRA_MODEL } = require('./ai-generation');
+
+// Sol and Astra reject "none", including on image and tool requests.
+function requiresReasoning(model) {
+    return model === SOL_MODEL || model === ASTRA_MODEL;
+}
+function reasoningEffort(model, requested) {
+    if (!requiresReasoning(model)) return requested === 'low' ? 'low' : 'none';
+    if (requested === 'low' || requested === 'medium') return requested;
+    return model === ASTRA_MODEL ? 'medium' : 'low';
+}
+
 // Adapter for the existing Assistant contract. No commands are executed here.
 function schema(node) {
     if (Array.isArray(node)) return node.map(schema);
@@ -21,7 +33,7 @@ function makeRequest(options) {
         messages.push({role,content:parts});
     }
     const body={model,messages,max_completion_tokens:config.maxOutputTokens||1200,
-        reasoning_effort:config.reasoningEffort==='low'?'low':'none',store:false};
+        reasoning_effort:reasoningEffort(model,config.reasoningEffort),store:false};
     if(config.responseMimeType==='application/json') body.response_format={type:'json_object'};
     const declarations=(config.tools||[]).flatMap(t=>t.functionDeclarations||[]);
     if(declarations.length){
@@ -44,7 +56,8 @@ function createOpenAIGenerate(key,fetchImpl=globalThis.fetch){
         if(response.status===400){
             const failure=await response.json().catch(()=>null);
             if(failure?.error?.param==='reasoning_effort'){
-                if(failure.error.code==='unsupported_parameter'){
+                if(failure.error.code==='unsupported_parameter' ||
+                    (failure.error.code==='unsupported_value' && requiresReasoning(request.model))){
                     const {reasoning_effort,...fallback}=request;
                     response=await send(fallback);
                 }else if(failure.error.code==='unsupported_value'&&request.reasoning_effort==='low'){
@@ -63,4 +76,17 @@ function createOpenAIGenerate(key,fetchImpl=globalThis.fetch){
         return {text:message.content||'',functionCalls,candidates:[{finishReason:choice.finish_reason}],usage:data.usage};
     };
 }
-module.exports={makeRequest,createOpenAIGenerate};
+
+// One read-only check at startup. Never log credentials, account metadata or
+// the rest of the model catalogue. A key may allow inference but not listing.
+async function checkChatModels(key, fetchImpl = globalThis.fetch) {
+    const response = await fetchImpl('https://api.openai.com/v1/models', {
+        headers: { Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) return 'HTTP ' + response.status;
+    const { data } = await response.json();
+    const ids = new Set(data.map(entry => entry.id));
+    return [SOL_MODEL, ASTRA_MODEL].map(id => id + (ids.has(id) ? ' disponible' : ' sin confirmar')).join(', ');
+}
+
+module.exports={makeRequest,createOpenAIGenerate,checkChatModels};
