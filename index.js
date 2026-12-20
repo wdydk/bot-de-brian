@@ -4,7 +4,7 @@ const path = require('node:path');
 const {
     Client, GatewayIntentBits: I, Partials, EmbedBuilder, ActivityType,
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, AttachmentBuilder, MessageFlags,
-    ApplicationIntegrationType, InteractionContextType
+    ApplicationIntegrationType, InteractionContextType, escapeMarkdown
 } = require('discord.js');
 const { UserError, cut, idOf, integer, duration, tokenize, render, ExpiringCache, Serial, updateKnowledge } = require('./src/core');
 const { P, requirePermission, requireHierarchy, safeRole } = require('./src/permissions');
@@ -57,7 +57,8 @@ const { installAccess, accessArguments, guardCommunityRole, guardEarnedRole, gua
 const { EmojiPack, emojiChoice, catalog } = require('./src/emojis');
 const { parseRequest, saveRequest, removeMemory, listMemory, matchingRule } = require('./src/memory');
 const { Music, generateDependencyReport } = require('./src/music');
-const { lavalinkInfo, formatLavalinkInfo } = require('./src/lavalink-info');
+const { spotifyLibrary } = require('./src/spotify-library');
+const { lavalinkInfo, formatLavalinkInfo, publicMusicStatus } = require('./src/lavalink-info');
 const { MusicSelectionError, parseVoiceInput, supportsSpotifyPlayback, musicLinkInChannel } = require('./src/music-selection');
 const { musicContextKey, spotifyQuery, musicIntent } = require('./src/music-context');
 const { Assistant, casualModeRequest } = require('./src/ai');
@@ -1490,25 +1491,43 @@ function buildBot({ store, client, ai } = {}) {
 
     const musicOptions = { category: 'Música' };
     add('join', 'Conecta al canal de voz', '>join', musicOptions, async ctx => { await music.join(ctx); await ctx.reply('Conectado al canal de voz.'); });
-    add('spotify', 'Vincula Spotify para reproducir en tu dispositivo', '>spotify', { ...musicOptions,private:true,guild:false }, async ctx => {
+    function spotifyOrigin() {
         const origin = require('./src/web').publicOrigin();
         if (!origin || process.env.WEB_ENABLED !== 'true' || !music.catalog.ready()) throw new UserError('El administrador debe configurar Spotify y el panel en Railway.');
-        return privateReply(ctx,'Vincula tu cuenta o actualiza los permisos para el botón «Reproducir en mi Spotify». ' + origin + '/musica/spotify');
+        return origin;
+    }
+    add('spotify', 'Consulta tus listas en privado, vincula Spotify o escucha en tu dispositivo', '>spotify', { ...musicOptions,private:true,guild:false }, async ctx => {
+        if (ctx.isSlash ? ctx.source?.ephemeral !== true : !ctx.guild && (ctx.source?.guildId || ctx.channel?.type !== ChannelType.DM)) {
+            throw new UserError('Usa /spotify directamente para ver tus listas en privado.');
+        }
+        return privateReply(ctx,await spotifyLibrary(music.catalog,ctx.user.id,spotifyOrigin()));
     });
-    add('play', 'Reproduce en voz una pista remota disponible', '>play <enlace o título y artista>', { ...musicOptions, aliases: ['p'], params: [textParam('cancion', 'Enlace de Audius o Spotify, o título y artista')] }, async (ctx, args) => {
+    function spotifyButtons(reference, url = reference?.url) {
+        const row = new ActionRowBuilder();
+        if (url) row.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link)
+            .setLabel(reference ? 'Abrir en Spotify' : 'Buscar en Spotify').setURL(url));
+        if (supportsSpotifyPlayback(reference) && process.env.WEB_ENABLED === 'true' && require('./src/web').publicOrigin() && music.catalog.ready()) {
+            row.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Secondary).setLabel('Reproducir en mi Spotify')
+                .setCustomId('tm:spotify:' + reference.type + ':' + reference.id));
+        }
+        return row.components.length ? [row] : [];
+    }
+    add('play', 'Reproduce en voz canciones, playlists o álbumes disponibles', '>play <enlace o título y artista>', { ...musicOptions, aliases: ['p'], params: [textParam('cancion', 'Canción, playlist o álbum de Spotify, enlace de Audius o título y artista')] }, async (ctx, args) => {
         let track;
         try { track = await music.play(ctx, args.join(' ')); }
         catch (error) {
             if (!(error instanceof MusicSelectionError)) throw error;
-            const row = new ActionRowBuilder();
-            if (error.spotifyUrl) row.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Link)
-                .setLabel(error.reference ? 'Abrir en Spotify' : 'Buscar en Spotify').setURL(error.spotifyUrl));
-            const origin = process.env.WEB_ENABLED === 'true' && require('./src/web').publicOrigin();
-            if (origin && music.catalog.ready() && supportsSpotifyPlayback(error.reference)) {
-                row.addComponents(new ButtonBuilder().setStyle(ButtonStyle.Secondary).setLabel('Reproducir en mi Spotify')
-                    .setCustomId('tm:spotify:' + error.reference.type + ':' + error.reference.id));
-            }
-            return ctx.reply({content:error.message, components:row.components.length ? [row] : [], allowedMentions:{parse:[]}});
+            return ctx.reply({content:error.message, components:spotifyButtons(error.reference,error.spotifyUrl), allowedMentions:{parse:[]}});
+        }
+        if (track.playlist && track.reference) {
+            const name = escapeMarkdown(track.title.replace(/[\r\n<>]/g,' '));
+            const status = track.requestStatus === 'started' ? 'Reproducción iniciada' : 'En cola';
+            const details = [track.count === 1 ? '1 canción' : track.count + ' canciones'];
+            if (track.skipped) details.push('Omitidas por falta de disponibilidad · ' + track.skipped);
+            if (track.truncated) details.push('Fuera del límite de la cola o del proveedor · ' + track.truncated);
+            const content = track.requestStatus === 'failed' ? 'No se pudo iniciar la lista en voz. Puedes abrirla en Spotify.' :
+                status + ' · **' + name + '**\n' + details.join('  •  ') + '\nUsa `/musica queue` para ver las siguientes canciones.';
+            return ctx.reply({content,components:spotifyButtons(track.reference),allowedMentions:{parse:[]}});
         }
         if (track.requestStatus === 'failed') return ctx.reply('No se pudo iniciar esa pista. Un administrador puede ver el último error con >musicdiag.');
         if (track.requestStatus === 'queued') return ctx.reply(`Añadido a la cola: **${track.title}**. El reproductor notificará el inicio o cualquier error.`);
@@ -1528,9 +1547,17 @@ function buildBot({ store, client, ai } = {}) {
         if (!['off', 'song', 'queue'].includes(args[0])) throw new UserError('Usa off, song o queue.');
         await music.action(ctx, 'loop', args[0]); await ctx.reply(`Repetición: ${args[0]}.`);
     });
-    add('queue', 'Muestra las siguientes canciones', '>queue', { ...musicOptions, aliases: ['q'] }, async ctx => {
+    add('queue', 'Muestra las siguientes canciones', '>queue [página]', { ...musicOptions, aliases: ['q'], params:[numParam('pagina','Página de la cola',1,17,false)] }, async (ctx,args=[]) => {
         const s = music.sessions.get(ctx.guild.id);
-        await ctx.reply({ embeds: [embed('Cola musical', `**Actual:** ${s?.current?.track.title || 'Ninguna'}\n${s?.remoteQueueHeld ? '**Cola remota retenida.** Usa `>resume` cuando termine la restricción.\n' : ''}\n${s?.queue.slice(0, 15).map((t, i) => `${i + 1}. ${t.title}`).join('\n') || 'Cola vacía.'}`)] });
+        const queue = s?.queue || [], pages = Math.max(1, Math.ceil(queue.length / 15));
+        const page = integer(args[0] ?? '1', 1, pages), start = (page - 1) * 15;
+        const title = t => escapeMarkdown(String(t.title || 'Pista').replace(/[\r\n<>]/g,' ')).slice(0,200);
+        const upcoming = queue.slice(start,start+15).map((t,i) => (start+i+1) + '. ' + title(t)).join('\n');
+        const current = s?.current?.track ? title(s.current.track) : 'Ninguna';
+        const held = s?.remoteQueueHeld ? '**Cola remota retenida.** Usa `>resume` cuando termine la restricción.\n' : '';
+        const e = embed('Cola musical', '**Actual:** ' + current + '\n' + held + (upcoming || 'Cola vacía.'));
+        if (pages > 1) e.setFooter({text:'Página ' + page + ' de ' + pages + ' · ' + queue.length + ' pendientes' + (page < pages ? ' · >queue ' + (page + 1) : '')});
+        await ctx.reply({embeds:[e],allowedMentions:{parse:[]}});
     });
     add('nowplaying', 'Muestra la pista actual', '>nowplaying', { ...musicOptions, aliases: ['np'] }, async ctx => {
         const s = music.sessions.get(ctx.guild.id);
@@ -1970,6 +1997,13 @@ function buildBot({ store, client, ai } = {}) {
                 await log(ctx.guild,'Asignación masiva de roles',{actor:ctx.user,role:result.roleId,detail:'Asignados: '+result.added+' · Retirados: '+result.removed+' · Omitidos: '+result.skipped+' · Fallidos: '+result.failed+' · Pendientes: '+result.remaining});
                 return;
             }
+            if (interaction.isButton() && interaction.customId.startsWith('tm:splists:')) {
+                const page = /^tm:splists:(\d{17,20}):(\d{1,6})$/.exec(interaction.customId);
+                const privateMessage = interaction.message?.flags?.has(MessageFlags.Ephemeral) || interaction.channel?.type === ChannelType.DM;
+                if (!page || page[1] !== interaction.user.id || !privateMessage) throw new UserError('Abre tus listas en privado con /spotify.');
+                await interaction.deferUpdate();
+                return await interaction.editReply(await spotifyLibrary(music.catalog,interaction.user.id,spotifyOrigin(),Number(page[2])));
+            }
             if (interaction.isButton() && interaction.customId.startsWith('tm:spotify:')) {
                 await interaction.deferReply({flags:MessageFlags.Ephemeral});
                 await music.catalog.playOnDevice(interaction.user.id, interaction.customId.slice(3));
@@ -2180,6 +2214,11 @@ function buildBot({ store, client, ai } = {}) {
     client.on('error', error => console.error('[CLIENT]', error.message));
     client.once('clientReady', async () => {
         console.log(`✅ Timmy Max v3.3 conectado como ${client.user.tag}`);
+        if (require.main === module && (music.lavahostCatalog || music.lavaCatalog || music.multiCatalog)) {
+            lavalinkInfo().then(info => console.log('[MUSIC] Estado del catálogo ·', publicMusicStatus(info).message,
+                '· API de Spotify', music.catalog.ready() ? 'configurada' : 'pendiente'))
+                .catch(() => console.warn('[MUSIC] No se pudo comprobar el catálogo de voz.'));
+        }
         if (require.main === module && ai.provider === 'openai') {
             require('./src/openai-provider').checkChatModels(process.env.OPENAI_API_KEY)
                 .then(status => console.log('[IA] Catálogo OpenAI:', status))

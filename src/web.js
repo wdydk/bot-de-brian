@@ -524,7 +524,7 @@ function createWeb({ client, store, definitions=[], slashDefinitions=[], rewards
                 const linkForm='<form method="post" action="/musica/spotify">'+csrf+'<button class="button">'+(linked?'Actualizar permisos':'Vincular Spotify')+'</button></form>';
                 const unlinkForm=linked?'<form method="post" action="/musica/spotify/quitar">'+csrf+'<button class="quiet">Desvincular Spotify</button></form>':'';
                 return reply(res,200,layout('Spotify','<section class="plain"><h1>Tu Spotify</h1><p>'+(linked?'Tu cuenta está vinculada. ':'')+
-                    'El botón «Reproducir en mi Spotify» inicia la música en tu dispositivo activo. Necesitas Spotify Premium para este control. Puedes abrir los enlaces directamente sin vincular tu cuenta.</p>'+linkForm+unlinkForm+'</section>',session));
+                    'Usa <code>/spotify</code> en Discord para ver tus listas en privado. Con Spotify Premium, «Reproducir en mi Spotify» inicia la música en tu dispositivo activo.</p><p>Para escuchar en voz, usa <code>/musica play</code> con un enlace público de canción, playlist o álbum. Timmy busca las pistas disponibles en su catálogo de voz. No necesitas vincular tu cuenta para compartir un enlace.</p>'+linkForm+unlinkForm+'</section>',session));
             }
             if(route==='/status'||route==='/status.json'){
                 const s=publicCenter.status(client);

@@ -216,11 +216,11 @@ Con `GEMINI_API_KEY` y sin clave de OpenAI, o con `AI_PROVIDER=gemini`, Timmy us
 
 ## Música en Discord y Spotify
 
-Entra al canal de voz y pega el enlace de una canción de Audius en el chat de esa llamada o en un canal de música como `#music-24-7`. Timmy reproduce el audio completo en directo y muestra el título, el artista y los controles. En otro canal de texto, usa `>play enlace` o `/play`. Las pistas públicas de hasta 30 minutos se transmiten sin archivos locales, sujeto a los permisos del proveedor.
+Entra en voz y usa `/musica play` o `>play enlace` con una canción, playlist pública o álbum de Spotify. También puedes pegar el enlace en el chat de la llamada o en un canal como `#music-24-7`, pedir una pista de Audius o escribir un título con artista.
 
-También puedes pegar un enlace de canción de Spotify: Timmy intenta identificar una grabación disponible en Audius por identificadores independientes; no retransmite audio de Spotify. La coincidencia depende del catálogo y permisos de uso. Las URLs regionales y los parámetros de compartir identifican la misma canción. Por título y artista se busca directamente en Audius. No se garantizan todos los títulos ni playlists de Spotify.
+Timmy envía el enlace canónico al catálogo de voz configurado. Con Lavahost o un nodo compatible de Lavalink, las listas y los álbumes cuentan como una solicitud. Se conserva el orden, incluidas las repeticiones, hasta completar 250 pistas pendientes. Timmy indica cuántas pudo cargar y cuántas omitió. Usa `>queue 2` o `/musica queue pagina:2` para avanzar por la cola. El audio en Discord depende del proveedor y de los permisos de uso. Timmy no retransmite la sesión de Spotify.
 
-Los enlaces de Audius y la búsqueda pública de identificadores en Wikidata funcionan sin configurar claves. Opcionalmente, un operador que ya tenga una suscripción a Musicfetch puede configurar `MUSICFETCH_TOKEN` en Railway para ampliar las coincidencias. El botón **Reproducir en mi Spotify** permite escuchar en el dispositivo activo de quien lo pulsa si tiene Premium y ha vinculado su cuenta en `>spotify`.
+Para consultar tus listas personales, usa `/spotify`, vincula tu cuenta y repite el comando. La respuesta aparece en privado. Con `>spotify` en un servidor se envía por mensaje directo. Puedes abrir una lista en la app o pulsar **Reproducir en mi Spotify** para escucharla en tu dispositivo activo con Premium. La consulta de tus listas no las pone en la cola del servidor. Para pedir una lista en voz, elige un enlace público.
 
 ### Comprobar la voz
 

@@ -55,7 +55,8 @@ const familyInviteSteps = [
 ];
 const steps = {
     help: ['Escribe el nombre de un comando o una categoría para ver sus opciones.'],
-    play: ['Entra a un canal de voz. Escribe el título y el artista, o pega un enlace de Audius o Spotify.'],
+    play: ['Entra a un canal de voz. Pega un enlace de canción, playlist pública o álbum de Spotify, un enlace de Audius o el título y el artista.'],
+    spotify: ['Vincula tu cuenta y vuelve a usar /spotify para consultar tus listas en privado. El control de tu dispositivo requiere Premium.'],
     volume: ['Entra al mismo canal de voz que Timmy. Indica un número de 0 a 100.'],
     loop: ['Elige song para repetir la canción, queue para repetir la cola u off para desactivar la repetición.'],
     ticket: ['Abre el panel que Timmy te indique, elige un motivo y completa el formulario. Si el servidor aún no tiene panel, contacta con su equipo.'],

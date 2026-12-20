@@ -128,8 +128,8 @@ Cuando falte información, responde directamente a la última pregunta de Timmy 
 | Comando | Función | Acceso |
 | --- | --- | --- |
 | `>join` | Conecta al canal de voz | Miembros |
-| `>spotify` | Vincula Spotify o actualiza permisos para reproducir en tu dispositivo | Miembros |
-| `>play <nombre o enlace>` | Reproduce Audius por enlace, identifica grabaciones de Spotify o busca por título e ID local · Alias: `p` | Miembros |
+| `>spotify` | Vincula tu cuenta, consulta tus listas en privado y controla tu dispositivo Spotify con Premium | Miembros |
+| `>play <nombre o enlace>` | Pide una canción, playlist pública o álbum de Spotify, una pista de Audius o un título con artista · Alias `p` | Miembros |
 | `>stop` | Detiene y desconecta · Alias: `leave`, `disconnect` | Miembros |
 | `>skip` | Salta la pista · Alias: `next` | Miembros |
 | `>pause` | Pausa la música | Miembros |
@@ -137,7 +137,7 @@ Cuando falte información, responde directamente a la última pregunta de Timmy 
 | `>shuffle` | Mezcla la cola | Miembros |
 | `>volume <0-100>` | Ajusta el volumen de 0 a 100 · Alias: `vol` | Miembros |
 | `>loop off\|song\|queue` | Cambia el modo de repetición | Miembros |
-| `>queue` | Muestra las siguientes canciones · Alias: `q` | Miembros |
+| `>queue [página]` | Muestra las siguientes canciones en páginas de 15 · Alias `q` | Miembros |
 | `>nowplaying` | Muestra la pista actual · Alias: `np` | Miembros |
 | `>audiotest` | Prueba la voz con un tono suave | Administrador / dueño |
 | `>musicdiag` | Diagnóstico de la sesión de audio | Administrador / dueño |

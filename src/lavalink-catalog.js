@@ -15,9 +15,12 @@ function soundcloudLink(value) {
 }
 function catalogTrack(row, source = 'spotify') {
     const info = row?.info;
-    const ref = parseSpotifyLink(info?.uri);
-    const url = source === 'soundcloud' ? soundcloudLink(info?.uri) : ref?.url;
-    if (info?.sourceName !== source || !url || (source === 'spotify' && (ref?.type !== 'track' || ref.id !== info.identifier || row.pluginInfo?.isPreview !== false)) ||
+    // Managed results use the Spotify URL as their identity, even when the
+    // gateway supplies a different source name or its own internal identifier.
+    if (!info || typeof info.uri !== 'string' || (source !== 'lavahost' && info.sourceName !== source)) return null;
+    const ref = source === 'soundcloud' ? null : parseSpotifyLink(info.uri);
+    const url = source === 'soundcloud' ? soundcloudLink(info.uri) : ref?.type === 'track' && ref.url;
+    if (!url || (source === 'spotify' && (ref.id !== info.identifier || row.pluginInfo?.isPreview !== false)) ||
         row.pluginInfo?.isPreview === true || info.isStream !== false ||
         !Number.isFinite(info.length) || info.length <= 0 || info.length > 1800000 ||
         typeof row.encoded !== 'string' || !row.encoded.length || row.encoded.length > 65536 ||
@@ -28,6 +31,45 @@ function catalogTrack(row, source = 'spotify') {
         artist: String(info.author || '').trim().slice(0, 120), duration: info.length / 1000,
         url, catalogSource: source, thumbnail: artworkUrl(info.artworkUrl), isrc: /^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(code) ? code : null
     };
+}
+
+async function loadSpotifyCollection(api, ref, {lavahost = false, limit = 250} = {}) {
+    const url = typeof ref === 'string' ? ref : ref?.url;
+    const parsed = typeof url === 'string' && parseSpotifyLink(url);
+    if (!['playlist', 'album'].includes(parsed?.type) || parsed.url !== url ||
+        (typeof ref !== 'string' && (ref.type !== parsed.type || ref.id !== parsed.id))) {
+        throw new UserError('Pega un enlace de playlist o álbum de Spotify.');
+    }
+    if (!Number.isSafeInteger(limit) || limit <= 0) throw new UserError('No hay espacio para más canciones en la cola.');
+    const result = await api.call('/v4/loadtracks?identifier=' + encodeURIComponent(url));
+    if (result?.loadType === 'empty') return null;
+    const data = result?.data;
+    if (result?.loadType !== 'playlist' || !Array.isArray(data?.tracks)) {
+        throw new UserError('El catálogo no devolvió una playlist o álbum compatible.');
+    }
+    // Lavalink v4 only requires a name and selectedTrack in info. LavaSrc
+    // supplies the collection URL and the full track count in pluginInfo.
+    for (const metadata of [data, data.info, data.pluginInfo]) {
+        for (const link of [metadata?.url, metadata?.uri]) {
+            if (link != null && (typeof link !== 'string' || parseSpotifyLink(link)?.url !== url)) {
+                throw new UserError('El catálogo devolvió una lista distinta a la solicitada.');
+            }
+        }
+    }
+    const tracks = [];
+    let skipped = 0;
+    for (const row of data.tracks) {
+        if (tracks.length >= Math.min(250, limit)) break;
+        const track = catalogTrack(row, lavahost ? 'lavahost' : 'spotify');
+        if (track) tracks.push(track);
+        else skipped++;
+    }
+    if (!tracks.length) return null;
+    const name = typeof data.info?.name === 'string' && data.info.name.trim().slice(0, 200);
+    const title = name || (parsed.type === 'album' ? 'Álbum de Spotify' : 'Playlist de Spotify');
+    const total = data.pluginInfo?.totalTracks;
+    const count = Number.isSafeInteger(total) ? Math.max(total, data.tracks.length) : data.tracks.length;
+    return {title, tracks, skipped, truncated: count - tracks.length - skipped};
 }
 
 function matchRecording(tracks, query) {
@@ -98,19 +140,8 @@ async function loadLavahostTrack(api,{raw,ref}){
     // For a URL, accept only a candidate with the exact canonical Spotify identity.
     const rows=data?.loadType==='track'?[data.data]:data?.loadType==='search' && Array.isArray(data.data)?data.data:null;
     if(!rows)throw new UserError('Lavahost devolvió un tipo de respuesta no compatible. Usa un enlace de una canción individual.');
-    const tracks=rows.slice(0,30).map(row=>{
-        const i=row?.info, spotify=parseSpotifyLink(i?.uri);
-        if(spotify?.type!=='track' || (ref && spotify.url!==ref.url) ||
-            row.pluginInfo?.isPreview===true || i.isStream!==false ||
-            !Number.isFinite(i.length)||i.length<=0||i.length>1800000||
-            typeof row.encoded!=='string'||!row.encoded.length||row.encoded.length>65536||
-            typeof i.title!=='string'||!i.title.trim())return null;
-        const isrc=String(i.isrc||'').toUpperCase().replace(/-/g,'');
-        return {lavaEncoded:row.encoded,lavaCatalog:true,catalogSource:'lavahost',
-            title:i.title.trim().slice(0,200),artist:String(i.author||'').trim().slice(0,120),
-            duration:i.length/1000,url:spotify.url,thumbnail:artworkUrl(i.artworkUrl),
-            isrc:/^[A-Z]{2}[A-Z0-9]{3}\d{7}$/.test(isrc)?isrc:null};
-    }).filter(Boolean);
+    const tracks=rows.slice(0,30).map(row=>catalogTrack(row,'lavahost'))
+        .filter(track=>track && (!ref || track.url===ref.url));
     if(!tracks.length)return null;
     if(ref)return tracks[0];
     // Match a complete artist name, not a substring or all collaborators together.
@@ -127,4 +158,4 @@ async function loadLavahostTrack(api,{raw,ref}){
     const choices=[...distinct.values()].slice(0,5).map(t=>t.title.slice(0,75)+' · '+t.artist.slice(0,60)+'\n<'+t.url+'>');
     throw new MusicSelectionError('Hay varias versiones que coinciden. Elige su enlace con >play.\n'+choices.join('\n'));
 }
-module.exports = { loadCatalogTrack, searchCatalog, soundcloudLink, loadSoundcloud, loadLavahostTrack };
+module.exports = { loadCatalogTrack, searchCatalog, soundcloudLink, loadSoundcloud, loadLavahostTrack, loadSpotifyCollection };

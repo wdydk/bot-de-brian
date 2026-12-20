@@ -1,8 +1,12 @@
 # Música en directo — Timmy
 
-El modo predeterminado no requiere subir archivos ni registrar una biblioteca. Entra en voz y pega una URL de Audius en un canal de música, o usa `>play enlace`, `/play`, o `>play título artista`. La fuente debe permitir la reproducción y el uso correspondiente. Timmy conserva los controles de voz y la cola.
+El modo predeterminado no requiere subir archivos ni registrar una biblioteca. Entra en voz y pega una URL de Audius en un canal de música, o usa `>play enlace`, `/musica play` o `>play título artista`. La fuente debe permitir la reproducción y el uso correspondiente. Timmy conserva los controles de voz y la cola.
 
-Spotify no proporciona un stream de audio completo para Discord. El resolver puede identificar una grabación disponible en Audius a través de identificadores independientes; si no existe, ofrece abrir Spotify. No selecciona una grabación ambigua ni extrae audio de Spotify o YouTube. No se garantizan todas las canciones ni playlists.
+### Listas y álbumes de Spotify
+
+Con `MUSIC_CATALOG=lavahost`, `lavasrc` o `multi` con la fuente Spotify habilitada, Timmy consulta el enlace público de la playlist o álbum en el catálogo mediante `/v4/loadtracks`. Solo acepta una colección y descarta las pistas incompatibles, los adelantos declarados y las pistas de más de 30 minutos. Si el catálogo solo ofrece parte de la lista, la cola incluye las pistas recibidas hasta agotar las 250 plazas. Un administrador puede comprobar un enlace con `>musicdiag enlace` sin iniciar audio. El modo Audius admite coincidencias individuales. Spotify no proporciona audio directo para Discord.
+
+Para consultar tus propias listas o las que sigues, usa `/spotify`. La [API de Spotify](https://developer.spotify.com/personal/documentation/web-api/reference/get-a-list-of-current-users-playlists) permite leerlas con la autorización de tu cuenta. Las páginas de cuatro listas aparecen en una respuesta privada. El [control del dispositivo](https://developer.spotify.com/documentation/web-api/reference/start-a-users-playback) requiere Spotify Premium. Las credenciales personales se usan solo con Spotify. No se envían al nodo de voz.
 
 Diagnóstico: `>audiotest`, luego `>musicdiag`, y prueba un enlace directo autorizado. Si el tono falla, revisar permisos y voz; si solo falla una pista, revisar catálogo y disponibilidad.
 
