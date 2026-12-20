@@ -19,7 +19,7 @@ const { classify,unavailableReason,message:audioMessage,typed,MusicSafety,AudioL
 const { parseSpotifyLink, parseVoiceInput, selectVoiceInput, MusicSelectionError } = require('./music-selection');
 const { Audius } = require('./audius');
 const { LavaApi, LavaVoice, approvedUrl, testUrl } = require('./lavalink-voice');
-const { loadCatalogTrack, searchCatalog, soundcloudLink, loadSoundcloud, loadLavahostTrack } = require('./lavalink-catalog');
+const { loadCatalogTrack, searchCatalog, soundcloudLink, loadSoundcloud, loadLavahostTrack, loadSpotifyCollection } = require('./lavalink-catalog');
 
 const YTDLP = process.env.YTDLP_PATH || 'yt-dlp';
 const FFMPEG = process.env.FFMPEG_PATH || 'ffmpeg';
@@ -614,7 +614,7 @@ class Music {
         return this.serial.run(ctx.guild.id, () => {
             const existing = this.sessions.get(ctx.guild.id);
             const useLava = existing ? existing.backend === 'lavalink' :
-                this.lavaCatalog && !this.store.guild(ctx.guild.id).officialRuntime?.voice;
+                (this.lavaCatalog || this.lavahostCatalog) && !this.store.guild(ctx.guild.id).officialRuntime?.voice;
             return useLava ? this._connectLava(ctx) : this._connect(ctx);
         });
     }
@@ -662,6 +662,23 @@ class Music {
             return null;
         });
     }
+    async spotifyCollection(ref) {
+        const unavailable = 'No encontré pistas para voz. Prueba con una playlist pública o abre el enlace en Spotify.';
+        try {
+            if (this.lavahostCatalog || this.lavaCatalog || (this.multiCatalog && this.catalogSources.includes('spotify'))) {
+                const collection = await this.onlineLookups.run(async () => {
+                    const api = this.lavaApi();
+                    if (this.multiCatalog && !(await api.call('/v4/info'))?.sourceManagers?.includes('spotify')) return null;
+                    return loadSpotifyCollection(api, ref, {lavahost:this.lavahostCatalog});
+                });
+                if (collection) return {...collection, reference:ref};
+            }
+        } catch (error) {
+            const message = error instanceof UserError ? error.message : 'No se pudo consultar el catálogo de voz.';
+            throw new MusicSelectionError(message, {reference:ref});
+        }
+        throw new MusicSelectionError(unavailable, {reference:ref});
+    }
     async resolveVoice(query) {
         const sc = this.multiCatalog && this.catalogSources.includes('soundcloud') && soundcloudLink(query);
         if (sc) {
@@ -678,7 +695,8 @@ class Music {
         }
         if (!this.legacyLocal) {
             const {raw,ref,audius} = parseVoiceInput(query, {allowLocal:false});
-            if (ref && ref.type !== 'track') throw new MusicSelectionError('Copia el enlace completo de una canción de Spotify o Audius.', {reference:ref});
+            if (ref?.type === 'playlist' || ref?.type === 'album') return {collection:await this.spotifyCollection(ref)};
+            if (ref && ref.type !== 'track') throw new MusicSelectionError('Pega el enlace completo de una canción, playlist o álbum de Spotify.', {reference:ref});
             if (audius) return {track:await this.onlineLookups.run(() => this.online.lookup({audius}))};
             let track;
             try {
@@ -717,10 +735,11 @@ class Music {
     }
     async play(ctx, query) {
         await this.access(ctx);
-        const {id,playlist,track}=await this.resolveVoice(query);
+        const {id,playlist,track,collection}=await this.resolveVoice(query);
         const user=ctx.user.id,requestId=randomUUID();
         let tracks,title;
-        if(!playlist)tracks=[{...(track || this.library.track(id)),requester:user,requestId}];
+        if(collection)tracks=collection.tracks.map(t=>({...t,requester:user,requestId}));
+        else if(!playlist)tracks=[{...(track || this.library.track(id)),requester:user,requestId}];
         else {
             const p=this.library.managed.info().playlists.find(p=>p.id===id);
             if(!p?.tracks.length)throw new UserError('Playlist local vacía o no disponible.');
@@ -733,11 +752,21 @@ class Music {
             const s=tracks[0]?.lavaEncoded?await this._connectLava(ctx):await this._connect(ctx);
             if(new Set(s.queue.map(t=>t.requestId)).size>=50)throw new UserError('La cola admite hasta 50 solicitudes pendientes.');
             if(new Set(s.queue.filter(t=>t.requester===user).map(t=>t.requestId)).size>=10)throw new UserError('Ya tienes 10 solicitudes pendientes.');
-            if(s.queue.length+tracks.length>250)throw new UserError('La cola está llena.');
+            // Other requests can arrive during the lookup. Count free slots under the guild lock.
+            const free=250-s.queue.length;
+            if(free<=0 || (!collection && tracks.length>free))throw new UserError('La cola está llena.');
+            if(collection && tracks.length>free)tracks.length=free;
             const previous=s.current;
             s.queue.push(...tracks);await this._start(s);
             if(previous&&s.current===previous)await this.refreshPanel(s);
-            return {...(playlist?{title,playlist:true}:tracks[0]),requestStatus:requestStatus(s,requestId)};
+            const status=requestStatus(s,requestId);
+            if(collection) {
+                const count=s.queue.filter(t=>t.requestId===requestId).length + Number(status==='started');
+                return {title:collection.title,playlist:true,reference:collection.reference,count,
+                    skipped:collection.skipped+tracks.length-count,truncated:collection.truncated+collection.tracks.length-tracks.length,
+                    requestStatus:status};
+            }
+            return {...(playlist?{title,playlist:true}:tracks[0]),requestStatus:status};
         });
     }
     async test(ctx,mode) {
@@ -845,7 +874,11 @@ class Music {
     async catalogProbe(query) {
         try {
             const {raw,ref,audius}=parseVoiceInput(query,{allowLocal:false});
-            if(audius||ref&&ref.type!=='track')return 'Usa un título con artista o un enlace completo de una canción Spotify.';
+            if(ref?.type==='playlist'||ref?.type==='album') {
+                const list=await this.spotifyCollection(ref);
+                return 'Pistas aptas para la cola: '+list.tracks.length+' · Omitidas: '+list.skipped+' · Fuera del límite: '+list.truncated+'. No se inició audio.';
+            }
+            if(audius||ref&&ref.type!=='track')return 'Usa un título con artista o un enlace completo de canción, playlist o álbum de Spotify.';
             const track=await this.lookupRecording({raw,ref});
             if(!track)return 'El catálogo no devolvió una coincidencia completa. No se intentó reproducir.';
             const clean=value=>String(value||'').replace(/[\r\n<>]/g,' ').slice(0,150);

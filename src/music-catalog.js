@@ -5,11 +5,14 @@ const { DatabaseSync } = require('node:sqlite');
 const { UserError, Serial, ExpiringCache } = require('./core');
 const { parseSpotifyLink, supportsSpotifyPlayback } = require('./music-selection');
 const videoUrl = id => 'https://www.youtube.com/watch?v=' + id;
+const PLAYLIST_PAGE_SIZE = 4;
+const MAX_PLAYLIST_OFFSET = 100000;
 class MusicCatalog {
     constructor(store, env = process.env, request = fetch) {
         this.store = store; this.env = env; this.request = request;
         this.tokens = new ExpiringCache(60 * 60000); this.locks = new Serial();
         this.playbackRetryAt = 0;
+        this.playlistsRetryAt = 0;
     }
     db() {
         if (!this.database) {
@@ -73,6 +76,43 @@ class MusicCatalog {
             } catch { throw new UserError('Vuelve a vincular tu cuenta con >spotify.'); }
             return this.save(user,await this.exchange({grant_type:'refresh_token',refresh_token:token}));
         });
+    }
+    async playlists(user, offset = 0) {
+        if (!Number.isInteger(offset) || offset < 0 || offset > MAX_PLAYLIST_OFFSET || offset % PLAYLIST_PAGE_SIZE) {
+            throw new UserError('Página inválida. Vuelve a abrir >spotify.');
+        }
+        const limited = 'Spotify alcanzó su límite temporal. Intenta abrir tus listas más tarde.';
+        if (Date.now() < this.playlistsRetryAt) throw new UserError(limited);
+        const token = await this.access(user);
+        const url = 'https://api.spotify.com/v1/me/playlists?limit=' + PLAYLIST_PAGE_SIZE + '&offset=' + offset;
+        const response = await this.request(url, {
+            headers: { Authorization:'Bearer ' + token }, redirect:'error', signal:AbortSignal.timeout(10000)
+        });
+        if (response.status === 401) {
+            if (this.tokens.get(user)?.access === token) this.tokens.delete(user);
+            throw new UserError('Spotify rechazó la autorización. Actualiza los permisos para ver tus listas.');
+        }
+        if (response.status === 403) throw new UserError('Spotify no permitió leer tus listas. Actualiza los permisos o revisa tu acceso a la aplicación.');
+        if (response.status === 429) {
+            const seconds = Number(response.headers.get('Retry-After'));
+            this.playlistsRetryAt = Math.max(this.playlistsRetryAt, Date.now() + (Number.isFinite(seconds) && seconds > 0 ? seconds : 30) * 1000);
+            throw new UserError(limited);
+        }
+        const data = response.ok && await response.json();
+        if (!Array.isArray(data?.items)) throw new UserError('No pude leer tus listas. Inténtalo más tarde.');
+        // Discard a response received after the user unlinked or changed accounts.
+        if (this.tokens.get(user)?.access !== token) throw new UserError('Tu sesión cambió. Vuelve a abrir >spotify.');
+        const items = new Map();
+        for (const item of data.items.slice(0, PLAYLIST_PAGE_SIZE)) {
+            if (typeof item?.id !== 'string' || !/^[A-Za-z0-9]{22}$/.test(item.id) || (item.type && item.type !== 'playlist')) continue;
+            if (!items.has(item.id)) items.set(item.id, {id:item.id, name:typeof item.name === 'string' ? item.name : ''});
+        }
+        // Never follow Spotify's pagination URL or expose the rest of the profile.
+        return {
+            items:[...items.values()], page:1 + offset / PLAYLIST_PAGE_SIZE,
+            previous:offset ? offset - PLAYLIST_PAGE_SIZE : null,
+            next:data.next && data.items.length && offset < MAX_PLAYLIST_OFFSET ? offset + PLAYLIST_PAGE_SIZE : null
+        };
     }
     async playOnDevice(user, uri) {
         const ref = parseSpotifyLink(uri);

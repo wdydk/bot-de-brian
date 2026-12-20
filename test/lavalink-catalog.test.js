@@ -70,7 +70,7 @@ test('bad links, previews, wrong IDs and lookup failures leave the player untouc
     const lookups = [];
     const music = withCatalog(identifier => { lookups.push(identifier); return result; });
     music._connectLava = music._connect = () => assert.fail('No track should enter voice');
-    for (const input of ['https://unlisted.example/song', 'spsearch:injected', link.replace('/track/','/album/')]) {
+    for (const input of ['https://unlisted.example/song', 'spsearch:injected', link.replace('/track/','/artist/'), link.replace('/track/','/episode/')]) {
         await assert.rejects(music.play(ctx,input));
     }
     assert.deepEqual(lookups, []);
