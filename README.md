@@ -207,6 +207,7 @@ Con `GEMINI_API_KEY` y sin clave de OpenAI, o con `AI_PROVIDER=gemini`, Timmy us
 | --- | --- |
 | Encontrar un GIF | `Timmy búscame a Zero Two gif` o `@Timmy Max busca GIFs de un gato bailando` |
 | Buscar una foto | `>ask búscame imágenes de referencia de un faro` |
+| Buscar anime gótico, emo y fantasía oscura sin frases | `@timmy búscame mse` o `>ask busca imágenes de MSE` |
 | Cambiar el movimiento | Responde al GIF con `ponlo en reversa`, `hazlo boomerang` o `hazlo más lento`. |
 | Agregar un rótulo | Adjunta un GIF y escribe `>ask ponle el texto «¡Llegué!»`. |
 | Cambiar solo el color del pelo | Responde al GIF de Timmy con `Cámbiale el pelo a rojo` o `Tíñele el cabello de azul`. |
@@ -214,7 +215,9 @@ Con `GEMINI_API_KEY` y sin clave de OpenAI, o con `AI_PROVIDER=gemini`, Timmy us
 
 También funciona en `/ask` y por DM. Para editar un GIF de otro mensaje del canal, responde mencionando a Timmy. Si solo escribes `Timmy búscame`, responde a su pregunta con el tema y el formato. Usa **Anterior** y **Siguiente** para comparar los resultados durante cinco minutos. Solo quien hizo la búsqueda puede cambiar el archivo visible. El enlace a la fuente permite consultar los créditos y las condiciones de uso.
 
-Los términos de búsqueda se envían a las páginas públicas de Tenor y GIPHY para GIFs o a las API de Wikipedia y Wikimedia Commons para fotos. Timmy filtra texto y metadatos, sin inspeccionar visualmente el contenido. La búsqueda no requiere claves adicionales. Si las fuentes cambian o no devuelven un archivo compatible, Timmy ofrece enlaces para consultar los resultados.
+**MSE** combina retratos e ilustraciones de Safebooru con etiquetas predefinidas y clasificación general. La selección varía con cada búsqueda. Timmy descarga originales JPEG o PNG de al menos 900 × 1200 píxeles y hasta 7 MiB. Filtra las etiquetas y usa reconocimiento de texto local (OCR) para descartar frases, portadas y diálogos. Puede pasar por alto firmas pequeñas o letras decorativas. Si no puede verificar una imagen, la omite. El filtro busca ilustraciones de estilo similar y las entrega sin modificar. Puedes usarlo sin adjuntar una captura.
+
+Las demás búsquedas envían los términos a Tenor y GIPHY para GIFs o a las API de Wikipedia y Wikimedia Commons para fotos. Timmy filtra sus metadatos y ofrece enlaces si no encuentra archivos compatibles. Ninguna búsqueda requiere claves adicionales.
 
 Los efectos locales incluyen reversa, boomerang, media o doble velocidad, espejo, zoom, giro, rebote, vibración, parpadeo suave, escala de grises, sepia, negativo, pixelado, texto de hasta 160 caracteres y recortes de avatar o banner. Con `AI_IMAGES_ENABLED=false`, siguen funcionando las búsquedas y los efectos locales en los chats con IA activa.
 
@@ -321,7 +324,7 @@ La copia `.bak` está en el mismo volumen y no protege frente al borrado del vol
 
 ## Ejecutar en PC
 
-Instala Node.js 24.17+ de la rama 24, Python 3 y FFmpeg con FFprobe. Comprueba la instalación desde la carpeta del proyecto.
+Instala Node.js 24.17+ de la rama 24, Python 3 y FFmpeg con FFprobe. Para MSE, instala también Pillow y Tesseract con el modelo de inglés (`python3-pil tesseract-ocr tesseract-ocr-eng` en Debian). El Dockerfile ya los incluye. Comprueba la instalación desde la carpeta del proyecto.
 
 ```sh
 npm ci

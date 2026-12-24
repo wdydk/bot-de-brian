@@ -51,6 +51,10 @@ function searchIntent(text) {
     // Keep «quiero una imagen de …» on the existing generation route.
     if (/^quiero /iu.test(value) && !/^gif/i.test(type)) return null;
     if (show.test(value) && /^(?:est[aeo]|es[aeo]|mi|la foto|el video)\b/.test(plain)) return null;
+    const filter = plain.replace(/^["“«]mse["”»]/u, 'mse').replace(/[,\s]+/g, ' ');
+    if (!/^gif/i.test(type) && /^mse(?: (?:y )?(?:sin (?:el )?(?:texto|frases?|letras)|(?:en )?hd|(?:en |de |con )?(?:alta|buena) calidad)){0,2}$/.test(filter)) {
+        return { kind: 'mse', query: 'MSE' };
+    }
     if (!type) {
         // Bare searches must look like a named subject, not a general web query.
         const properName = /^\p{Lu}[\p{L}\p{N}'-]*(?: \p{Lu}[\p{L}\p{N}'-]*){0,4}$/u.test(query);

@@ -550,6 +550,7 @@ test('respeta permisos del canal y la configuración de IA antes de consultar ca
     const { say, cfg, requests, channel, images } = visualSetup(t);
     cfg.ai = false;
     assert.match((await say('Timmy busca gifs de gatos')).content, /desactivada/);
+    assert.match((await say('@timmy búscame mse')).content, /desactivada/);
     cfg.ai = true;
     channel.permissionsFor = () => new PermissionsBitField(['AttachFiles', 'ViewChannel']);
     const url = cdn + 'attachments/' + channel.id + '/200/gato.gif';
@@ -557,6 +558,7 @@ test('respeta permisos del canal y la configuración de IA antes de consultar ca
     assert.match((await say('Timmy, hazlo más rápido ' + url.replace(channel.id, other))).content, /canal/);
     channel.permissionsFor = () => new PermissionsBitField([]);
     assert.match((await say('Timmy, busca gifs de gatos')).content, /Adjuntar/);
+    assert.match((await say('<@' + bot + '> búscame mse')).content, /Adjuntar/);
     assert.deepEqual(requests, []);
     assert.deepEqual(images, []);
 });
@@ -586,4 +588,44 @@ test('un enlace de Discord recupera el GIF original y excluye los parámetros de
     assert.equal(result.data.files[0].name, 'timmy-editado.gif');
     assert.deepEqual(requests.map(url => url.href), ['https://cdn.discordapp.com' + path + '?hm=test']);
     assert.deepEqual(images, []);
+});
+
+test('la mención y ask buscan MSE y revisan el archivo original al navegar sin usar la IA', async t => {
+    const { say, images, reads, click, tick } = visualSetup(t);
+    const urls = [];
+    globalThis.fetch.mock.mockImplementation(async (href, options) => {
+        const url = new URL(href);
+        urls.push(url);
+        assert.equal(options.redirect, 'error');
+        if (url.pathname.startsWith('/images/')) return new Response(bytes, { headers: { 'content-type': 'image/png' } });
+        const tags = url.searchParams.get('tags').replace(' rating:general', '');
+        const id = urls.length;
+        return Response.json([{ tags: tags + (tags.includes('1girl') ? '' : ' 1boy'), id, status: 'active',
+            file_url: 'https://safebooru.org/images/' + id + '/' + 'a'.repeat(40) + '.png',
+            width: 1200, height: 1600, rating: 'general' }]);
+    });
+    let inspections = 0;
+    const scan = t.mock.method(require('../src/mse-inspect'), 'cleanPortrait', async () => ++inspections !== 1);
+    for (const content of ['<@' + bot + '> búscame mse', '@timmy búscame mse', '>ask busca MSE sin texto']) {
+        const result = await say(content);
+        assert.match(result.content, /MSE.*1\//);
+        assert.deepEqual(result.data.files[0].attachment, bytes);
+        const source = () => result.data.components[0].toJSON().components.at(-1).url;
+        const first = source();
+        assert.match(first, /^https:\/\/safebooru\.org\/index\.php\?page=post&s=view&id=/);
+        const count = inspections;
+        assert.deepEqual(await click(result), []);
+        assert.equal(inspections, count + 1);
+        assert.notEqual(source(), first);
+        tick(9000);
+    }
+    assert.equal(inspections, 7);
+    scan.mock.mockImplementation(async () => false);
+    const empty = await say('Timmy búscame mse');
+    assert.match(empty.content, /No encontré.*MSE/);
+    assert.equal(empty.data.files, undefined);
+    assert.deepEqual(empty.data.components, []);
+    assert.ok(urls.every(url => url.origin === 'https://safebooru.org'));
+    assert.deepEqual(images, []);
+    assert.deepEqual(reads, []);
 });
