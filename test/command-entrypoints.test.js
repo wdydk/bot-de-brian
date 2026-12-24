@@ -745,6 +745,17 @@ test('los comandos personalizados reservan rutas y permiten renombrar respuestas
     assert.equal(cfg.custom.kill,undefined);
 });
 
+test('la confirmación de /recuerda es silenciosa y /ask puede activar el aviso guardado', async t => {
+    const {nativeCall} = fixture(t);
+    const texto = 'si alguien dice árbitro, dile te llaman <@' + OWNER + '>';
+    const [saved] = await nativeCall('recuerda', {accion:'guardar', texto});
+    assert.match(saved.content, /responderé/);
+    assert.deepEqual(saved.allowedMentions, {parse:[], repliedUser:false});
+    const [reply] = await nativeCall('ask', {pregunta:'árbitro'}, OTHER);
+    assert.equal(reply.content, 'te llaman <@' + OWNER + '>');
+    assert.deepEqual(reply.allowedMentions, {parse:[], users:[OWNER], repliedUser:false});
+});
+
 test('los campos de texto slash conservan las palabras reservadas sin ejecutar acciones destructivas', async t => {
     const {store,nativeCall}=fixture(t);
     const cfg=store.guild(G);

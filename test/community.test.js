@@ -45,8 +45,8 @@ function harness(t, assistant) {
     guild.members = { fetch: async arg => members.get(arg?.user || arg), fetchMe: async () => bot, me: bot };
     const channel = { id: '414141414141414141', send: async data => { const i=seen.push(data)-1; return {edit:async next=>{seen[i]=next;}}; }, sendTyping: async () => {},
         permissionsFor: m => m.permissions, isThread: () => false };
-    async function send(who, text, extra = {}) {
-        now += 9000; seen.length = 0; reactions.length = 0;
+    async function send(who, text, extra = {}, elapsedMs = 9000) {
+        now += elapsedMs; seen.length = 0; reactions.length = 0;
         const message = { author: who.user, member: who, content: text, guild, channel,
             react: async emoji => reactions.push(emoji), reply: async payload => {seen.push(payload);return {id:'sensei-reply'};}, ...extra };
         await client.listeners('messageCreate')[0](message);
@@ -66,6 +66,66 @@ test('el ejemplo de Brian funciona por mensaje normal, mención y >ask sin Gemin
     const restored = new Store(h.dir);
     assert.equal(matchingRule(restored.guild(ids.guild), 'Hola, Brian.').response, 'ola soy yo');
     assert.equal(matchingRule(restored.guild('otro'), 'Brian'), null);
+});
+test('>recuerda guarda la mención en silencio y avisa al destinatario cuando alguien dice Markus', async t => {
+    const h = harness(t);
+    const response = `te hablan <@${ids.owner}>`;
+    assert.match(await h.send(h.owner, '>recuerda si alguien dice markus, dile ' + response), /responderé/);
+    assert.deepEqual(h.seen[0].allowedMentions, { parse: [], repliedUser: false });
+    assert.equal(await h.send(h.normal, 'Markus'), response);
+    assert.deepEqual(h.seen[0].allowedMentions, { parse: [], users: [ids.owner], repliedUser: false });
+});
+test('las reglas existentes solo notifican una vez a cada usuario explícito de la respuesta guardada', async t => {
+    const h = harness(t);
+    const response = `<@!${ids.owner}> <@${ids.mod}> <@!${ids.mod}> <@&${ids.role}> @everyone @here`;
+    h.store.patchGuild(ids.guild, { chatRules: [{ trigger: 'markus', response }] });
+    for (const text of [`Markus <@${ids.member}>`, '>ask markus', `<@${ids.bot}> markus`]) {
+        assert.equal(await h.send(h.normal, text), response);
+        assert.deepEqual(h.seen[0].allowedMentions, { parse: [], users: [ids.owner, ids.mod], repliedUser: false });
+    }
+});
+test('las variables de la plantilla no pueden añadir destinatarios al aviso', async t => {
+    const h = harness(t);
+    h.guild.name = `<@${ids.mod}>`;
+    h.normal.user.username = `<@!${ids.bot}>`;
+    await h.send(h.owner, `>recuerda si alguien dice markus, dile <@${ids.owner}> {server} {username} {user}`);
+    assert.equal(await h.send(h.normal, 'Markus'), `<@${ids.owner}> <@${ids.mod}> <@!${ids.bot}> <@${ids.member}>`);
+    assert.deepEqual(h.seen[0].allowedMentions, { parse: [], users: [ids.owner], repliedUser: false });
+});
+test('al responder a Timmy se activa una sola vez y otro autor puede repetir la frase sin duplicar el aviso', async t => {
+    const h = harness(t);
+    const response = `te hablan <@${ids.owner}>`;
+    await h.send(h.owner, '>recuerda si alguien dice markus, dile ' + response);
+    const quote = { author: h.client.user, channelId: h.channel.id, content: 'Hola' };
+    const reply = { reference: { messageId: 'saludo' }, fetchReference: async () => quote };
+    assert.equal(await h.send(h.normal, 'Markus', reply), response);
+    assert.equal(h.seen.length, 1);
+    assert.deepEqual(h.seen[0].allowedMentions.users, [ids.owner]);
+    assert.equal(await h.send(h.mod, 'Markus', {}, 1000), response);
+    assert.deepEqual(h.seen[0].allowedMentions.parse, []);
+    assert.deepEqual(h.seen[0].allowedMentions.users ?? [], []);
+});
+test('editar una regla al responderle a Timmy no activa la versión anterior', async t => {
+    const h = harness(t);
+    await h.send(h.owner, `>recuerda si alguien dice markus, dile te hablan <@${ids.mod}>`);
+    const result = await h.send(h.owner, `recuerda si alguien dice markus, dile hola <@${ids.owner}>`, {
+        reference: { messageId: 'saludo' },
+        fetchReference: async () => ({ author: h.client.user, channelId: h.channel.id, content: 'Hola' })
+    });
+    assert.equal(h.seen.length, 1);
+    assert.match(result, /responderé/);
+    assert.deepEqual(h.seen[0].allowedMentions, { parse: [], repliedUser: false });
+    assert.equal(await h.send(h.normal, 'Markus'), `hola <@${ids.owner}>`);
+    assert.deepEqual(h.seen[0].allowedMentions.users, [ids.owner]);
+});
+test('las respuestas personalizadas antiguas siguen sin enviar notificaciones', async t => {
+    const h = harness(t);
+    const response = `te hablan <@${ids.owner}>`;
+    h.store.guild(ids.guild).custom.markus = response;
+    for (const text of ['markus', '>markus', '>ask markus']) {
+        assert.equal(await h.send(h.normal, text), response);
+        assert.deepEqual(h.seen[0].allowedMentions, { parse: [], repliedUser: false });
+    }
 });
 test('las reglas de reacción y respuesta coexisten, se editan y se borran', async t => {
     const h = harness(t);
