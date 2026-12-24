@@ -8,22 +8,32 @@ const { working } = require('./work-cards');
 const { searchGifs, validGifURL, validGifPage } = require('./reference-gifs');
 const { safeTerms, readWeb } = require('./reference-web');
 const { searchImages, validImageURL, validImagePage } = require('./reference-images');
+const { searchMse, validMse } = require('./reference-mse');
+const inspector = require('./mse-inspect');
 
-const permitted = (item, gif) => gif ? validGifURL(item.url) && validGifPage(item.page) :
-    validImageURL(item.url) && validImagePage(item.page);
+function permitted(item, kind) {
+    if (kind === 'mse') return validMse(item);
+    if (kind === 'gif') return validGifURL(item.url) && validGifPage(item.page);
+    return validImageURL(item.url) && validImagePage(item.page);
+}
 const link = (label, url) => new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setLabel(label);
 const notice = content => ({ content, flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
 
-function fallback(query, gif) {
+function fallback(query, kind) {
+    if (kind === 'mse') return {
+        content: 'No encontré una ilustración MSE en alta resolución que pasara el filtro de texto. Prueba de nuevo con «búscame mse».',
+        allowedMentions: { parse: [] }
+    };
     const slug = encodeURIComponent(query.replace(/\s+/g, '-'));
-    const links = gif ? [link('Tenor', 'https://tenor.com/search/' + slug + '-gifs'), link('GIPHY', 'https://giphy.com/search/' + slug)] :
+    const links = kind === 'gif' ? [link('Tenor', 'https://tenor.com/search/' + slug + '-gifs'), link('GIPHY', 'https://giphy.com/search/' + slug)] :
         [link('Wikimedia Commons', 'https://commons.wikimedia.org/wiki/Special:MediaSearch?type=image&search=' + encodeURIComponent(query))];
     return { content: 'No encontré un archivo que pueda mostrar aquí. Prueba otra búsqueda o abre los resultados.',
         components: [new ActionRowBuilder().addComponents(links)], allowedMentions: { parse: [] } };
 }
 
-async function fetchFile(item, gif, signal) {
-    if (!permitted(item, gif)) return null;
+async function fetchFile(item, kind, signal) {
+    if (!permitted(item, kind)) return null;
+    const gif = kind === 'gif';
     const accept = gif ? 'image/gif' : 'image/jpeg,image/png,image/webp';
     const urls = gif && validGifURL(item.preview) ? [item.url, item.preview] : [item.url];
     for (const url of urls) {
@@ -32,6 +42,7 @@ async function fetchFile(item, gif, signal) {
             const attachment = await readWeb(url, { accept, limit: MAX_OUTPUT, signal: AbortSignal.any([signal, AbortSignal.timeout(4500)]) });
             const type = magic(attachment);
             if (!type || (gif ? type.ext !== 'gif' : !type.still)) continue;
+            if (kind === 'mse' && !await inspector.cleanPortrait(attachment, signal)) continue;
             if (gif && (attachment.at(-1) !== 0x3b || attachment.readUInt16LE(6) > 4096 || attachment.readUInt16LE(8) > 4096)) continue;
             return { attachment, name: 'timmy-referencia.' + type.ext };
         } catch { /* Skip broken or oversized results without exposing signed URLs. */ }
@@ -49,13 +60,14 @@ class ReferenceSearch {
     }
 
     async render(state, step) {
-        const { gif, items, id } = state;
+        const { kind, items, id } = state;
+        const gif = kind === 'gif';
         const signal = AbortSignal.timeout(10000);
         let index = state.index + step;
         for (let attempts = 0; attempts < 5 && items.length && !signal.aborted; attempts++) {
             index = (index + items.length) % items.length;
             const item = items[index];
-            const file = await fetchFile(item, gif, signal);
+            const file = await fetchFile(item, kind, signal);
             if (file) {
                 const buttons = new ActionRowBuilder();
                 if (items.length > 1) {
@@ -86,12 +98,13 @@ class ReferenceSearch {
         const gif = kind === 'gif';
         try {
             await working(ctx, async output => {
-                const search = gif ? searchGifs : searchImages;
-                const results = await search(query, { signal: AbortSignal.timeout(7000) }).catch(() => []);
-                const items = results.filter(x => permitted(x, gif) && safeTerms(x.title || '')).slice(0, 10);
-                const state = { id: randomUUID(), gif, items, query, index: -1, user: ctx.user.id, channel: ctx.channel.id, guild: ctx.guild?.id };
+                const options = { signal: AbortSignal.timeout(7000) };
+                const search = kind === 'mse' ? searchMse(options) : gif ? searchGifs(query, options) : searchImages(query, options);
+                const results = await search.catch(() => []);
+                const items = results.filter(x => permitted(x, kind) && safeTerms(x.title || '')).slice(0, 10);
+                const state = { id: randomUUID(), kind, items, query, index: -1, user: ctx.user.id, channel: ctx.channel.id, guild: ctx.guild?.id };
                 const payload = await this.render(state, 1);
-                const message = await output.reply(payload || fallback(query, gif));
+                const message = await output.reply(payload || fallback(query, kind));
                 if (message?.id && payload && items.length > 1) {
                     state.message = message.id;
                     this.pages.set(state.id, state);

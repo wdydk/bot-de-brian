@@ -50,6 +50,7 @@ Timmy busca la mejor variante de reproducción sin marca de TikTok y conserva su
 | Comando | Función | Acceso |
 | --- | --- | --- |
 | `>emojis` | Colección de Timmy. El dueño de la aplicación importa el ZIP por DM con `>emojis importar` | Miembros |
+| `@timmy búscame mse` o `>ask búscame mse` | Busca retratos de anime gótico y emo en alta resolución y descarta los que tengan texto detectable. Usa **Siguiente** para ver más. | Miembros |
 | `>ask [pregunta o instrucción] [foto adjunta]` | Pregunta, crea o edita. Prueba `>ask crea un avatar de un búho` o adjunta una foto con `>ask conviértela en un banner`. En `/ask`, selecciona `imagen`. Alias `ia`. | Miembros |
 | `>setup creador` | Abre por DM el selector privado de servidores para compartir GPT-6.3 Astra o volver a GPT-6.2 Sol. | Solo Brian |
 | `>forget` | Borra tu contexto de IA de este chat · Alias: `clearmem` | Miembros |

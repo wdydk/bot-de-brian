@@ -4,6 +4,20 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { searchIntent, gifIntent } = require('../src/visual-intent');
 
+test('MSE se activa como filtro completo de imágenes, incluso sin indicar el formato', () => {
+    for (const request of ['búscame mse', 'busca MSE', 'buscame “mSe”', '¿me puedes buscar mse?',
+        'búscame imágenes de mse sin texto', 'busca mse en HD', 'dame fotos de MSE sin frases', 'busca mse sin el texto con buena calidad',
+        'búscame “mse”, sin texto y en alta calidad', 'busca mse en hd sin texto']) {
+        assert.deepEqual(searchIntent(request), { kind: 'mse', query: 'MSE' }, request);
+    }
+    assert.deepEqual(searchIntent('búscame mse gif'), { kind: 'gif', query: 'mse' });
+    assert.deepEqual(searchIntent('busca imágenes de mse123'), { kind: 'image', query: 'mse123' });
+    for (const request of ['qué significa MSE', 'busca una canción de mse', 'búscame el precio de mse',
+        'busca imágenes de cálculo del MSE', 'crea una imagen de mse', 'quiero una imagen de mse', 'busca mse nsfw']) {
+        assert.notEqual(searchIntent(request)?.kind, 'mse', request);
+    }
+});
+
 test('admite el medio al principio o al final y conserva el nombre de búsqueda', () => {
     for (const [request, kind, query] of [
         ['búscame a zero two gif', 'gif', 'zero two'],

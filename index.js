@@ -64,6 +64,7 @@ const { musicContextKey, spotifyQuery, musicIntent } = require('./src/music-cont
 const { Assistant, casualModeRequest } = require('./src/ai');
 const { ImageRequests } = require('./src/image-requests');
 const { VisualRequests } = require('./src/visual-requests');
+const { searchIntent } = require('./src/visual-intent');
 const { createCreatorSetup } = require('./src/creator-setup');
 const { relevantKnowledge } = require('./src/knowledge-retrieval');
 const commandCatalog = require('./src/command-catalog');
@@ -1238,7 +1239,7 @@ function buildBot({ store, client, ai } = {}) {
         ctx.reply({ embeds: [embed('Tu privacidad en Timmy', [
             '**💬 Conversación con IA**\nEl proveedor de IA configurado (OpenAI o Gemini) recibe tu pregunta y hasta 6 turnos tuyos con Timmy en este chat. Si respondes a un mensaje de Timmy, también puede recibir un extracto. En un servidor recibe las fichas relacionadas con la pregunta.',
             '**📷 Fotos**\nAl consultar o editar una imagen, el proveedor de IA recibe tu petición y las fotos, avatares o banners que indiques. Para seguir editando en este chat, puedo reutilizar referencias de Discord durante 10 minutos y esperar una foto durante 2 minutos. Usa `>forget` para borrar ese contexto. En tickets, usa una mención o ask para compartir fotos con la IA.',
-            '**🔎 Referencias y GIFs**\nPara buscar, Timmy envía los términos a Tenor y GIPHY o a Wikipedia y Wikimedia Commons. Los botones duran 5 minutos. Los efectos básicos se aplican localmente. Para transformar un GIF, la IA recibe tu petición y hasta 25 fotogramas en una imagen. Para tintes sencillos, recibe hasta 36 fotogramas para localizar el pelo y Timmy aplica el color localmente.',
+            '**🔎 Referencias y GIFs**\nTimmy envía los términos de búsqueda a Tenor y GIPHY o a Wikipedia y Wikimedia Commons. Para MSE, consulta Safebooru con etiquetas fijas y comprueba el texto en el propio servidor. Los botones duran 5 minutos. Los efectos básicos se aplican localmente. Para transformar un GIF, la IA recibe tu petición y hasta 25 fotogramas en una imagen. Para tintes sencillos, recibe hasta 36 fotogramas para localizar el pelo y Timmy aplica el color localmente.',
             '**🎙️ Conversación en voz**\nAl pulsar **Activar Timmy**, autorizas que se envíe tu audio a OpenAI Realtime para responder en el canal. Puedes retirar el consentimiento con el botón o `/voice leave`. Timmy procesa el audio en memoria y guarda los identificadores de servidor y usuario, las marcas de tiempo y el consumo estimado. Consulta la política de datos para conocer la retención del proveedor.',
             '**🧠 Memoria del chat**\nEl historial de IA guarda solo texto, incluida mi respuesta sobre la foto. Caduca tras 2 horas sin uso o al reiniciar. Puedes borrarlo con `>forget`.',
             '**📝 Reglas y notas**\nUn administrador puede guardar frases y respuestas para este servidor. Timmy compara los mensajes de chat con esas reglas localmente. Las reglas duran hasta que se quitan.',
@@ -1866,11 +1867,14 @@ function buildBot({ store, client, ai } = {}) {
             const replyToTimmy = Boolean(reference);
             const chatText = message.content.replace(mention, '').trim()
                 .replace(/^(?:(?:oye|hey|hola)\s+)?timmy(?:\s+max)?\b[\s,:!¡?-]*/iu,'').trim();
+            // A literal @timmy is also valid for MSE when Discord didn't resolve the mention.
+            const typed = !message.attachments?.size && /^@timmy(?:\s+max)?[\s,:]+(.+)$/iu.exec(chatText)?.[1];
+            const typedMse = typed && searchIntent(typed)?.kind === 'mse';
             const mediaRequest=mediaTools.request(message.content,client.user?.id,{addressRequired:Boolean(message.guild)});
             let chatCtx;
-            if (!ticket && !verificationTicket && (!message.guild || directlyMentioned || replyToTimmy)) {
+            if (!ticket && !verificationTicket && (!message.guild || directlyMentioned || replyToTimmy || typedMse)) {
                 chatCtx = await makeContext(message);
-                const input = { text: chatText, attachments: messageFiles(message), reference: quoted, enabled, localBackground: Boolean(mediaRequest) };
+                const input = { text: typedMse ? typed : chatText, attachments: messageFiles(message), reference: quoted, enabled, localBackground: Boolean(mediaRequest) };
                 if (await visuals.route(chatCtx, aiKey(chatCtx), input)) return;
                 if ((!mediaRequest || mediaRequest.action === 'background') && await images.route(chatCtx, aiKey(chatCtx), input)) return;
             }
