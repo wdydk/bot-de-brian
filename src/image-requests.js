@@ -1,7 +1,7 @@
 'use strict';
 
 const { UserError } = require('./core');
-const { profileImageURL } = require('./attachments');
+const { profileImageURL, isGifAttachment } = require('./attachments');
 const { imageIntent, shouldClassifyEdit } = require('./image-intent');
 const { formatImage } = require('./media-center');
 const { working } = require('./work-cards');
@@ -78,9 +78,10 @@ async function profileImage(client, ctx, { profile, userId }) {
 // Keys include guild, channel and requester. Only retain short-lived Discord
 // file references, never a Message, image bytes, OCR text or a conversation.
 class ImageRequests {
-    constructor(client, ai) {
+    constructor(client, ai, visuals) {
         this.client = client;
         this.ai = ai;
+        this.visuals = visuals;
         this.chats = new Map();
     }
 
@@ -188,7 +189,7 @@ class ImageRequests {
         }
 
         if (intent.action === 'edit' && !source) {
-            const question = await ctx.reply('Responde a este mensaje con una foto JPG, PNG o WebP en los próximos 2 minutos y le aplico el cambio. También puedes responder al resultado de `>avatar` o `>banner` con tu instrucción.');
+            const question = await ctx.reply('Responde a este mensaje con una foto JPG, PNG o WebP o un GIF animado en los próximos 2 minutos y le aplico el cambio. También puedes responder al resultado de `>avatar` o `>banner` con tu instrucción.');
             if (question?.id && this.ai.epochs?.get(key) === epoch) {
                 this.update(key, photos, { id: question.id, prompt, intent, expires: Date.now() + TWO_MINUTES });
             }
@@ -202,6 +203,12 @@ class ImageRequests {
         }
         if (pending) this.update(key, photos);
         const format = intent.format === 'image' && source ? source.format : intent.format;
+        // A GIF can arrive after a request for a photo, or its edit can be
+        // confirmed later. Keep those paths out of the still-image decoder.
+        if (source?.files.some(isGifAttachment)) {
+            if (source.files.length !== 1) throw new UserError('Para editar una animación, envía un solo GIF.');
+            return this.visuals.edit(ctx, key, source.files[0], prompt, { ai: true, format });
+        }
         const remember = this.remember(key);
         await working(ctx, async output => {
             const image = await this.ai.makeImage(key, ctx.user.id, prompt, source?.files || [], format);
