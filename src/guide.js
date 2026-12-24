@@ -171,6 +171,7 @@ function guideContent() {
             '<p>Responde al GIF con «hazlo más lento», «ponlo en reversa» o «ponle el texto Hola». También puedes adjuntar un GIF a <code>/ask</code> y pedir «conviértelo en acuarela». La IA transforma hasta 16 fotogramas y el movimiento puede variar.</p>' +
             '<h3>Crear un sticker animado</h3><p>Como dueño o Admin configurado, responde a un GIF adjunto de hasta 5 segundos con este comando. El emoji es opcional y se asocia al sticker. Timmy necesita permiso para crear expresiones y un espacio libre en el servidor.</p>' +
             sample('>stealsticker saludo 😳') +
+            '<p>Si faltan espacios para stickers, Timmy te avisa y te entrega el archivo convertido si puede adjuntar archivos. El GIF animado se guarda como APNG con extensión .png. Cuando haya un espacio libre, vuelve a responder al GIF original con el mismo comando.</p>' +
             '<h3>Imágenes, avatares y banners</h3><p>Adjunta una foto en <code>/ask</code> y escribe «conviértela en un banner». También puedes responder al resultado de <code>&gt;avatar</code> o <code>&gt;banner</code> con «agrégale una corona». Timmy envía una copia al chat y conserva tu perfil.</p>' +
             sample('>ask Amplía el encuadre hacia la derecha. Conserva el ángulo y la luz original.') +
             '<p>Si Timmy te pregunta si quieres aplicar el cambio, responde a esa pregunta con <code>hazlo</code> o <code>cancelar</code> en los próximos 2 minutos. No hace falta volver a subir la foto.</p>' +
