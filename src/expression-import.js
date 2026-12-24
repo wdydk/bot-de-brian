@@ -2,7 +2,7 @@
 const {UserError}=require('./core');
 const {spawn}=require('node:child_process');
 const path=require('node:path');
-const {AttachmentBuilder}=require('discord.js');
+const {AttachmentBuilder,RESTJSONErrorCodes}=require('discord.js');
 let active=0;
 const {P}=require('./permissions');
 const {requireConfiguredAdmin}=require('./ai-role-actions');
@@ -69,6 +69,24 @@ function convert(bytes,type){
   proc.stdin.end(bytes);
  });
 }
+async function stickerLimitReply(ctx,me,name,bytes,error){
+ // Discord's limit varies by server. The API can omit the number entirely.
+ const limit=/maximum number of stickers reached\s*\((\d{1,4})\)/i.exec(error.rawError?.message||error.message)?.[1];
+ const status=limit?'El servidor alcanzó el límite de '+limit+' stickers.':'El servidor no tiene espacios libres para stickers.';
+ const retry='Cuando haya un espacio libre en Ajustes del servidor → Stickers, repite el comando con el archivo original.';
+ const noAttachment=status+' '+retry+' Necesito el permiso «Adjuntar archivos» para enviarte la conversión aquí.';
+ if(ctx.channel?.permissionsFor?.(me)?.has(P.AttachFiles)===false)throw new UserError(noAttachment);
+ const filename=name.trim().replace(/[^\p{L}\p{N}_-]+/gu,'_').replace(/^_+|_+$/g,'')||'sticker';
+ try{
+  return await ctx.reply({
+   content:'⚠️ '+status+' No se agregó el sticker. Te dejo el archivo convertido. Si es animado, conserva el movimiento aunque termine en .png.\n'+retry,
+   files:[{attachment:bytes,name:filename+'.png'}],allowedMentions:{parse:[]}
+  });
+ }catch(sendError){
+  if(Number(sendError?.code)===RESTJSONErrorCodes.MissingPermissions)throw new UserError(noAttachment);
+  throw sendError;
+ }
+}
 async function create(ctx,cfg,type,name,emoji,log){
  if(!safeName(type,name))throw new UserError(type==='emoji'?'Nombre de emoji: 2–32 letras, números o guiones bajos.':'Nombre de sticker: 2–30 caracteres.');
  await requireConfiguredAdmin(ctx,typeof cfg==='function'?cfg():cfg);
@@ -83,7 +101,19 @@ async function create(ctx,cfg,type,name,emoji,log){
  try{bytes=await convert(await source(ctx,type,tag?'':input),type);validate(type,bytes);}finally{active--;}
  await requireConfiguredAdmin(ctx,typeof cfg==='function'?cfg():cfg);
  const reason='Timmy: expresión solicitada por '+ctx.user.id;
- const result=type==='emoji'?await ctx.guild.emojis.create({attachment:bytes,name,reason}):await ctx.guild.stickers.create({file:new AttachmentBuilder(bytes,{name:'sticker.png'}),name,tags:tag||'smile',description:'Importado con Timmy Max',reason});
+ let result;
+ if(type==='emoji')result=await ctx.guild.emojis.create({attachment:bytes,name,reason});
+ else{
+  try{
+   result=await ctx.guild.stickers.create({file:new AttachmentBuilder(bytes,{name:'sticker.png'}),name,tags:tag||'smile',description:'Importado con Timmy Max',reason});
+  }catch(error){
+   const code=Number(error?.code??error?.rawError?.code);
+   if(code===RESTJSONErrorCodes.MaximumNumberOfStickersReached)return stickerLimitReply(ctx,me,name,bytes,error);
+   if(code===RESTJSONErrorCodes.MissingPermissions||code===RESTJSONErrorCodes.MissingAccess)throw new UserError('Discord rechazó la creación del sticker. Revisa el permiso «Crear expresiones del servidor» de Timmy.');
+   if(code===RESTJSONErrorCodes.InvalidFormBodyOrContentType)throw new UserError('Discord rechazó los datos del sticker. Revisa el nombre, el emoji y el archivo.');
+   throw error;
+  }
+ }
  await log(ctx.guild,type==='emoji'?'Emoji creado':'Sticker creado',{actor:ctx.user,channel:ctx.channel,detail:result.name+' · '+result.id});
  return ctx.reply({content:type==='emoji'?'✅ Emoji creado: '+result.toString():'✅ Sticker creado: '+result.name+'. Encuéntralo en los stickers del servidor.',allowedMentions:{parse:[]}});
 }

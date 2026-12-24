@@ -224,6 +224,8 @@ Responde a un GIF adjunto en el mismo canal con `>stealsticker saludo 😳`. Tim
 
 El dueño o un Admin configurado en Timmy con permiso de Administrador puede importar stickers. Timmy necesita **Crear expresiones del servidor** y un espacio libre. Usa un GIF de hasta 10 MiB y 5 segundos. Si hace falta, Timmy reduce el detalle y los fotogramas para crear un APNG de 320 × 320 de hasta 512 KiB. Para recortar un GIF más largo, responde con `>gif normal 4` y usa el resultado. `>media sticker` produce un PNG estático.
 
+Si el servidor se queda sin espacios para stickers, Timmy te avisa y adjunta el archivo convertido si tiene permiso para **Adjuntar archivos**. La extensión `.png` también se usa para animaciones APNG. Timmy no borra ni reemplaza stickers. Cuando haya un espacio libre, vuelve a responder al GIF original con el mismo comando.
+
 ### Crear y editar imágenes en Discord
 
 | Si quieres… | Prueba esto |
