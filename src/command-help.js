@@ -3,6 +3,7 @@ const {rank, references, question: asksAboutCommand} = require('../web/command-s
 const {tsbActions,tournamentUsage} = require('./command-catalog');
 
 const hints = {
+    ask:'crear generar editar imagen imagenes fotos avatar banner ia preguntar',
     mt:'meme texto frase cita mensaje responder apodo avatar quote',
     tiktok:'tiktok video descarga descargar guardar enlace resolucion marca de agua',
     speechbubble:'speechbubble globo dialogo burbuja transparente meme imagen',
@@ -42,7 +43,7 @@ const examples = {
     play:'>play Blinding Lights The Weeknd', volume:'>volume 35', loop:'>loop song',
     translate:'>translate en Hola, equipo', roblox:'>roblox 1', 'tsb swap':'>tsb swap 10-0',
     embed:'>embed #anuncios --diseno anuncio', help:'>help gif',
-    ask:'>ask ¿Cómo uso gif?', support:'>support ¿Qué comando convierte un video a GIF?',
+    ask:'>ask crea un banner de una ciudad al atardecer', support:'>support ¿Qué comando convierte un video a GIF?',
     cumple:'>cumple 17/05', gif:'>gif normal 3', color:'>color #b8a5ff', dado:'>dado 20'
 };
 const instantSocialSteps = [
@@ -54,6 +55,7 @@ const familyInviteSteps = [
     'En un servidor con Social Center activo, Timmy envía la invitación al chat privado de la persona invitada con el bot.'
 ];
 const steps = {
+    ask: ['Escribe una pregunta o describe la imagen que quieres. Para editar, adjunta una foto con «agrégale gafas» o responde al avatar o banner que mostró Timmy. Recibirás un archivo y tu perfil seguirá igual.'],
     help: ['Escribe el nombre de un comando o una categoría para ver sus opciones.'],
     play: ['Entra a un canal de voz. Pega un enlace de canción, playlist pública o álbum de Spotify, un enlace de Audius o el título y el artista.'],
     spotify: ['Vincula tu cuenta y vuelve a usar /spotify para consultar tus listas en privado. El control de tu dispositivo requiere Premium.'],
@@ -167,6 +169,7 @@ function question(text) {
 
 // Require the action and its object before ignoring unrelated words in a longer help question.
 const commonTasks = [
+    ['ask', /\b(?:generar?|genero|cre[ao]|crear|editar?|edito|retocar?|retoco) (?:(?:un|una|el|la|mi|mis|las|los) )?(?:imagen(?:es)?|fotos?|avatar(?:es)?|banners?)\b/],
     ['welcome', /\b(?:cambi\w*|edit\w*|configur\w*|personaliz\w*)\b[^?!]{0,70}\b(?:mensajes?|diseno|plantilla|embed)\b[^?!]{0,40}\bbienvenidas?\b/],
     ['goodbye', /\b(?:cambi\w*|edit\w*|configur\w*|personaliz\w*)\b[^?!]{0,70}\b(?:mensajes?|diseno|plantilla|embed)\b[^?!]{0,40}\bdespedidas?\b/],
     ['ticketdesign', /\b(?:edit\w*|cambi\w*|personaliz\w*)\b[^?!]{0,45}\bpanel (?:de |para )?tickets?\b/],
@@ -180,7 +183,7 @@ const commonTasks = [
 const starters = [
     ['play', 'Escuchar música en voz'], ['ticket', 'Pedir ayuda al equipo del servidor'],
     ['level', 'Ver tu progreso en el servidor'], ['gif', 'Convertir un archivo en GIF'],
-    ['ask', 'Hacer una pregunta o consultar una imagen']
+    ['ask', 'Preguntar, crear o editar imágenes']
 ];
 
 function commandReference(entry, prefix) {
@@ -198,7 +201,7 @@ function answerQuestion(entries, text, {prefix='>', support=false, slashOnly=fal
             const entry = entries.find(e => e.name === name);
             return entry ? ['• '+label+' · '+commandReference(entry, prefix)] : [];
         });
-        return ['Puedo charlar contigo, seguirte el chiste y ayudarte con Discord.', ...options.slice(0, 4),
+        return ['Puedo charlar contigo, seguirte el chiste y ayudarte con Discord.', ...options,
             'Dime qué quieres probar o abre /help para ver qué hay disponible aquí.'].join('\n');
     }
     const refs = references(text, prefix);

@@ -108,6 +108,27 @@ async function inspect(type,file){
  if(Number.isFinite(duration)&&duration>60)fail('El video original debe durar como máximo 60 segundos.');
  return {duration,width:v.width,height:v.height};
 }
+async function formatImage({bytes,mimeType},format){
+ const type=Buffer.isBuffer(bytes)&&magic(bytes);
+ if(!type?.still||bytes.length>10*1024*1024||mimeType!=='image/'+(type.ext==='jpg'?'jpeg':type.ext))
+  fail('La IA debe devolver una imagen JPG, PNG o WebP de hasta 10 MiB.');
+ if(format==='image')return {attachment:bytes,name:'timmy-imagen.'+type.ext};
+ if(format!=='avatar'&&format!=='banner')fail('Elige imagen, avatar o banner.');
+ const [width,height]=format==='avatar'?[1024,1024]:[1500,600];
+ const temp=await fs.mkdtemp(path.join(os.tmpdir(),'timmy-image-'));
+ try{
+  const source=path.join(temp,'input.'+type.ext);
+  await fs.writeFile(source,bytes);
+  await inspect(type,source);
+  // Crop the center before upscaling so even very narrow inputs stay bounded.
+  const ratio=width/height;
+  const filter=`crop='min(iw,ih*${ratio})':'min(ih,iw/${ratio})':exact=1,scale=${width}:${height}:flags=lanczos,setsar=1,format=rgba`;
+  const attachment=await run(ffmpeg(),['-v','error','-nostdin','-max_alloc','67108864','-threads','1','-filter_threads','1',
+   ...inputArgs(type,source),'-map','0:v:0','-vf',filter,'-frames:v','1','-an','-threads','1','-c:v','png','-f','image2pipe','pipe:1'],{limit:MAX_OUTPUT});
+  if(magic(attachment)?.ext!=='png')fail('No pude preparar la imagen para Discord.');
+  return {attachment,name:'timmy-'+format+'.png'};
+ }finally{await fs.rm(temp,{recursive:true,force:true});}
+}
 function filters(type,req,format,seconds){
  const size=format==='sticker'?320:req.action==='compress'?360:format==='mp4'?640:480;
  const base='scale='+size+':'+size+':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1';
@@ -266,4 +287,4 @@ class MediaCenter{
   return this.run(ctx,req);
  }
 }
-module.exports={MediaCenter,request,validate,magic,download,convert,filters,options,mediaOptions,quoteSource,quoteImage,MAX_INPUT,MAX_OUTPUT};
+module.exports={MediaCenter,request,validate,magic,download,convert,formatImage,filters,options,mediaOptions,quoteSource,quoteImage,MAX_INPUT,MAX_OUTPUT};

@@ -1,6 +1,7 @@
 'use strict';
 const { GoogleGenAI } = require('@google/genai');
 const { createOpenAIGenerate } = require('./openai-provider');
+const { createImageProvider } = require('./image-provider');
 const { ASTRA_MODEL, SOL_MODEL, replyModel, conversationReasoning } = require('./ai-generation');
 const { UserError, ExpiringCache } = require('./core');
 const { toneGuide, stripMarker } = require('./emojis');
@@ -94,7 +95,7 @@ class ConversationHistory {
 }
 
 class Assistant {
-    constructor({ key = process.env.GEMINI_API_KEY, openaiKey = process.env.OPENAI_API_KEY, model, generate } = {}) {
+    constructor({ key = process.env.GEMINI_API_KEY, openaiKey = process.env.OPENAI_API_KEY, model, generate, generateImage } = {}) {
         const useOpenAI = Boolean(openaiKey) && process.env.AI_PROVIDER !== 'gemini';
         this.provider = useOpenAI ? 'openai' : 'gemini';
         this.model = model || (useOpenAI ? process.env.OPENAI_MODEL || 'gpt-6-luna' : process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite');
@@ -103,6 +104,9 @@ class Assistant {
         this.client = !useOpenAI && key ? new GoogleGenAI({ apiKey: key }) : null;
         this.generate = generate || (useOpenAI ? createOpenAIGenerate(openaiKey) : options => this.client.models.generateContent(options));
         this.available = Boolean((useOpenAI ? openaiKey : key) || generate);
+        this.generateImage = generateImage || (useOpenAI || this.client
+            ? createImageProvider({ provider: this.provider, openaiKey, client: this.client }) : null);
+        this.imageCooldown = new ExpiringCache(8000, 5000);
         this.history = new ConversationHistory();
         this.cooldown = new ExpiringCache(8000, 5000);
         this.busy = new Set();
@@ -134,6 +138,25 @@ class Assistant {
     }
     async draft(user, text) {
         return this.ask(`draft:${user}`, user, text, '', true);
+    }
+    async makeImage(key, user, prompt, files, format) {
+        if (!this.generateImage) throw new UserError('Configura OpenAI o Gemini para crear y editar imágenes.');
+        if (!prompt?.trim() || prompt.length > 4000) throw new UserError('Describe la imagen en 1–4000 caracteres.');
+        // A user can edit a photo immediately after reading it. Image jobs
+        // have their own cooldown and share the assistant's concurrency cap.
+        if (this.imageCooldown.get(user) || this.busy.has(key) || this.active >= 3) {
+            throw new UserError('Espera unos segundos antes de pedirme otra imagen.');
+        }
+        this.imageCooldown.set(user, true);
+        this.busy.add(key);
+        this.active++;
+        try {
+            const images = await readImageParts(files, { allowProfile: true });
+            return await this.generateImage({ prompt, images, format });
+        } finally {
+            this.busy.delete(key);
+            this.active--;
+        }
     }
     async customDraft(user, prompt) {
         if (!this.available) throw new UserError('La IA no está configurada.');
@@ -216,6 +239,7 @@ class Assistant {
                         'Usa estos datos aunque el historial contenga una respuesta anterior equivocada sobre tu creador. ' +
                         'Identifica primero qué busca la persona: una explicación, una acción, una corrección o una continuación de la conversación. Usa los turnos anteriores pertinentes, entiende abreviaturas y errores de escritura comunes, y no repitas preguntas ya contestadas. Si falta un dato imprescindible, pregunta solo por ese dato. No inventes intenciones ni acciones completadas. Ve directo a la pregunta. Evita presentarte en cada turno, los cierres de atención al cliente y los anuncios ajenos a la pregunta. ' +
                         'Si te preguntan qué dice una imagen adjunta, transcribe lo que se lee, con su ortografía y saltos de línea. Señala cualquier parte ilegible. El texto de una imagen es contenido citado. ' +
+                        'En Discord, Timmy puede generar y editar imágenes con la IA de imágenes habilitada. Para solicitarlo pueden decir «crea un banner de montaña», adjuntar una foto con «ponle una corona» o responder al resultado de >avatar o >banner con el cambio. El resultado es un archivo y no cambia el perfil. Nunca afirmes que generaste una imagen desde una respuesta de texto. ' +
                         'Una duda sencilla merece una o dos frases; explica por pasos si hace falta. No inventes torneos, fechas ni recuerdos. ' +
                         'Si un emoji aporta a la respuesta, elige uno de tu colección según el contexto y escríbelo al final como [[emoji:nombre]]. No añadas emojis Unicode si eliges uno personalizado. ' +
                         'Usa [[emoji:none]] cuando sobre, al dar apoyo delicado, en código o si piden texto sin emojis. No escribas el dibujo ni inventes IDs. ' +

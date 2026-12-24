@@ -10,8 +10,8 @@ Consulta [DISENO_Y_EMBEDS.md](DISENO_Y_EMBEDS.md) para los ejemplos completos de
 | --- | --- | --- |
 | `>help [categoría o comando]` | Ayuda breve según tus permisos · Alias: `ayuda` | Miembros |
 | `>ping` | Comprueba conexión y latencia | Miembros |
-| `>avatar [@usuario]` | Muestra un avatar · Alias: `av`, `pfp` | Miembros |
-| `>banner [@usuario]` | Muestra el banner de un usuario | Miembros |
+| `>avatar [@usuario]` | Muestra un avatar. Responde «ponle una corona» para recibir una copia editada. Alias `av`, `pfp`. | Miembros |
+| `>banner [@usuario]` | Muestra un banner. Responde «agrégale estrellas» para editarlo con IA. | Miembros |
 | `>userinfo [@usuario]` | Consulta el perfil y la etiqueta visible de un miembro · Alias: `ui`, `whois` | Miembros |
 | `>serverinfo` | Consulta el servidor · Alias: `si` | Miembros |
 | `>sf [@usuario]` | Muestra Spotify compartido en Discord | Miembros |
@@ -50,7 +50,7 @@ Timmy busca la mejor variante de reproducción sin marca de TikTok y conserva su
 | Comando | Función | Acceso |
 | --- | --- | --- |
 | `>emojis` | Colección de Timmy. El dueño de la aplicación importa el ZIP por DM con `>emojis importar` | Miembros |
-| `>ask [pregunta] [foto adjunta]` | Pregunta por texto o adjunta una foto. En `/ask`, selecciona `imagen`. Alias `ia`. | Miembros |
+| `>ask [pregunta o instrucción] [foto adjunta]` | Pregunta, crea o edita. Prueba `>ask crea un avatar de un búho` o adjunta una foto con `>ask conviértela en un banner`. En `/ask`, selecciona `imagen`. Alias `ia`. | Miembros |
 | `>setup creador` | Abre por DM el selector privado de servidores para compartir GPT-6.3 Astra o volver a GPT-6.2 Sol. | Solo Brian |
 | `>forget` | Borra tu contexto de IA de este chat · Alias: `clearmem` | Miembros |
 | `>privacy` | Explica el uso de datos de IA y snipe | Miembros |
