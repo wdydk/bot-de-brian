@@ -630,7 +630,7 @@ test('la mención y ask buscan MSE y revisan el archivo original al navegar sin 
     assert.deepEqual(reads, []);
 });
 
-function clipSetup(t) {
+function clipSetup(t, durationMs = 120000) {
     const app = setup(t);
     const { client, guild, channel, tick, downloads } = app;
     const track = { name: 'prueba.wav', url: cdn + 'ephemeral-attachments/100/300/prueba.wav' };
@@ -639,7 +639,7 @@ function clipSetup(t) {
     globalThis.fetch.mock.mockImplementation(async (url, options) => {
         downloads.push(String(url));
         assert.equal(options.redirect, 'error');
-        if (String(url) === track.url) return new Response(require('./fixtures/clip-silence')(120000));
+        if (String(url) === track.url) return new Response(require('./fixtures/clip-silence')(durationMs));
         if (String(url) === gif.url) return new Response(require('../src/social-gifs').attachment('hug').attachment);
         return new Response(bytes);
     });
@@ -658,7 +658,20 @@ function clipSetup(t) {
         assert.equal(flags, require('discord.js').MessageFlags.Ephemeral);
         return reply.content;
     }
-    return { ...app, clips, gif, track };
+    async function zero(message, author = user) {
+        const button = message.data.components[0].toJSON().components[0];
+        assert.equal(button.label, 'Crear MP4 desde 0:00');
+        let reply;
+        await client.listeners('interactionCreate')[0]({
+            guild, guildId: guild.id, channel, channelId: channel.id, user: { id: author }, message,
+            customId: button.custom_id, isButton: () => true, isChatInputCommand: () => false,
+            async deferReply() { this.deferred = true; },
+            async reply(data) { reply = data; },
+            async editReply(data) { assert.ok(this.deferred); reply = data; }
+        });
+        return reply;
+    }
+    return { ...app, clips, gif, track, zero };
 }
 
 function checkClip(message, seconds) {
@@ -714,7 +727,7 @@ test('clips respeta el servidor, el autor, el canal, la caducidad, cancelar, >fo
     assert.match((await say('@timmy cancelar')).content, /Cancelé/);
     assert.equal(await say('1:25'), null);
     await say(request, { photos });
-    tick(121000);
+    tick(601000);
     assert.equal(await say('1:25'), null);
     await say(request, { photos });
     await say('>forget');
@@ -758,4 +771,56 @@ test('clips distingue las ediciones y la reproducción de voz de un pedido por t
     for (const text of ['ponle Hilito-Romeo Santos', 'ponle la canción Hilito', 'agrégale música de Romeo Santos']) {
         assert.equal(clipIntent(text).explicit, true);
     }
+});
+
+test('0:00 después de dos minutos crea el MP4 de 16 segundos sin derivar al chat', async t => {
+    const { say, clips, tick, reads, images, client, channel } = clipSetup(t, 16000);
+    await clips('subir', 'hilito - romeosantos');
+    const quote = { id: 'edited', author: client.user, channelId: channel.id, attachments: files([photo]) };
+    const prompt = await say('Timmy ponle hilito-romeosantos', { quote });
+    assert.match(prompt.content, /0:16.*\n.*0:00.*\n.*10 minutos/);
+    assert.doesNotMatch(prompt.content, /1:25/);
+    tick(121000);
+    assert.equal(await say('5'), null);
+    checkClip(await say('0:00', { quote: prompt }), 16);
+    tick(16000);
+    checkClip(await say('Timmy ponle hilito-romeosantos desde 0:00', { quote }), 16);
+    tick(16000);
+    const second = await say('Timmy ponle hilito-romeosantos', { quote });
+    checkClip(await say('Desde 0:00 hasta 0:16', { quote: second }), 16);
+    assert.equal(reads.length + images.length, 0);
+});
+
+test('el botón de inicio pertenece al solicitante y no permite reutilizar una solicitud', async t => {
+    const { say, clips, zero, tick, reads, downloads } = clipSetup(t, 16000);
+    await clips('subir');
+    const prompt = await say('Timmy ponle Hilito-Romeo Santos', { photos: [photo] });
+    tick(599000);
+    const denied = await zero(prompt, other);
+    assert.match(denied.content, /imagen o GIF original/);
+    assert.equal(denied.flags, require('discord.js').MessageFlags.Ephemeral);
+    checkClip({ data: await zero(prompt) }, 16);
+    assert.match((await zero(prompt)).content, /imagen o GIF original/);
+    assert.match((await say('0:00', { quote: prompt })).content, /imagen o GIF original/);
+    assert.equal(downloads.length, 2);
+    assert.equal(reads.length, 0);
+});
+
+test('las preguntas caducadas o de una versión anterior dan un paso concreto sin consumir otro clip', async t => {
+    const { say, clips, zero, tick, reads, downloads } = clipSetup(t);
+    await clips('subir');
+    const start = () => say('Timmy, ponle Hilito - Romeo Santos', { photos: [photo] });
+    const old = await start();
+    tick(601000);
+    assert.match((await zero(old)).content, /desde 0:00/);
+    assert.match((await say('0:00', { quote: old })).content, /desde 0:00/);
+    const next = await start();
+    const legacy = { ...old, content: '🎵 **hilito - romeosantos** (0:16)\n¿Desde qué minuto quieres que empiece? Tienes 2 minutos.' };
+    assert.match((await say('0:00', { quote: legacy })).content, /desde 0:00/);
+    const error = await say('Desde 0:10 hasta 0:05', { quote: next });
+    assert.match(error.content, /después del inicio/);
+    assert.match((await say('desde 0:00 hasta 0:31')).content, /30 segundos/);
+    checkClip(await say('Desde 0:05 hasta 0:09'), 4);
+    assert.equal(downloads.length, 2);
+    assert.equal(reads.length, 0);
 });

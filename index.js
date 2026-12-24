@@ -64,7 +64,7 @@ const { musicContextKey, spotifyQuery, musicIntent } = require('./src/music-cont
 const { Assistant, casualModeRequest } = require('./src/ai');
 const { ImageRequests } = require('./src/image-requests');
 const { VisualRequests } = require('./src/visual-requests');
-const { ClipRequests, clipIntent } = require('./src/clip-requests');
+const { ClipRequests, clipIntent, zeroId: clipZeroId, expired: clipExpired } = require('./src/clip-requests');
 const { searchIntent } = require('./src/visual-intent');
 const { createCreatorSetup } = require('./src/creator-setup');
 const { relevantKnowledge } = require('./src/knowledge-retrieval');
@@ -1256,7 +1256,7 @@ function buildBot({ store, client, ai } = {}) {
             '**💬 Conversación con IA**\nEl proveedor de IA configurado (OpenAI o Gemini) recibe tu pregunta y hasta 6 turnos tuyos con Timmy en este chat. Si respondes a un mensaje de Timmy, también puede recibir un extracto. En un servidor recibe las fichas relacionadas con la pregunta.',
             '**📷 Fotos**\nAl consultar o editar una imagen, el proveedor de IA recibe tu petición y las fotos, avatares o banners que indiques. Para seguir editando en este chat, puedo reutilizar referencias de Discord durante 10 minutos y esperar una foto durante 2 minutos. Usa `>forget` para borrar ese contexto. En tickets, usa una mención o ask para compartir fotos con la IA.',
             '**🔎 Referencias y GIFs**\nTimmy envía los términos de búsqueda a Tenor y GIPHY o a Wikipedia y Wikimedia Commons. Para MSE, consulta Safebooru con etiquetas fijas y comprueba el texto en el propio servidor. Los botones duran 5 minutos. Los efectos básicos se aplican localmente. Para transformar un GIF, la IA recibe tu petición y hasta 25 fotogramas en una imagen. Para tintes sencillos, recibe hasta 36 fotogramas para localizar el pelo y Timmy aplica el color localmente.',
-            '**🎬 Clips y MSE**\nRecuerdo las referencias recientes de MSE hasta 30 minutos, tu última imagen o GIF del canal durante 10 minutos y el inicio pendiente durante 2 minutos. `>forget` borra esas referencias. El audio de `/clips` se guarda para tu servidor hasta que un administrador lo quite. El MP4 se procesa localmente y se publica en el canal.',
+            '**🎬 Clips y MSE**\nRecuerdo las referencias recientes de MSE hasta 30 minutos, tu última imagen o GIF del canal y la solicitud de MP4 durante 10 minutos. `>forget` borra esas referencias. El audio de `/clips` se guarda para tu servidor hasta que un administrador lo quite. El MP4 se procesa localmente y se publica en el canal.',
             '**🎙️ Conversación en voz**\nAl pulsar **Activar Timmy**, autorizas que se envíe tu audio a OpenAI Realtime para responder en el canal. Puedes retirar el consentimiento con el botón o `/voice leave`. Timmy procesa el audio en memoria y guarda los identificadores de servidor y usuario, las marcas de tiempo y el consumo estimado. Consulta la política de datos para conocer la retención del proveedor.',
             '**🧠 Memoria del chat**\nEl historial de IA guarda solo texto, incluida mi respuesta sobre la foto. Caduca tras 2 horas sin uso o al reiniciar. Puedes borrarlo con `>forget`.',
             '**📝 Reglas y notas**\nUn administrador puede guardar frases y respuestas para este servidor. Timmy compara los mensajes de chat con esas reglas localmente. Las reglas duran hasta que se quitan.',
@@ -2018,6 +2018,14 @@ function buildBot({ store, client, ai } = {}) {
             if (interaction.commandName === 'voice' && interaction.isChatInputCommand()) return await voiceAi.handle(interaction);
             if(await tsbMenu.handle(interaction))return;
             if(await profileSetup.handle(interaction))return;
+            if (interaction.isButton() && interaction.customId === clipZeroId) {
+                if (!clips.canStart(interaction)) return await interaction.reply({ content: clipExpired, flags: MessageFlags.Ephemeral });
+                await interaction.deferReply();
+                const ctx = await makeContext(interaction, true);
+                const cfg = store.guild(ctx.guild.id);
+                const enabled = cfg.ai && !tickets.get(ctx.channel.id) && !cfg.verificationTickets[ctx.channel.id];
+                return await clips.startFromButton(ctx, enabled);
+            }
             if (interaction.isButton() && interaction.customId.startsWith('tm:ref:')) {
                 const cfg = interaction.guild && store.guild(interaction.guild.id);
                 const enabled = cfg ? cfg.ai && !tickets.get(interaction.channelId) && !cfg.verificationTickets[interaction.channelId] :

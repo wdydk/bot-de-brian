@@ -185,11 +185,14 @@ function guideContent() {
             '<p>Si Timmy te pregunta si quieres aplicar el cambio, responde a esa pregunta con <code>hazlo</code> o <code>cancelar</code> en los próximos 2 minutos. No hace falta volver a subir la foto.</p>' +
             sample('>ask crea un avatar de un gato con gafas de sol')) +
         section('clips', 'Clips con música',
-            '<p>Consulta las canciones disponibles en tu servidor con <code>/clips</code> o <code>&gt;clips</code>. Para filtrar por título o artista, usa <code>/clips cancion:Hilito</code> o <code>&gt;clips Hilito</code>. Timmy usa los archivos de la biblioteca del servidor. No descarga canciones de Spotify.</p>' +
-            '<p>Elige una canción de la lista. Responde a una imagen o GIF de Discord con una frase como esta. También puedes adjuntar el archivo al mensaje.</p>' +
+            '<p><code>/clips</code> solo sirve para listar y gestionar las canciones del servidor. Para filtrar por título o artista, usa <code>/clips cancion:Hilito</code> o <code>&gt;clips Hilito</code>. Timmy no descarga canciones de Spotify.</p>' +
+            '<h3>Crear el MP4 en un mensaje</h3><p>Responde a la imagen o al GIF con el título y el artista tal como aparecen en la biblioteca. Indica dónde empezar y, si quieres, añade <code>hasta 0:16</code> para terminar en el segundo 16.</p>' +
+            sample('Timmy, ponle Hilito-Romeo Santos desde 0:00') +
+            '<h3>Elegir el inicio después</h3><p>Responde a una imagen o GIF de Discord con la canción. También puedes adjuntar la imagen o el GIF al mensaje.</p>' +
             sample('Timmy, ponle Hilito-Romeo Santos') +
             '<p>Si acabas de hacer una búsqueda, puedes escribir la frase en el mismo canal. Timmy recuerda tu último resultado durante 10 minutos.</p>' +
-            '<p>Cuando Timmy te pregunte dónde empezar, responde con <code>1:25</code> para elegir el minuto 1 y segundo 25. Tienes 2 minutos para responder o escribir <code>cancelar</code>. El MP4 dura hasta 30 segundos o hasta que termine la canción.</p>' +
+            '<p>Cuando Timmy te pregunte dónde empezar, tienes 10 minutos para pulsar <strong>Crear MP4 desde 0:00</strong> o responder con <code>0:00</code>, otro inicio como <code>1:25</code> o un intervalo como <code>Desde 0:00 hasta 0:16</code>. Escribe <code>cancelar</code> para salir.</p>' +
+            '<p>El MP4 dura hasta 30 segundos o hasta que termine la canción. Si la solicitud caduca, vuelve a responder a la imagen o al GIF con la canción y el inicio.</p>' +
             '<h3>Subir y quitar canciones</h3><p>El dueño del servidor o alguien con permiso de Administrador puede gestionar la biblioteca desde <code>/clips</code>. Timmy responde en privado. Para subir una canción, elige el archivo en Discord y confirma que tienes permiso para usarlo en clips.</p>' +
             sample('/clips accion:subir cancion:Hilito - Romeo Santos audio:[archivo]') +
             '<p>Usa MP3, WAV, OGG o FLAC de hasta 25 MiB y 30 minutos. Cada servidor admite 100 canciones. Para quitar una, indica el título y el artista.</p>' +

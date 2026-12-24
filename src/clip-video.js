@@ -55,7 +55,7 @@ function invalidStart() {
     return Object.assign(new UserError('El inicio debe estar dentro de la canción. Elige un segundo anterior.'), { code: 'CLIP_START' });
 }
 
-async function renderClip(imageBuffer, audioBuffer, format, startSeconds = 0) {
+async function renderClip(imageBuffer, audioBuffer, format, startSeconds = 0, limitSeconds = 30) {
     const image = Buffer.isBuffer(imageBuffer) && magic(imageBuffer);
     if ((!image?.still && image?.ext !== 'gif') || imageBuffer.length > MAX_INPUT) {
         throw new UserError('Elige una imagen JPG, PNG, WebP o un GIF de hasta 12 MiB.');
@@ -64,6 +64,10 @@ async function renderClip(imageBuffer, audioBuffer, format, startSeconds = 0) {
         throw new UserError('Elige un audio MP3, WAV, FLAC u OGG de hasta 25 MiB.');
     }
     if (!Number.isFinite(startSeconds) || startSeconds < 0 || startSeconds >= 1800) throw invalidStart();
+    if (!Number.isInteger(limitSeconds) || limitSeconds < 1 || limitSeconds > 30) {
+        throw new UserError('Elige una duración de 1 a 30 segundos enteros.');
+    }
+    const limitMs = limitSeconds * 1000;
 
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'timmy-clip-'));
     const photo = path.join(dir, 'image'), song = path.join(dir, 'audio');
@@ -84,10 +88,10 @@ async function renderClip(imageBuffer, audioBuffer, format, startSeconds = 0) {
 
         // Decode the selected interval first. MP3 duration estimates and encoder
         // padding cannot tell us exactly how much audio remains at the end.
-        await encode([...input(format, song), '-map', '0:a:0', '-ss', startSeconds.toFixed(6), '-t', '30',
+        await encode([...input(format, song), '-map', '0:a:0', '-ss', startSeconds.toFixed(6), '-t', String(limitSeconds),
             '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 's16le',
-            '-fs', String(30000 * pcmBytesPerMs), excerpt], 15000);
-        const ms = Math.min(30000, Math.floor((await fs.stat(excerpt)).size / pcmBytesPerMs));
+            '-fs', String(limitMs * pcmBytesPerMs), excerpt], 15000);
+        const ms = Math.min(limitMs, Math.floor((await fs.stat(excerpt)).size / pcmBytesPerMs));
         if (ms < 1) throw invalidStart();
 
         // Choose a whole frame count for the actual excerpt. Loop the GIF at its
@@ -109,9 +113,9 @@ async function renderClip(imageBuffer, audioBuffer, format, startSeconds = 0) {
         ], 40000);
         if ((await fs.stat(output)).size > MAX_OUTPUT) throw new UserError('El video supera 7 MiB. Prueba con otra imagen o GIF.');
         const result = await probe('mov,mp4,m4a,3gp,3g2,mj2', output);
-        if (!(Number(result.format?.duration) <= 30) || !['video', 'audio'].every(type => {
+        if (!(Number(result.format?.duration) <= limitSeconds) || !['video', 'audio'].every(type => {
             const length = Number(result.streams?.find(s => s.codec_type === type)?.duration);
-            return length > 0 && length <= 30 && Math.abs(length - ms / 1000) < 0.05;
+            return length > 0 && length <= limitSeconds && Math.abs(length - ms / 1000) < 0.05;
         })) throw new UserError('No pude sincronizar el clip. Prueba con otro archivo.');
         return { attachment: await fs.readFile(output), name: 'timmy-clip.mp4' };
     } catch (error) {

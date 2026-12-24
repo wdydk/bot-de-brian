@@ -231,9 +231,13 @@ Usa GIFs animados de hasta 12 MiB, 30 segundos y 300 fotogramas. El procesamient
 
 ### Poner música a una imagen o un GIF
 
-1. Usa `/clips` para ver las canciones de tu servidor. Filtra por título o artista con `/clips cancion:Hilito` o `>clips Hilito`. Timmy usa los archivos que el equipo subió para clips. No descarga canciones de Spotify.
-2. Si la canción está en la lista, responde a una imagen o GIF de Discord con `Timmy, ponle Hilito-Romeo Santos`. También puedes adjuntar la imagen o el GIF a tu mensaje. Si acabas de buscar una imagen con MSE, basta con escribir la petición en el mismo canal. Timmy recuerda tu último resultado durante 10 minutos.
-3. Responde a la pregunta de Timmy con `1:25` para empezar en el minuto 1 y segundo 25 de la canción. Tienes 2 minutos para responder o escribir `cancelar`.
+Para crear el MP4 en un solo mensaje, responde a la imagen o al GIF con `Timmy, ponle Hilito-Romeo Santos desde 0:00`. Usa el título y el artista tal como aparecen en la biblioteca de tu servidor. Puedes añadir `hasta 0:16` para terminar en el segundo 16.
+
+Si prefieres elegir el inicio después, sigue estos pasos.
+
+1. Consulta las canciones con `/clips`. Este comando solo sirve para listar y gestionar la biblioteca. Filtra por título o artista con `/clips cancion:Hilito` o `>clips Hilito`. Timmy no descarga canciones de Spotify.
+2. Responde a la imagen o al GIF con `Timmy, ponle Hilito-Romeo Santos`. También puedes adjuntar la imagen o el GIF a tu mensaje. Si acabas de buscar una imagen con MSE, basta con escribir la petición en el mismo canal. Timmy recuerda tu último resultado durante 10 minutos.
+3. Tienes 10 minutos para pulsar **Crear MP4 desde 0:00** o responder con `0:00`, otro inicio como `1:25` o un intervalo como `Desde 0:00 hasta 0:16`. Para salir, escribe `cancelar`. Si la solicitud caduca, vuelve a responder a la imagen o al GIF con la canción y el inicio.
 
 Timmy entrega un MP4 de hasta 30 segundos. Si la canción acaba antes, el video termina con ella. Los GIFs se repiten durante el fragmento.
 

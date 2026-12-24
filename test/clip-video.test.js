@@ -42,6 +42,23 @@ test('el clip dura como máximo 30 segundos y se acorta al final del audio', asy
     check(await renderClip(picture('WEBP'), wav, 'wav', 32), 0.345);
 });
 
+test('un audio de 16 segundos admite el inicio 0:00 y recortes con final explícito', async () => {
+    const wav = silence(16000);
+    const image = picture('PNG');
+    check(await renderClip(image, wav, 'wav', 0), 16);
+    check(await renderClip(image, wav, 'wav', 0, 16), 16);
+    check(await renderClip(picture('GIF'), wav, 'wav', 4, 7), 7);
+    check(await renderClip(image, wav, 'wav', 15, 5), 1);
+});
+
+test('rechaza duraciones que no sean segundos enteros de 1 a 30', async () => {
+    const image = picture('PNG');
+    const wav = silence(16000);
+    for (const limit of [-1, 0, 1.5, 31, Infinity, NaN, null, '16']) {
+        await assert.rejects(renderClip(image, wav, 'wav', 0, limit), e => e instanceof UserError && /duración/.test(e.message));
+    }
+});
+
 for (const repeat of [false, true]) test('GIF con repetición ' + (repeat ? 'limitada' : 'desactivada') + ' conserva el ritmo hasta el final del clip', async () => {
     const result = await renderClip(picture('GIF', repeat), silence(1200), 'wav', 0);
     check(result, 1.2);
