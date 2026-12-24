@@ -245,3 +245,49 @@ test('el avatar admite menciones seguidas y órdenes sobre el fondo aunque el me
     await say('Timmy quítale el fondo', { quote: avatar });
     assert.deepEqual(images.map(req => req.format), ['avatar', 'avatar']);
 });
+
+test('responder a >avatar @usuario con una mención edita el perfil elegido, sin pedir otra foto', async t => {
+    const { say, images, reads, downloads } = setup(t);
+    const avatar = await say('>avatar <@'+other+'>');
+    const result = await say('<@'+bot+'> conviértelo en femboy', { quote: avatar });
+    assert.equal(result.data.files[0].name, 'timmy-avatar.png');
+    assert.deepEqual(downloads, [cdn+'avatars/'+other+'/a_abc.png?size=1024']);
+    assert.equal(images[0].prompt, 'conviértelo en femboy');
+    assert.equal(reads.length, 0);
+});
+
+test('un enlace de perfil de Discord permite retomar la edición pendiente sin compartir la URL con la IA', async t => {
+    const { say, images, reads, downloads } = setup(t);
+    const question = await say('Timmy, conviértelo en acuarela');
+    const url = 'https://media.discordapp.net/avatars/'+other+'/a_abc.gif?size=4096';
+    const result = await say(url, { quote: question });
+    assert.equal(result.data.files[0].name, 'timmy-avatar.png');
+    assert.deepEqual(downloads, [cdn+'avatars/'+other+'/a_abc.png?size=1024']);
+    assert.equal(images[0].prompt, 'conviértelo en acuarela');
+    assert.equal(reads.length, 0);
+});
+
+test('solo descarga enlaces de fotos del mismo canal y excluye sus firmas de la instrucción', async t => {
+    const { say, images, reads, downloads, channel } = setup(t);
+    const url = cdn+'attachments/'+channel.id+'/'+other+'/foto.jpg?ex=123&hm=firma';
+    const otherChannel = url.replace(channel.id, other);
+    const denied = await say('Timmy, conviértelo en anime '+otherChannel);
+    assert.match(denied.content, /canal/);
+    assert.deepEqual(downloads, []);
+    const result = await say('Timmy, <'+url+'> Conviértelo en femboy');
+    assert.equal(result.data.files[0].name, 'timmy-imagen.png');
+    assert.deepEqual(downloads, [url]);
+    assert.equal(images[0].prompt, 'Conviértelo en femboy');
+    assert.equal(reads.length, 0);
+});
+
+test('al responder a una descripción con la orden y una foto se edita el archivo nuevo', async t => {
+    const { say, images, reads, downloads } = setup(t);
+    const description = await say('Timmy, describe la foto', { photos: [photo] });
+    const replacement = { name: 'nueva.png', url: cdn+'attachments/100/301/nueva.png' };
+    const result = await say('Conviértelo en femboy', { quote: description, photos: [replacement] });
+    assert.equal(result.data.files[0].name, 'timmy-imagen.png');
+    assert.equal(images[0].prompt, 'Conviértelo en femboy');
+    assert.deepEqual(downloads, [photo.url, replacement.url]);
+    assert.equal(reads.length, 1);
+});

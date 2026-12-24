@@ -10,8 +10,9 @@ const pngHeader = Buffer.from('89504e470d0a1a0a', 'hex');
 // paths used by OCR, tickets and other downloads unchanged.
 function profileImageURL(value) {
     const url = URL.parse(value);
-    if (!url || url.protocol !== 'https:' || url.hostname !== 'cdn.discordapp.com' ||
+    if (!url || url.protocol !== 'https:' || !['cdn.discordapp.com', 'media.discordapp.net'].includes(url.hostname) ||
         url.port || url.username || url.password) return null;
+    url.hostname = 'cdn.discordapp.com';
     if (/^\/embed\/avatars\/[0-5]\.png$/.test(url.pathname)) return url.origin + url.pathname;
     if (!/^\/(?:avatars|banners)\/\d{17,20}\/[a-zA-Z0-9_]+\.(?:gif|webp|png|jpe?g)$/.test(url.pathname)) return null;
     // Ask Discord for a static frame of animated avatars/banners.

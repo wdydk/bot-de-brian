@@ -10,6 +10,25 @@ const TEN_MINUTES = 600000;
 const TWO_MINUTES = 120000;
 const fileList = message => Array.from(message?.attachments?.values() || []);
 
+// Discord can render a pasted URL as a photo without creating an attachment.
+// Keep the signed URL out of the prompt, including when the link comes first.
+function splitImageLink(text, channelId) {
+    let source;
+    const prompt = text.replace(/(^|\s)<?(https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/(?:avatars|embed\/avatars|banners|attachments)\/[^\s<>]+)>?(?=\s|$)/giu, (_, space, link) => {
+        const profile = profileImageURL(link);
+        const path = URL.parse(link)?.pathname;
+        const attachment = /^\/attachments\/(\d+)\/\d+\/[^/]+$/u.exec(path);
+        if (source || (!profile && attachment?.[1] !== channelId)) {
+            source = { invalid: true };
+        } else {
+            const format = profile ? (profile.includes('/banners/') ? 'banner' : 'avatar') : 'image';
+            source = { files: [{ url: profile || link }], format };
+        }
+        return space;
+    }).trim();
+    return { prompt, source };
+}
+
 function referencedImage(message, botId) {
     if (!message) return null;
     const files = fileList(message).filter(file => !file.contentType ||
@@ -83,16 +102,21 @@ class ImageRequests {
     async route(ctx, key, { text, attachments, reference, enabled, localBackground = false }) {
         const replyId = ctx.source?.reference?.messageId;
         const { photos = [], pending } = this.chats.get(key) || {};
-        const resume = pending?.expires > Date.now() && attachments.length && !text.trim() &&
+        const link = splitImageLink(text, ctx.channel.id);
+        const resume = pending?.expires > Date.now() && (attachments.length || link.source) && !link.prompt &&
             (replyId ? reference?.id === pending.id : !ctx.guild);
         // A new upload takes precedence. A missing, forwarded or unrelated
         // reply must never pick up the latest photo from memory.
         const linked = photos.find(item => item.id === reference?.id && item.expires > Date.now());
         let source = attachments.length ? { files: attachments, format: 'image' } :
-            linked || referencedImage(reference, this.client.user?.id);
-        const intent = resume ? pending.intent : imageIntent(text, { hasImage: Boolean(source) });
+            link.source || linked || referencedImage(reference, this.client.user?.id);
+        const intent = resume ? pending.intent : imageIntent(link.prompt, { hasImage: Boolean(source) });
+        if (source?.invalid) {
+            if (!intent) return false;
+            throw new UserError('Usa un solo enlace de perfil de Discord o una foto de este canal.');
+        }
         // Preserve the local background remover for normal file attachments.
-        if (localBackground && !intent?.profile && (attachments.length || !linked && !source?.files.some(f => profileImageURL(f.url)))) return false;
+        if (localBackground && !intent?.profile && !link.source && (attachments.length || !linked && !source?.files.some(f => profileImageURL(f.url)))) return false;
         if (!intent) {
             // Once the topic changes, require a reply to the relevant photo.
             if (text.trim() && photos.length) photos[0].requireReply = true;
@@ -102,7 +126,7 @@ class ImageRequests {
         if (!enabled) throw new UserError(ctx.guild ? 'La IA está desactivada en este servidor.' : 'El administrador desactivó la IA por DM.');
         if (process.env.AI_IMAGES_ENABLED === 'false') throw new UserError('La creación y edición de imágenes está desactivada.');
         if (!this.ai.generateImage) throw new UserError('El administrador puede activar las imágenes configurando OpenAI o Gemini.');
-        const prompt = resume ? pending.prompt : text;
+        const prompt = resume ? pending.prompt : link.prompt;
         if (intent.action === 'generate') source = null;
         else if (intent.profile) {
             source = await profileImage(this.client, ctx, intent);

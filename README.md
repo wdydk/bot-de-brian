@@ -209,7 +209,7 @@ Con `GEMINI_API_KEY` y sin clave de OpenAI, o con `AI_PROVIDER=gemini`, Timmy us
 | Retocar una foto | Adjunta la foto con `@Timmy Max cámbiale el fondo por un bosque`. Para usar una foto de otra persona en el mismo canal, responde a su mensaje mencionando a Timmy. En `/ask`, pon la instrucción en `pregunta` y la foto en `imagen`. |
 | Seguir editando | Responde a la imagen que entregó Timmy con `conviértela en un banner`. Si Timmy describió tu foto, puedes responder a esa descripción durante 10 minutos. |
 
-Si Timmy te pide la foto, responde a esa pregunta con el archivo durante los siguientes 2 minutos. En un DM puedes enviar el archivo directamente. Una pregunta como «¿Qué dice aquí?» junto con tu foto sigue usando la lectura de imágenes.
+Si Timmy te pide la foto, responde a esa pregunta con el archivo durante los siguientes 2 minutos. También puedes pegar un enlace directo de Discord a un avatar, un banner o una foto del mismo canal. En un DM puedes enviar el archivo directamente. Una pregunta como «¿Qué dice aquí?» junto con tu foto sigue usando la lectura de imágenes.
 
 Timmy devuelve un archivo al chat. Tu perfil se mantiene intacto. Los avatares salen en PNG de 1024 × 1024 y los banners en PNG de 1500 × 600, con recorte centrado. Los perfiles animados usan una imagen fija. Para editar, usa JPG, PNG o WebP con un máximo conjunto de 10 MiB. El editor funciona en canales con IA y en DM, fuera de tickets y verificación. Timmy necesita **Adjuntar archivos** y para usar una respuesta necesitas poder leer el historial del canal.
 
