@@ -7,7 +7,7 @@ const { MAX_INPUT } = require('./media-center');
 const { ReferenceSearch } = require('./reference-search');
 const { validGifPage, validGifURL } = require('./reference-gifs');
 const { readWeb } = require('./reference-web');
-const { searchIntent, gifIntent } = require('./visual-intent');
+const { searchIntent, gifIntent, hairTint } = require('./visual-intent');
 const { editGif } = require('./gif-frames');
 
 function sharedGif(text, channelId) {
@@ -125,7 +125,8 @@ class VisualRequests {
                     if (this.ai.epochs?.get(key) !== epoch) throw new UserError('Se borró el contexto. No inicié la edición con IA.');
                     return this.ai.editGifSheet(key, ctx.user.id, prompt, sheet);
                 } : undefined;
-                const file = await editGif(buffer, options, transform);
+                const tint = options.ai && hairTint(prompt);
+                const file = await editGif(buffer, { ...options, tint }, transform);
                 await output.reply({ files: [file], allowedMentions: { parse: [] } });
             }, options.ai ? 'Estoy editando la animación con IA y reconstruyendo el GIF…' : 'Estoy editando el GIF…');
         } finally { this.busy = false; }

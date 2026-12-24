@@ -4,6 +4,21 @@ const { imageIntent } = require('./image-intent');
 
 const fold = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
+// For a single dye change we only need the model to locate the hair. A style,
+// a gradient or a second edit still needs the full creative instruction.
+const hairColors = new Map(Object.entries({
+    rojo: '#ce1831', pelirrojo: '#c44d27', rosa: '#ed76ad', rosado: '#ed76ad',
+    azul: '#315dd7', celeste: '#78caf4', morado: '#813bb5', violeta: '#8f48d7',
+    verde: '#279b60', amarillo: '#ecc02c', naranja: '#e87124', blanco: '#e2e3e8',
+    negro: '#24212a', gris: '#96949b', plateado: '#b6bccc', rubio: '#e1bb75',
+    dorado: '#d6a33e', castano: '#77442f', marron: '#77442f', cafe: '#77442f'
+}));
+function hairTint(text) {
+    const command = fold(request(text)).replace(/[.!?]+$/, '').replace(/\s+/g, ' ');
+    const match = /^(?:solo )?(?:cambia(?:le|me|r)?|pon(?:le|me)?|pinta(?:le|me)?|tine(?:le|me)?|colorea(?:le)?|haz que tenga) (?:solo )?(?:el color de(?:l)? )?(?:(?:el|su|mi) )?(?:pelo|cabello|melena) (?:(?:a|de|en) )?(?:color )?([a-z]+)$/.exec(command);
+    return match && hairColors.get(match[1]);
+}
+
 function request(text) {
     if (typeof text !== 'string' || text.length > 4000) return '';
     return text.trim().normalize('NFC').replace(/^¿(.+)\?$/u, '$1').replace(/^[¡¿]\s*/, '')
@@ -96,6 +111,7 @@ function creative(clause) {
 function gifIntent(text) {
     const value = request(text);
     if (!value || search.test(value) || searchIntent(value)) return null;
+    if (hairTint(value)) return { effect: 'normal', speed: 1, format: 'image', ai: true };
     const overlay = caption(value);
     const command = fold(overlay.command).replace(/\s+/g, ' ').trim()
         .replace(/^(?:y |[,;] )/, '').replace(/(?: y|[.!?,;]+)$/, '').trim();
@@ -119,4 +135,4 @@ function gifIntent(text) {
     return { ...options, ...(overlay.text && { text: overlay.text }), ai };
 }
 
-module.exports = { searchIntent, gifIntent };
+module.exports = { searchIntent, gifIntent, hairTint };

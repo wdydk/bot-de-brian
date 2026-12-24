@@ -7,7 +7,7 @@ import textwrap
 import warnings
 from pathlib import Path
 
-from PIL import GifImagePlugin, Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
+from PIL import GifImagePlugin, Image, ImageChops, ImageColor, ImageDraw, ImageEnhance, ImageFont, ImageOps
 
 resource.setrlimit(resource.RLIMIT_AS, (384 * 1024**2,) * 2)
 resource.setrlimit(resource.RLIMIT_CPU, (20, 21))
@@ -67,30 +67,49 @@ def read_frames(source, indices, size):
     return frames
 
 
-def prepare(source, times, loop, fmt):
-    count = min(16, len(times))
-    indices = [round(i * (len(times) - 1) / (count - 1)) for i in range(count)]
-    # Keep the original time budget of every sampled interval, including the tail.
-    delays = [sum(times[a:b]) for a, b in zip(indices, indices[1:] + [len(times)])]
-    width, height = dimensions(source.size, fmt, count)
-    cols = max(1, min(count, round(math.sqrt(count * height / width))))
+def layout(width, height, count):
+    # Prefer a nearly square, densely packed sheet. Keep cells aligned to the
+    # model's 16px size steps and leave room under the PNG transfer limit.
+    def score(cols):
+        rows = math.ceil(count / cols)
+        aspect = (width * cols) / (height * rows)
+        return abs(math.log(aspect)) + 2 * (cols * rows - count) / count
+
+    cols = min(range(math.ceil(count / 8), min(count, 8) + 1), key=score)
     rows = math.ceil(count / cols)
-    scale = min(1536 / (width * cols), 1536 / (height * rows), 512 / max(width, height))
-    w, h = scaled((width, height), scale, fmt)
+    aspect = max(.4, min(2.5, (width * cols) / (height * rows)))
+    pixels = min(4_000_000, max(1024**2, width * height * cols * rows * 1.5))
+    w = int(math.sqrt(pixels * aspect) / cols / 16) * 16
+    h = int(math.sqrt(pixels / aspect) / rows / 16) * 16
+    return cols, rows, w, h
+
+
+def prepare(source, times, loop, options):
+    masking = bool(options.get("tint"))
+    count = min(36 if masking else 25, len(times))
+    indices = [round(i * (len(times) - 1) / (count - 1)) for i in range(count)]
+    width, height = dimensions(source.size, options["format"], len(times) if masking else count)
+    cols, rows, w, h = layout(width, height, count)
     sheet = Image.new("RGBA", (w * cols, h * rows))
-    for i, frame in enumerate(read_frames(source, indices, (w, h))):
-        sheet.paste(frame, (i % cols * w, i // cols * h))
+    # Crop to avatar/banner once. Rounding cell dimensions must not crop the scene again.
+    for i, frame in enumerate(read_frames(source, indices, (width, height))):
+        sheet.paste(frame.resize((w, h), LANCZOS), (i % cols * w, i // cols * h))
     sheet.save("sheet.png")
+    if not masking:
+        # Retain detail generated for low-resolution sources, within the output cap.
+        scale = max(1, min(w / width, h / height, 768 / max(width, height)))
+        width, height = scaled((width, height), scale, options["format"])
     Path("grid.json").write_text(json.dumps(dict(cols=cols, rows=rows, count=count,
-                                                 width=w, height=h, times=delays, loop=loop)))
+                                                 sheetWidth=sheet.width, sheetHeight=sheet.height,
+                                                 width=width, height=height, times=times, loop=loop, indices=indices)))
 
 
 def split():
     grid = json.loads(Path("grid.json").read_text())
     w, h, cols, rows = (grid[key] for key in ("width", "height", "cols", "rows"))
-    with Image.open("edited", formats=["PNG", "JPEG", "WEBP"]) as sheet, Image.open("sheet.png") as original:
-        if (getattr(sheet, "is_animated", False) or max(sheet.size) > 4096
-                or sheet.width < cols or sheet.height < rows):
+    with Image.open("edited", formats=["PNG", "JPEG", "WEBP"]) as sheet:
+        if (getattr(sheet, "is_animated", False) or max(sheet.size) > 4096 or
+                sheet.width < cols * 32 or sheet.height < rows * 32):
             sys.exit(42)
         frames = []
         for i in range(grid["count"]):
@@ -99,11 +118,75 @@ def split():
             left, right = [round(v * sheet.width / cols) for v in (x, x + 1)]
             top, bottom = [round(v * sheet.height / rows) for v in (y, y + 1)]
             frame = sheet.crop((left, top, right, bottom)).convert("RGBA").resize((w, h), LANCZOS)
-            if frame.getchannel("A").getextrema()[0] == 255:
-                # A JPEG or flattened generation cannot carry the original cutout.
-                frame.putalpha(original.crop((x*w, y*h, (x+1)*w, (y+1)*h)).getchannel("A"))
             frames.append(frame)
-    return frames, grid["times"], grid["loop"]
+    return grid, frames
+
+
+def hair_masks(cells):
+    masks = []
+    covered = 0
+    for cell in cells:
+        # A model may return a portrait instead of the requested matte. Never
+        # use the brightness of that portrait as a mask over the entire face.
+        area = cell.width * cell.height
+        r, g, b, alpha = cell.split()
+        chroma = ImageChops.lighter(ImageChops.difference(r, g), ImageChops.difference(g, b))
+        gray = ImageChops.multiply(cell.convert("L"), alpha)
+        histogram = gray.histogram()
+        if sum(ImageChops.multiply(chroma, alpha).histogram()[36:]) > area * .05:
+            sys.exit(45)
+        if sum(histogram[48:208]) > area * .15 or sum(histogram[208:]) > area * .93:
+            sys.exit(45)
+        covered += sum(histogram[208:])
+        masks.append(gray.point(lambda v: (v - 48) * 255 / 160))
+    if not covered:
+        sys.exit(45)
+    return masks
+
+
+def recolor(frames, masks, indices, times, tint):
+    # Keep real motion, features and texture from every original frame. The
+    # model supplies only the region. A fixed color ramp avoids hue flicker.
+    color = ImageColor.getrgb(tint)
+    shadow = tuple(round(v * .14) for v in color)
+    light = tuple(round(v * .32 + 173) for v in color)
+    for j, start in enumerate(indices):
+        stop = indices[j + 1] if j + 1 < len(indices) else len(frames)
+        interval = sum(times[start:stop])
+        elapsed = 0
+        first = frames[start]
+        for i in range(start, stop):
+            original = frames[i]
+            mask = masks[j]
+            if i > start:
+                # Favor the neighboring mask whose original pixels most closely
+                # resemble this frame, especially near a moving hairline.
+                before = ImageChops.difference(original, first).convert("L")
+                after = ImageChops.difference(original, frames[stop]).convert("L")
+                weight = ImageChops.subtract(before, after, scale=.5, offset=round(255 * elapsed / interval))
+                mask = Image.composite(masks[j+1], mask, weight)
+            tinted = ImageOps.colorize(original.convert("L"), shadow, light, mid=color, midpoint=128)
+            tinted.putalpha(original.getchannel("A"))
+            frames[i] = Image.composite(tinted, original, mask)
+            elapsed += times[i]
+
+
+def assemble(options):
+    tint = options.get("tint")
+    grid, cells = split()
+    times, indices = grid["times"], grid["indices"]
+    size = grid["width"], grid["height"]
+    with Image.open("input.gif", formats=["GIF"]) as source:
+        if tint:
+            frames = read_frames(source, range(len(times)), size)
+            recolor(frames, hair_masks(cells), indices, times, tint)
+            return frames, times, grid["loop"]
+        for frame, index in zip(cells, indices):
+            if frame.getchannel("A").getextrema()[0] == 255:
+                # A flattened generation cannot carry the original cutout.
+                frame.putalpha(read_frames(source, [index], size)[0].getchannel("A"))
+    delays = [sum(times[a:b]) for a, b in zip(indices, indices[1:] + [len(times)])]
+    return cells, delays, grid["loop"]
 
 
 def caption(size, text):
@@ -158,9 +241,16 @@ def effect(frame, action, phase):
     return frame
 
 
-def palette(frame):
+def palette(frame, shared):
+    rgb = frame.convert("RGB")
+    if rgb.getcolors(256) is not None:
+        # Preserve flat artwork and existing GIF colors without remapping them
+        # to the nearest entry of a different frame's palette.
+        indexed = rgb.quantize(colors=255, method=Image.Quantize.MEDIANCUT)
+    else:
+        # Use the same color mapping on every gradient, with no moving dither.
+        indexed = rgb.quantize(palette=shared, dither=Image.Dither.NONE)
     # Reserve index 255 for transparent pixels in every frame, even after a resize.
-    indexed = frame.convert("RGB").quantize(colors=255, method=Image.Quantize.FASTOCTREE)
     indexed.putpalette(bytes(indexed.getpalette()).ljust(768, b"\x00"))
     indexed.paste(255, mask=frame.getchannel("A").point(lambda a: 255 if a < 128 else 0))
     return indexed
@@ -182,14 +272,22 @@ def encode(frames, times, loop, options):
         order.reverse()
     elif action == "pingpong":
         order += order[-2:0:-1]
-    # Write full, independently paletted frames. This avoids both ghost trails
-    # on transparent backgrounds and Pillow merging identical consecutive frames.
-    for scale in (1, .72, .50, .35):
+    # Build one bounded sample of the animation, including the final frame.
+    w, h = frames[0].size
+    step = math.ceil(math.sqrt(w * h * len(frames) / 160_000))
+    sw, sh = max(1, w // step), max(1, h // step)
+    sample = Image.new("RGB", (sw, sh * len(frames)))
+    for i, frame in enumerate(frames):
+        sample.paste(frame.resize((sw, sh), Image.Resampling.NEAREST), (0, sh * i))
+    shared = sample.quantize(colors=255, method=Image.Quantize.MEDIANCUT)
+    # Write full frames to avoid trails and preserve identical consecutive frames.
+    scale = 1
+    for attempt in range(4):
         size = scaled(frames[0].size, scale, options["format"])
         with open("result.gif", "wb") as out:
             elapsed = written = 0
             for pos, i in enumerate(order):
-                frame = palette(frames[i] if scale == 1 else frames[i].resize(size, LANCZOS))
+                frame = palette(frames[i] if scale == 1 else frames[i].resize(size, LANCZOS), shared)
                 if not pos:
                     info = dict(background=255, transparency=255)
                     if loop is not None:
@@ -203,6 +301,11 @@ def encode(frames, times, loop, options):
                 out.writelines(GifImagePlugin.getdata(frame, duration=delay, disposal=2,
                                                       transparency=255, include_color_table=bool(pos)))
                 if out.tell() >= LIMIT:
+                    # Estimate the next pixel budget from the portion that fit.
+                    # Allow a small margin, then keep a final conservative fallback.
+                    if scale <= .32:
+                        sys.exit(43)
+                    scale = .32 if attempt >= 2 else max(.32, scale * .95 * math.sqrt((pos + 1) / len(order)))
                     break
             else:
                 out.write(b";")
@@ -213,13 +316,13 @@ def encode(frames, times, loop, options):
 def main(mode):
     options = json.loads(Path("options.json").read_text())
     if mode == "assemble":
-        frames, times, loop = split()
+        frames, times, loop = assemble(options)
     else:
         with Image.open("input.gif", formats=["GIF"]) as source:
             loop = source.info.get("loop")
             times = probe(source)
             if mode == "prepare":
-                return prepare(source, times, loop, options["format"])
+                return prepare(source, times, loop, options)
             frames = read_frames(source, range(len(times)), dimensions(source.size, options["format"], len(times)))
     encode(frames, times, loop, options)
 

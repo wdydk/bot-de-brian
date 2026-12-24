@@ -168,7 +168,9 @@ function guideContent() {
             '<h3>Buscar imágenes y editar GIFs</h3><p>Busca un GIF o una foto y usa <strong>Anterior</strong> y <strong>Siguiente</strong> para elegir durante cinco minutos. El botón de la fuente abre la publicación original.</p>' +
             sample('Timmy búscame un GIF de un gato bailando') +
             sample('>ask búscame imágenes de referencia de un faro') +
-            '<p>Responde al GIF con «hazlo más lento», «ponlo en reversa» o «ponle el texto Hola». También puedes adjuntar un GIF a <code>/ask</code> y pedir «conviértelo en acuarela». La IA transforma hasta 16 fotogramas y el movimiento puede variar.</p>' +
+            '<p>Responde al GIF con «hazlo más lento», «ponlo en reversa» o «ponle el texto Hola». Para cambiar solo el color del pelo, prueba esta frase.</p>' +
+            sample('Cámbiale el pelo a rojo') +
+            '<p>La IA localiza el pelo y Timmy aplica el color sobre los fotogramas originales. También puedes adjuntar un GIF a <code>/ask</code> y pedir «conviértelo en acuarela». Para cambios de estilo, la IA transforma hasta 25 fotogramas y el movimiento puede variar. La edición de alta calidad puede tardar varios minutos.</p>' +
             '<h3>Crear un sticker animado</h3><p>Como dueño o Admin configurado, responde a un GIF adjunto de hasta 5 segundos con este comando. El emoji es opcional y se asocia al sticker. Timmy necesita permiso para crear expresiones y un espacio libre en el servidor.</p>' +
             sample('>stealsticker saludo 😳') +
             '<p>Si faltan espacios para stickers, Timmy te avisa y te entrega el archivo convertido si puede adjuntar archivos. El GIF animado se guarda como APNG con extensión .png. Cuando haya un espacio libre, vuelve a responder al GIF original con el mismo comando.</p>' +

@@ -5,6 +5,8 @@ const { imageType } = require('./attachments');
 
 const TIMEOUT = 120000;
 const MAX_BYTES = 10 * 1024 * 1024;
+const SHEET_TIMEOUT = 240000;
+const MAX_SHEET_BYTES = 16 * 1024 * 1024;
 const BLOCKED = 'El proveedor bloqueó esta solicitud de imagen. Prueba con otra descripción o foto.';
 
 function instruction(prompt, editing, format) {
@@ -19,10 +21,10 @@ function instruction(prompt, editing, format) {
     return [task, layout, 'Entrega una sola imagen sin explicaciones. Sigue la instrucción del usuario que aparece a continuación.', prompt].filter(Boolean).join('\n');
 }
 
-function decodeImage(data) {
+function decodeImage(data, maxBytes = MAX_BYTES) {
     if (typeof data !== 'string' || !data) throw new UserError('El modelo no devolvió una imagen. Prueba con otra descripción.');
-    if (data.length > Math.ceil(MAX_BYTES / 3) * 4 || Buffer.byteLength(data, 'base64') > MAX_BYTES) {
-        throw new UserError('La imagen generada supera los 10 MiB. Prueba con una imagen más pequeña.');
+    if (data.length > Math.ceil(maxBytes / 3) * 4 || Buffer.byteLength(data, 'base64') > maxBytes) {
+        throw new UserError(`La imagen generada supera los ${maxBytes / 1024 ** 2} MiB. Prueba con una imagen más pequeña.`);
     }
     const bytes = Buffer.from(data, 'base64');
     try {
@@ -32,11 +34,29 @@ function decodeImage(data) {
     }
 }
 
-async function openaiImage(key, fetchImpl, prompt, images, format) {
+function openaiSheetOptions(model, { width, height }) {
+    // The edits API accepts custom dimensions on GPT Image 2+, and max only on Sunburst/Flare.
+    const family = model.replace(/-\d{4}-\d{2}-\d{2}$/, '');
+    const maxQuality = /^gpt-image-2\.[56]-(?:sunburst|flare)$/.test(family);
+    if (!maxQuality && !['gpt-image-2', 'gpt-image-1.5', 'gpt-image-1', 'gpt-image-1-mini'].includes(family)) return {};
+    const options = { quality: maxQuality ? 'max' : 'high', output_format: 'png' };
+    const pixels = width * height;
+    if ((maxQuality || family === 'gpt-image-2') &&
+        [width, height].every(edge => Number.isInteger(edge) && edge > 0 && edge <= 3840 && edge % 16 === 0) &&
+        pixels >= 655360 && pixels <= 8294400 && Math.max(width, height) <= 3 * Math.min(width, height)) {
+        options.size = `${width}x${height}`;
+    }
+    return options;
+}
+
+async function openaiImage(key, fetchImpl, prompt, images, format, gifSheet) {
     if (!key) throw new UserError('El administrador debe configurar OpenAI para generar imágenes.');
+    const model = (gifSheet && process.env.OPENAI_GIF_MODEL) || process.env.OPENAI_IMAGE_MODEL ||
+        (gifSheet ? 'gpt-image-2.6-sunburst' : 'gpt-image-2.6-flare');
     const params = {
-        model: process.env.OPENAI_IMAGE_MODEL || 'gpt-image-2.6-flare', prompt,
-        size: format === 'banner' ? '1600x640' : format === 'avatar' ? '1024x1024' : 'auto'
+        model, prompt,
+        size: format === 'banner' ? '1600x640' : format === 'avatar' ? '1024x1024' : 'auto',
+        ...(gifSheet && openaiSheetOptions(model, gifSheet))
     };
     const headers = { Authorization: 'Bearer ' + key };
     let body;
@@ -53,7 +73,7 @@ async function openaiImage(key, fetchImpl, prompt, images, format) {
     }
     const endpoint = images.length ? 'edits' : 'generations';
     const response = await fetchImpl('https://api.openai.com/v1/images/' + endpoint, {
-        method: 'POST', headers, body, signal: AbortSignal.timeout(TIMEOUT), redirect: 'error'
+        method: 'POST', headers, body, signal: AbortSignal.timeout(gifSheet ? SHEET_TIMEOUT : TIMEOUT), redirect: 'error'
     });
     if (!response.ok) {
         const failure = await response.json?.().catch(() => null);
@@ -61,19 +81,34 @@ async function openaiImage(key, fetchImpl, prompt, images, format) {
         throw Object.assign(new Error(), { status: response.status });
     }
     const result = await response.json();
-    return decodeImage(result.data?.[0]?.b64_json);
+    return decodeImage(result.data?.[0]?.b64_json, gifSheet ? MAX_SHEET_BYTES : MAX_BYTES);
 }
 
-async function geminiImage(client, prompt, images, format) {
+function geminiSheetConfig(model, { width, height }) {
+    const highRes = /^(?:models\/)?gemini-(?:nano-banana-(?:3|2\.1)|3-pro-image|3\.1-flash-image)(?:-|$)/.test(model);
+    if (!highRes && !model.includes('gemini-2.5-flash-image')) return;
+    const ratios = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
+    const distance = ratio => {
+        const [w, h] = ratio.split(':');
+        return Math.abs(Math.log((width * h) / (height * w)));
+    };
+    const aspectRatio = ratios.reduce((best, ratio) => distance(ratio) < distance(best) ? ratio : best);
+    return highRes ? { aspectRatio, imageSize: '2K' } : { aspectRatio };
+}
+
+async function geminiImage(client, prompt, images, format, gifSheet) {
     if (!client) throw new UserError('El administrador debe configurar Gemini para generar imágenes.');
+    const model = (gifSheet && process.env.GEMINI_GIF_MODEL) || process.env.GEMINI_IMAGE_MODEL ||
+        (gifSheet ? 'gemini-nano-banana-3' : 'gemini-2.5-flash-image');
     const aspectRatio = format === 'avatar' ? '1:1' : format === 'banner' ? '21:9' : null;
+    const imageConfig = gifSheet ? geminiSheetConfig(model, gifSheet) : aspectRatio && { aspectRatio };
     const result = await client.models.generateContent({
-        model: process.env.GEMINI_IMAGE_MODEL || 'gemini-2.5-flash-image',
+        model,
         contents: [{ role: 'user', parts: [...images, { text: prompt }] }],
         config: {
             responseModalities: ['TEXT', 'IMAGE'],
-            ...(aspectRatio && { imageConfig: { aspectRatio } }),
-            httpOptions: { timeout: TIMEOUT, retryOptions: { attempts: 1 } }
+            ...(imageConfig && { imageConfig }),
+            httpOptions: { timeout: gifSheet ? SHEET_TIMEOUT : TIMEOUT, retryOptions: { attempts: 1 } }
         }
     });
     const candidate = result.candidates?.[0];
@@ -81,15 +116,16 @@ async function geminiImage(client, prompt, images, format) {
         throw new UserError(BLOCKED);
     }
     const image = candidate?.content?.parts?.find(part => !part.thought && part.inlineData?.mimeType?.startsWith('image/'));
-    return decodeImage(image?.inlineData.data);
+    return decodeImage(image?.inlineData.data, gifSheet ? MAX_SHEET_BYTES : MAX_BYTES);
 }
 
 function createImageProvider({ provider, openaiKey, client, fetchImpl = globalThis.fetch }) {
-    return async ({ prompt, images = [], format = 'image' }) => {
-        const request = instruction(prompt, images.length, format);
+    return async ({ prompt, images = [], format = 'image', gifSheet }) => {
+        const sheet = images.length ? gifSheet : undefined;
+        const request = sheet ? prompt : instruction(prompt, images.length, format);
         try {
-            if (provider === 'openai') return await openaiImage(openaiKey, fetchImpl, request, images, format);
-            return await geminiImage(client, request, images, format);
+            if (provider === 'openai') return await openaiImage(openaiKey, fetchImpl, request, images, format, sheet);
+            return await geminiImage(client, request, images, format, sheet);
         } catch (error) {
             if (error instanceof UserError) throw error;
             const status = Number(error?.status || error?.code);
