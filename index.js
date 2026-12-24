@@ -63,6 +63,7 @@ const { MusicSelectionError, parseVoiceInput, supportsSpotifyPlayback, musicLink
 const { musicContextKey, spotifyQuery, musicIntent } = require('./src/music-context');
 const { Assistant, casualModeRequest } = require('./src/ai');
 const { ImageRequests } = require('./src/image-requests');
+const { VisualRequests } = require('./src/visual-requests');
 const { createCreatorSetup } = require('./src/creator-setup');
 const { relevantKnowledge } = require('./src/knowledge-retrieval');
 const commandCatalog = require('./src/command-catalog');
@@ -98,7 +99,8 @@ function buildBot({ store, client, ai } = {}) {
         allowedMentions: { parse: [], repliedUser: false }
     });
     ai ||= new Assistant();
-    const images = new ImageRequests(client, ai);
+    const visuals = new VisualRequests(ai);
+    const images = new ImageRequests(client, ai, visuals);
     const emojis = new EmojiPack(client);
     const sensei=createSensei();
     const loveVideo=createLoveVideo();
@@ -942,10 +944,10 @@ function buildBot({ store, client, ai } = {}) {
         entry.query = spotifyQuery(a);
         rememberMusicRequest(ctx, sent, entry);
     });
-    add('ask', 'Pregunta a Timmy o crea y edita imágenes, avatares y banners', '>ask [pregunta o instrucción] [foto adjunta]', {
+    add('ask', 'Pregunta, busca GIFs e imágenes o edita fotos, avatares, banners y GIFs', '>ask [pregunta o instrucción] [foto o GIF adjunto]', {
         guild: false, aliases: ['ia'], category: 'IA', params: [
             textParam('pregunta', 'Tu consulta (no compartas claves)', false),
-            { type: 11, name: 'imagen', description: 'Foto que quieres consultar o editar con la IA (JPG, PNG o WebP)', required: false }
+            { type: 11, name: 'imagen', description: 'Foto para consultar o editar (JPG, PNG o WebP), o GIF animado para editar', required: false }
         ]
     }, async (ctx, args) => {
         const attachments = ctx.isSlash ? [ctx.source.options.getAttachment('imagen')].filter(Boolean) : messageFiles(ctx.source);
@@ -958,7 +960,9 @@ function buildBot({ store, client, ai } = {}) {
         if (!ticket && !cfg?.verificationTickets[ctx.channel.id]) {
             const enabled = cfg ? cfg.ai : process.env.AI_DM_ENABLED !== 'false';
             const reference = enabled ? await localReference(ctx.source) : null;
-            if (await images.route(ctx, aiKey(ctx), { text, attachments, reference, enabled })) return;
+            const input = { text, attachments, reference, enabled };
+            if (await visuals.route(ctx, aiKey(ctx), input)) return;
+            if (await images.route(ctx, aiKey(ctx), input)) return;
         }
         if (!attachments.length) {
             if (await tryCommandHelp(ctx,text)) return;
@@ -1202,7 +1206,7 @@ function buildBot({ store, client, ai } = {}) {
     });
     add('forget', 'Borra tu contexto de IA de este chat', '>forget', { guild: false, category: 'IA', aliases: ['clearmem'], private: true }, async ctx => {
         const chat = aiKey(ctx);
-        ai.forget(chat); moderationChats.delete(chat); images.forget(chat);
+        ai.forget(chat); moderationChats.delete(chat); images.forget(chat); visuals.pending.delete(chat);
         if(ctx.guild)adminQuestions.delete(adminContext.key(ctx));
         await ctx.reply('Tu contexto de IA de este chat se ha borrado.');
     });
@@ -1210,6 +1214,7 @@ function buildBot({ store, client, ai } = {}) {
         ctx.reply({ embeds: [embed('Tu privacidad en Timmy', [
             '**💬 Conversación con IA**\nEl proveedor de IA configurado (OpenAI o Gemini) recibe tu pregunta y hasta 6 turnos tuyos con Timmy en este chat. Si respondes a un mensaje de Timmy, también puede recibir un extracto. En un servidor recibe las fichas relacionadas con la pregunta.',
             '**📷 Fotos**\nAl consultar o editar una imagen, el proveedor de IA recibe tu petición y las fotos, avatares o banners que indiques. Para seguir editando en este chat, puedo reutilizar referencias de Discord durante 10 minutos y esperar una foto durante 2 minutos. Usa `>forget` para borrar ese contexto. En tickets, usa una mención o ask para compartir fotos con la IA.',
+            '**🔎 Referencias y GIFs**\nPara buscar, Timmy envía los términos a Tenor y GIPHY o a Wikipedia y Wikimedia Commons. Los botones duran 5 minutos. Los efectos básicos se aplican localmente. Para cambiar el contenido de un GIF, la IA recibe tu petición y una cuadrícula de hasta 16 fotogramas.',
             '**🎙️ Conversación en voz**\nAl pulsar **Activar Timmy**, autorizas que se envíe tu audio a OpenAI Realtime para responder en el canal. Puedes retirar el consentimiento con el botón o `/voice leave`. Timmy procesa el audio en memoria y guarda los identificadores de servidor y usuario, las marcas de tiempo y el consumo estimado. Consulta la política de datos para conocer la retención del proveedor.',
             '**🧠 Memoria del chat**\nEl historial de IA guarda solo texto, incluida mi respuesta sobre la foto. Caduca tras 2 horas sin uso o al reiniciar. Puedes borrarlo con `>forget`.',
             '**📝 Reglas y notas**\nUn administrador puede guardar frases y respuestas para este servidor. Timmy compara los mensajes de chat con esas reglas localmente. Las reglas duran hasta que se quitan.',
@@ -1839,12 +1844,11 @@ function buildBot({ store, client, ai } = {}) {
                 .replace(/^(?:(?:oye|hey|hola)\s+)?timmy(?:\s+max)?\b[\s,:!¡?-]*/iu,'').trim();
             const mediaRequest=mediaTools.request(message.content,client.user?.id,{addressRequired:Boolean(message.guild)});
             let chatCtx;
-            if ((!mediaRequest || mediaRequest.action === 'background') && !ticket && !verificationTicket &&
-                (!message.guild || directlyMentioned || replyToTimmy)) {
+            if (!ticket && !verificationTicket && (!message.guild || directlyMentioned || replyToTimmy)) {
                 chatCtx = await makeContext(message);
-                if (await images.route(chatCtx, aiKey(chatCtx), {
-                    text: chatText, attachments: messageFiles(message), reference: quoted, enabled, localBackground: Boolean(mediaRequest)
-                })) return;
+                const input = { text: chatText, attachments: messageFiles(message), reference: quoted, enabled, localBackground: Boolean(mediaRequest) };
+                if (await visuals.route(chatCtx, aiKey(chatCtx), input)) return;
+                if ((!mediaRequest || mediaRequest.action === 'background') && await images.route(chatCtx, aiKey(chatCtx), input)) return;
             }
             if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&!message.channel.isThread?.()&&!message.attachments?.size&&await loveVideo(message))return;
             if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&adminConversation.clean(message.content,client.user?.id,true)===null&&await bri.handle(message))return;
@@ -1966,6 +1970,12 @@ function buildBot({ store, client, ai } = {}) {
             if (interaction.commandName === 'voice' && interaction.isChatInputCommand()) return await voiceAi.handle(interaction);
             if(await tsbMenu.handle(interaction))return;
             if(await profileSetup.handle(interaction))return;
+            if (interaction.isButton() && interaction.customId.startsWith('tm:ref:')) {
+                const cfg = interaction.guild && store.guild(interaction.guild.id);
+                const enabled = cfg ? cfg.ai && !tickets.get(interaction.channelId) && !cfg.verificationTickets[interaction.channelId] :
+                    process.env.AI_DM_ENABLED !== 'false';
+                return await visuals.search.navigate(interaction, enabled);
+            }
             if(interaction.isButton()&&interaction.customId.startsWith('tm:privacybulk:')){
                 await interaction.deferReply({flags:MessageFlags.Ephemeral});
                 const m=/^tm:privacybulk:([a-f0-9-]{36}):(confirm|cancel)$/u.exec(interaction.customId);

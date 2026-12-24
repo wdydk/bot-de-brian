@@ -405,3 +405,158 @@ test('si se pierde el permiso de historial, confirmar una sugerencia no permite 
     assert.deepEqual(downloads, []);
     assert.deepEqual(images, []);
 });
+
+// Real message and button entry points with two different, synthetic, looping
+// GIFs and simulated catalogues. No Discord token or network access required.
+function visualSetup(t) {
+    const app = setup(t);
+    const synthetic = require('../src/social-gifs');
+    const clips = ['hug', 'slap'].map(name => synthetic.attachment(name).attachment);
+    const requests = [];
+    let visible;
+    globalThis.fetch.mock.mockImplementation(async (value, options) => {
+        assert.equal(options.redirect, 'error');
+        const url = new URL(value);
+        requests.push(url);
+        const response = (data, mime) => new Response(data, { headers: { 'content-type': mime } });
+        if (url.hostname === 'tenor.com') {
+            return response(clips.map((_, i) =>
+                '<a href="/view/zero-two-gif-12' + i + '"><img src="https://media.tenor.com/abcdefgh' + i + '/zero-two.gif" alt="Zero Two"></a>'
+            ).join(''), 'text/html');
+        }
+        if (url.hostname === 'giphy.com') return new Response('', { status: 503 });
+        if (url.hostname === 'media.tenor.com') return response(clips[url.pathname.includes('abcdefgh0') ? 0 : 1], 'image/gif');
+        if (url.hostname === 'en.wikipedia.org') return Response.json({ query: { pages: [{
+            pageid: 1234, index: 1, title: 'Zero Two', thumbnail: { source: 'https://upload.wikimedia.org/wikipedia/en/a/ab/test.png' }
+        }] } });
+        if (url.hostname === 'upload.wikimedia.org') return response(bytes, 'image/png');
+        if (url.hostname === 'cdn.discordapp.com') {
+            if (url.pathname.endsWith('.gif')) return response(visible || clips[0], 'image/gif');
+            return response(bytes, 'image/png');
+        }
+        return Response.json({});
+    });
+    async function click(message, author = user) {
+        const button = message.data.components[0].toJSON().components.find(btn => btn.label === 'Siguiente');
+        const notices = [];
+        const interaction = {
+            user: { id: author }, guild: app.guild, guildId: app.guild.id, channelId: app.channel.id,
+            message, customId: button.custom_id, isButton: () => true, isChatInputCommand: () => false,
+            deferUpdate: async () => { interaction.deferred = true; },
+            reply: async data => notices.push(data), followUp: async data => notices.push(data),
+            editReply: async data => { visible = data.files[0].attachment; await message.edit(data); }
+        };
+        await app.client.listeners('interactionCreate')[0](interaction);
+        return notices;
+    }
+    return { ...app, clips, requests, click };
+}
+
+test('Timmy, mención, >ask y DM buscan GIFs y entregan archivos con fuente sin usar IA', async t => {
+    const { say, images, reads, clips, tick, requests } = visualSetup(t);
+    for (const content of ['Timmy búscame a zero two gif', '<@' + bot + '> buscame un gif de zero two',
+        '>ask buscame zero two gif', 'búscame a zero two gif']) {
+        const result = await say(content, { dm: content.startsWith('búscame') });
+        assert.match(result.content, /zero two.*1\/2/);
+        assert.deepEqual(result.data.files[0].attachment, clips[0]);
+        assert.equal(result.data.files[0].name, 'timmy-referencia.gif');
+        assert.match(result.data.components[0].toJSON().components.at(-1).url, /^https:\/\/tenor\.com\/view\//);
+        tick(9000);
+    }
+    assert.equal(requests.filter(url => url.pathname === '/search/zero-two-gifs').length, 4);
+    assert.deepEqual(images, []);
+    assert.deepEqual(reads, []);
+});
+
+test('la navegación es personal, caduca y la edición en reversa usa el resultado visible', async t => {
+    const { say, click, clips, requests, images, reads, tick } = visualSetup(t);
+    const page = await say('Timmy búscame gifs de zero two');
+    const before = requests.length;
+    assert.match((await click(page, other))[0].content, /Solo quien/);
+    assert.equal(requests.length, before);
+    assert.deepEqual(await click(page), []);
+    assert.match(page.content, /2\/2/);
+    assert.deepEqual(page.data.files[0].attachment, clips[1]);
+    const edited = await say('ponlo en reversa', { quote: page });
+    assert.equal(edited.data.files[0].name, 'timmy-editado.gif');
+    const { editGif } = require('../src/gif-frames');
+    const expected = await editGif(clips[1], { effect: 'reverse' });
+    assert.deepEqual(edited.data.files[0].attachment, expected.attachment);
+    assert.deepEqual(images, []);
+    assert.deepEqual(reads, []);
+    tick(300001);
+    assert.match((await click(page))[0].content, /no está disponible/);
+});
+
+test('>ask transforma un GIF con una sola petición y entrega un GIF que conserva movimiento', async t => {
+    const { say, ai, reads } = visualSetup(t);
+    const calls = [];
+    ai.generateImage = async req => {
+        calls.push(req);
+        return { bytes: Buffer.from(req.images[0].inlineData.data, 'base64'), mimeType: 'image/png' };
+    };
+    const file = { url: cdn+'attachments/100/200/meme.gif?hm=privado', name: 'meme.gif', contentType: 'image/gif' };
+    const result = await say('>ask conviértelo en acuarela y hazlo más rápido', { photos: [file] });
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].images[0].inlineData.mimeType, 'image/png');
+    assert.match(calls[0].prompt, /fotogramas.*acuarela/s);
+    assert.doesNotMatch(JSON.stringify(calls), /hm=privado/);
+    assert.equal(result.data.files[0].name, 'timmy-editado.gif');
+    const { editGif } = require('../src/gif-frames');
+    await editGif(result.data.files[0].attachment, { effect: 'mirror' }); // Requires multiple frames.
+    assert.equal(reads.length, 0);
+    assert.equal(ai.busy.size, 0);
+});
+
+test('busca una imagen de referencia y permite editarla respondiendo al adjunto de Timmy', async t => {
+    const { say, images, reads } = visualSetup(t);
+    const result = await say('>ask búscame imágenes de referencia de Zero Two');
+    assert.equal(result.data.files[0].name, 'timmy-referencia.png');
+    assert.equal(images.length, 0);
+    await say('Agrégale una corona', { quote: result });
+    assert.equal(images.length, 1);
+    assert.equal(images[0].images[0].inlineData.data, bytes.toString('base64'));
+    assert.equal(reads.length, 0);
+});
+
+test('respeta permisos del canal y la configuración de IA antes de consultar catálogos o editar GIFs', async t => {
+    const { say, cfg, requests, channel, images } = visualSetup(t);
+    cfg.ai = false;
+    assert.match((await say('Timmy busca gifs de gatos')).content, /desactivada/);
+    cfg.ai = true;
+    channel.permissionsFor = () => new PermissionsBitField(['AttachFiles', 'ViewChannel']);
+    const url = cdn + 'attachments/' + channel.id + '/200/gato.gif';
+    assert.match((await say('Timmy, hazlo más rápido ' + url)).content, /permiso/);
+    assert.match((await say('Timmy, hazlo más rápido ' + url.replace(channel.id, other))).content, /canal/);
+    channel.permissionsFor = () => new PermissionsBitField([]);
+    assert.match((await say('Timmy, busca gifs de gatos')).content, /Adjuntar/);
+    assert.deepEqual(requests, []);
+    assert.deepEqual(images, []);
+});
+
+test('«Timmy búscame» pide el tema y resuelve el formato al contestar a la pregunta', async t => {
+    const { say, images, reads } = visualSetup(t);
+    const question = await say('Timmy búscame');
+    assert.match(question.content, /Qué quieres buscar/);
+    const found = await say('Zero Two gif', { quote: question });
+    assert.equal(found.data.files[0].name, 'timmy-referencia.gif');
+    assert.deepEqual(images, []);
+    assert.deepEqual(reads, []);
+});
+
+test('al enviar un GIF después de pedir una transformación se mantiene el formato animado', async t => {
+    const { say, ai } = visualSetup(t);
+    ai.generateImage = async req => ({ bytes: Buffer.from(req.images[0].inlineData.data, 'base64'), mimeType: 'image/png' });
+    const question = await say('Timmy, conviértelo en acuarela');
+    const edited = await say('', { quote: question, photos: [{ url: cdn+'attachments/100/200/source.gif' }] });
+    assert.equal(edited.data.files[0].name, 'timmy-editado.gif');
+});
+
+test('un enlace de Discord recupera el GIF original y excluye los parámetros de vista previa', async t => {
+    const { say, requests, channel, images } = visualSetup(t);
+    const path = '/attachments/' + channel.id + '/200/a.gif';
+    const result = await say('>ask hazlo más lento https://media.discordapp.net' + path + '?hm=test&format=webp&width=200');
+    assert.equal(result.data.files[0].name, 'timmy-editado.gif');
+    assert.deepEqual(requests.map(url => url.href), ['https://cdn.discordapp.com' + path + '?hm=test']);
+    assert.deepEqual(images, []);
+});

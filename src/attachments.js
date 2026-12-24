@@ -6,6 +6,11 @@ const IMAGE_SIZE_ERROR = 'Las fotos de una consulta pueden sumar hasta 10 MiB. R
 const IMAGE_FORMAT_ERROR = 'Para leer una foto, adjunta una imagen JPG, PNG o WebP.';
 const pngHeader = Buffer.from('89504e470d0a1a0a', 'hex');
 
+function isGifAttachment(file) {
+    return !profileImageURL(file.url) &&
+        (file.contentType === 'image/gif' || /\.gif$/i.test(file.name) || /\.gif$/i.test(URL.parse(file.url)?.pathname));
+}
+
 // Only the Discord image editor accepts profile assets. Keep the attachment
 // paths used by OCR, tickets and other downloads unchanged.
 function profileImageURL(value) {
@@ -75,4 +80,4 @@ async function readImageParts(files, { allowProfile = false } = {}) {
     return parts;
 }
 
-module.exports = { downloadAttachment, imageType, readImageParts, profileImageURL };
+module.exports = { downloadAttachment, imageType, readImageParts, profileImageURL, isGifAttachment };

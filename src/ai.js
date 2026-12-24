@@ -186,7 +186,7 @@ class Assistant {
             this.active--;
         }
     }
-    async makeImage(key, user, prompt, files, format) {
+    async imageJob(key, user, prompt, render) {
         if (!this.generateImage) throw new UserError('Configura OpenAI o Gemini para crear y editar imágenes.');
         if (!prompt?.trim() || prompt.length > 4000) throw new UserError('Describe la imagen en 1–4000 caracteres.');
         // A user can edit a photo immediately after reading it. Image jobs
@@ -198,12 +198,30 @@ class Assistant {
         this.busy.add(key);
         this.active++;
         try {
-            const images = await readImageParts(files, { allowProfile: true });
-            return await this.generateImage({ prompt: withoutSignedLinks(prompt), images, format });
+            return await render(withoutSignedLinks(prompt));
         } finally {
             this.busy.delete(key);
             this.active--;
         }
+    }
+    async makeImage(key, user, prompt, files, format) {
+        return this.imageJob(key, user, prompt, async instruction => {
+            const images = await readImageParts(files, { allowProfile: true });
+            return this.generateImage({ prompt: instruction, images, format });
+        });
+    }
+    async editGifSheet(key, user, text, { bytes, cols, rows, count }) {
+        return this.imageJob(key, user, text, async instruction => {
+            const prompt = [
+                'La entrada es una hoja de fotogramas de una animación. Devuelve una sola hoja con la misma proporción y distribución exacta.',
+                `Hay ${cols} columnas y ${rows} filas de celdas iguales, con ${count} fotogramas de izquierda a derecha y de arriba abajo.`,
+                'Aplica el cambio visual a cada fotograma de forma coherente. Mantén las diferencias de movimiento, la posición y el orden. No añadas bordes, huecos, rótulos ni numeración. Deja vacías las celdas sobrantes.',
+                'El montaje posterior aplica velocidad, efectos de reproducción, recorte y subtítulos. No los dibujes en la hoja.',
+                'Cambio solicitado: ' + instruction
+            ].join('\n');
+            const images = [{ inlineData: { mimeType: 'image/png', data: bytes.toString('base64') } }];
+            return (await this.generateImage({ prompt, images, format: 'image' })).bytes;
+        });
     }
     async customDraft(user, prompt) {
         if (!this.available) throw new UserError('La IA no está configurada.');
