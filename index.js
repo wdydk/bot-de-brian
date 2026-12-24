@@ -124,6 +124,7 @@ function buildBot({ store, client, ai } = {}) {
     const bulkRoles = new BulkRoles(store);
     const moderationChats = new ExpiringCache(5 * 60000, 1000);
     const replyCooldown = new ExpiringCache(5000, 5000);
+    const ruleMentionCooldown = new ExpiringCache(5000, 5000);
     const voiceAi = createVoiceAi({ client, store, guildAllowed: id => !ownerControl.blocked(id) });
     const music = new Music(client, store, voiceAi.musicOptions);
     function voiceEvent(action) {
@@ -273,10 +274,23 @@ function buildBot({ store, client, ai } = {}) {
         if (!ctx.guild) throw new UserError('Las notas y reglas compartidas se configuran dentro de su servidor.');
         if (ctx.source) ctx.member = await ctx.guild.members.fetch({ user: ctx.user.id, force: true });
         if (!isAdmin(ctx.member, ctx.guild)) throw new UserError('Solo el dueño o un administrador puede guardar reglas y notas para este servidor.');
-        return ctx.reply(saveRequest(store, ctx.guild.id, request));
+        const content = saveRequest(store, ctx.guild.id, request);
+        return ctx.reply({ content, allowedMentions: { parse: [], repliedUser: false } });
     }
     async function applyRule(rule, ctx) {
-        if (rule.response) await ctx.reply(render(rule.response, ctx.member));
+        if (rule.response) {
+            const content = render(rule.response, ctx.member);
+            // Different authors and command paths can trigger the same notification at once.
+            const users = (rule.mentionIds || []).filter(id => {
+                const key = ctx.guild.id + ':' + id;
+                if (ruleMentionCooldown.get(key)) return false;
+                ruleMentionCooldown.set(key, true);
+                return true;
+            });
+            const allowedMentions = { parse: [], repliedUser: false };
+            if (users.length) allowedMentions.users = users;
+            await ctx.reply({ content, allowedMentions });
+        }
         if (rule.reaction) {
             const icon = emojis.resolve(rule.reaction, true);
             if (!ctx.source?.react) {
@@ -1919,8 +1933,11 @@ function buildBot({ store, client, ai } = {}) {
                 await rewards.award(message).catch(error => console.warn('[NIVELES]', error.code || error.message));
             }
             if (verificationTicket && !directlyMentioned) return;
-            let savedReaction, matchedChatRule=false;
-            if (!ticket && !directlyMentioned) {
+            // An exact reply to Timmy or a request to edit a rule is handled once by respondAI.
+            const explicitRule = !ticket && !verificationTicket && !message.attachments?.size &&
+                (directlyMentioned || replyToTimmy) && (matchingRule(cfg, chatText, true) || parseRequest(chatText));
+            let savedReaction = explicitRule?.reaction, matchedChatRule=false;
+            if (!ticket && !directlyMentioned && !explicitRule) {
                 const rule = matchingRule(cfg, message.content);
                 if (rule) {
                     savedReaction = rule.reaction;
@@ -1938,8 +1955,6 @@ function buildBot({ store, client, ai } = {}) {
                 for (const rule of matches) await message.react(emojis.resolve(rule.emoji, true)).catch(() => {});
             }
             if(cfg.ai&&!ticket&&!verificationTicket&&!message.channel.isThread?.()&&!message.attachments?.size&&!matchedChatRule){
-                const addressedText=message.content.replace(mention,'').trim().replace(/^(?:(?:oye|hey|hola)\s+)?timmy(?:\s+max)?[\s,:!?¿¡]*/iu,'');
-                const explicitRule=(directlyMentioned||replyToTimmy)&& (matchingRule(cfg,addressedText,true)||parseRequest(addressedText));
                 if(!explicitRule&&await sensei.respond(message,emojis,{replyToTimmy,addressedToTimmy:Boolean(directlyMentioned)}))return;
             }
             if (directlyMentioned || replyToTimmy || cfg.ai && ticket?.guildId === message.guild.id && ticket.aiActive && (ticket.ownerId === message.author.id || ticket.category==='tsb-challenge'&&ticket.invitedAt&&ticket.targetId===message.author.id)) {

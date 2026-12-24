@@ -63,6 +63,7 @@ La web incluye una **Guía rápida** en `/guia` con ejemplos para copiar. Las co
 
 Escribe **brian** como un mensaje normal. Timmy contesta **ola soy yo**. Con **hay tarea** verás la reacción. La pregunta `>ask ¿cuándo son los tryouts?` usa la nota de este servidor. Las respuestas y reacciones guardadas también funcionan si el proveedor de IA está desconectado. Puedes añadir una respuesta y una reacción para la misma frase.
 
+- Para avisar a alguien, escribe `>recuerda si alguien dice árbitro, dile te llaman @persona` y elige a la persona en el menú de menciones de Discord. Timmy envía la confirmación en silencio. Cuando se activa la regla, solo notifica a los usuarios mencionados en la respuesta guardada. Los roles, `@everyone` y `@here` quedan silenciados. Hay una pausa de cinco segundos entre avisos a la misma persona en el servidor.
 - `>recuerda lista` te envía por privado las frases y notas. `>recuerda quitar brian` borra la regla. Para quitar un dato, usa el identificador `nota_…` que Timmy te da al guardarlo.
 - Una frase se reconoce como palabras completas, incluso dentro de una oración, con mayúsculas o signos. Si coinciden varias, gana la más larga. Las reglas automáticas ignoran bots, webhooks, DMs y canales de tickets.
 - El historial personal de la IA y las notas del servidor son independientes. `>forget` borra el historial de quien lo escribe en ese chat. Las notas y reglas compartidas se guardan y se administran desde cada servidor.

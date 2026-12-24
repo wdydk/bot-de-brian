@@ -85,10 +85,15 @@ function matchingRule(cfg, text, exact = false) {
         const matches = exact ? needle === rule.trigger : sentence.includes(' ' + rule.trigger + ' ');
         if (matches && (!best || rule.trigger.length > best.trigger.length)) best = rule;
     }
+    if (best?.response) {
+        // Only literal user mentions in the saved reply can notify. Template values are untrusted.
+        const ids = Array.from(best.response.matchAll(/<@!?(\d{17,20})>/g), match => match[1]);
+        return { ...best, mentionIds: [...new Set(ids)] };
+    }
     // Las respuestas personalizadas de v3 siguen funcionando con prefijo y al decir su nombre solo.
     const legacy = text.trim().toLowerCase();
     const custom = Object.hasOwn(cfg.custom, legacy) ? cfg.custom[legacy] : null;
-    if (custom && (!best || !best.response)) return { ...best, response: custom, trigger: best?.trigger || legacy };
+    if (custom) return { ...best, response: custom, trigger: best?.trigger || legacy };
     return best;
 }
 module.exports = { parseRequest, saveRequest, removeMemory, listMemory, matchingRule };
