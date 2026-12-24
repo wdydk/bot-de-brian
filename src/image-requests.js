@@ -2,13 +2,33 @@
 
 const { UserError } = require('./core');
 const { profileImageURL } = require('./attachments');
-const { imageIntent } = require('./image-intent');
+const { imageIntent, shouldClassifyEdit } = require('./image-intent');
 const { formatImage } = require('./media-center');
 const { working } = require('./work-cards');
 
 const TEN_MINUTES = 600000;
 const TWO_MINUTES = 120000;
 const fileList = message => Array.from(message?.attachments?.values() || []);
+const possiblePhoto = file => !file.contentType || file.contentType === 'application/octet-stream' || file.contentType.startsWith('image/');
+const fileRefs = files => files.map(({ url, size }) => ({ url, size }));
+
+function canAttach(ctx) {
+    const me = ctx.guild?.members?.me;
+    return !me || ctx.channel.permissionsFor?.(me)?.has('AttachFiles') !== false;
+}
+
+function canRead(ctx, attachments) {
+    return !ctx.guild || attachments.length > 0 || ctx.channel.permissionsFor?.(ctx.member)?.has(['ViewChannel', 'ReadMessageHistory']);
+}
+
+function confirmation(text) {
+    const reply = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+        .replace(/[¡!.,]+/g, ' ').trim().replace(/\s+/g, ' ')
+        .replace(/ (?:por favor|porfa)$/, '');
+    if (/^(?:no|no gracias|cancelar?|dejalo)$/.test(reply)) return 'cancel';
+    if (/^(?:si|(?:si )?(?:hazl[oa]|aplical[oa]|adelante|dale|confirmo)(?: ya| ahora)?)$/.test(reply)) return 'apply';
+    return null;
+}
 
 // Discord can render a pasted URL as a photo without creating an attachment.
 // Keep the signed URL out of the prompt, including when the link comes first.
@@ -31,8 +51,7 @@ function splitImageLink(text, channelId) {
 
 function referencedImage(message, botId) {
     if (!message) return null;
-    const files = fileList(message).filter(file => !file.contentType ||
-        file.contentType === 'application/octet-stream' || file.contentType.startsWith('image/'));
+    const files = fileList(message).filter(possiblePhoto);
     if (files.length) {
         const generated = message.author?.id === botId && /^timmy-(avatar|banner)\.png$/.exec(files[0].name);
         return { files, format: generated?.[1] || 'image' };
@@ -94,29 +113,61 @@ class ImageRequests {
         const epoch = this.ai.epochs?.get(key);
         return (message, files = fileList(message), format = 'image') => {
             if (!message?.id || !files.length || this.ai.epochs?.get(key) !== epoch) return;
-            const item = { id: message.id, format, files: files.map(({ url, size }) => ({ url, size })), expires: Date.now() + TEN_MINUTES };
+            const item = { id: message.id, format, files: fileRefs(files), expires: Date.now() + TEN_MINUTES };
             this.update(key, [item, ...(this.chats.get(key)?.photos || [])]);
         };
     }
 
     async route(ctx, key, { text, attachments, reference, enabled, localBackground = false }) {
+        const epoch = this.ai.epochs?.get(key);
         const replyId = ctx.source?.reference?.messageId;
         const { photos = [], pending } = this.chats.get(key) || {};
         const link = splitImageLink(text, ctx.channel.id);
-        const resume = pending?.expires > Date.now() && (attachments.length || link.source) && !link.prompt &&
-            (replyId ? reference?.id === pending.id : !ctx.guild);
+        const waiting = pending?.expires > Date.now();
+        const answersQuestion = waiting && replyId === pending.id && reference?.id === pending.id &&
+            reference.author?.id === this.client.user?.id;
+        const answer = answersQuestion && !attachments.length && !link.source && pending.source && confirmation(link.prompt);
+        if (answer === 'cancel') {
+            this.update(key, photos);
+            await ctx.reply('Cancelé la edición.');
+            return true;
+        }
+        const upload = waiting && !pending.source && (attachments.length || link.source) && !link.prompt &&
+            (replyId ? answersQuestion : !ctx.guild);
+        const resume = answer === 'apply' || upload;
         // A new upload takes precedence. A missing, forwarded or unrelated
         // reply must never pick up the latest photo from memory.
         const linked = photos.find(item => item.id === reference?.id && item.expires > Date.now());
         let source = attachments.length ? { files: attachments, format: 'image' } :
-            link.source || linked || referencedImage(reference, this.client.user?.id);
-        const intent = resume ? pending.intent : imageIntent(link.prompt, { hasImage: Boolean(source) });
+            link.source || (answer === 'apply' && pending.source) || linked || referencedImage(reference, this.client.user?.id);
+        let intent = resume ? pending.intent : imageIntent(link.prompt, { hasImage: Boolean(source) });
         if (source?.invalid) {
             if (!intent) return false;
             throw new UserError('Usa un solo enlace de perfil de Discord o una foto de este canal.');
         }
         // Preserve the local background remover for normal file attachments.
         if (localBackground && !intent?.profile && !link.source && (attachments.length || !linked && !source?.files.some(f => profileImageURL(f.url)))) return false;
+        // Never infer a paid edit from the last photo in an unrelated chat.
+        // Resolve the reference and permissions first, then classify only text.
+        if (!intent && source && source.files.every(possiblePhoto) && enabled && this.ai.generateImage &&
+            this.ai.classifyImageEdit && process.env.AI_IMAGES_ENABLED !== 'false' &&
+            shouldClassifyEdit(link.prompt) && canRead(ctx, attachments) && canAttach(ctx)) {
+            const choice = await this.ai.classifyImageEdit(key, ctx.user.id, link.prompt);
+            if (this.ai.epochs?.get(key) !== epoch || source.expires <= Date.now()) {
+                throw new UserError('La referencia a la foto ya no está disponible. No se inició la edición.');
+            }
+            if (choice.action === 'edit') intent = choice;
+            if (choice.action === 'confirm') {
+                const question = await ctx.reply('¿Quieres que aplique ese cambio a la foto? Responde a este mensaje con «hazlo» o «cancelar» en los próximos 2 minutos.');
+                if (question?.id && this.ai.epochs?.get(key) === epoch) {
+                    const expires = Math.min(source.expires ?? Infinity, Date.now() + TWO_MINUTES);
+                    this.update(key, photos, { id: question.id, prompt: link.prompt, expires,
+                        intent: { action: 'edit', format: choice.format },
+                        source: { files: fileRefs(source.files), format: source.format } });
+                }
+                return true;
+            }
+        }
         if (!intent) {
             // Once the topic changes, require a reply to the relevant photo.
             if (text.trim() && photos.length) photos[0].requireReply = true;
@@ -130,25 +181,23 @@ class ImageRequests {
         if (intent.action === 'generate') source = null;
         else if (intent.profile) {
             source = await profileImage(this.client, ctx, intent);
+            if (this.ai.epochs?.get(key) !== epoch) throw new UserError('Se borró el contexto. No se inició la edición.');
             source.files.push(...attachments);
         } else if (!source && !replyId && !photos[0]?.requireReply && photos[0]?.expires > Date.now()) {
             source = photos[0];
         }
 
         if (intent.action === 'edit' && !source) {
-            const epoch = this.ai.epochs?.get(key);
             const question = await ctx.reply('Responde a este mensaje con una foto JPG, PNG o WebP en los próximos 2 minutos y le aplico el cambio. También puedes responder al resultado de `>avatar` o `>banner` con tu instrucción.');
             if (question?.id && this.ai.epochs?.get(key) === epoch) {
                 this.update(key, photos, { id: question.id, prompt, intent, expires: Date.now() + TWO_MINUTES });
             }
             return true;
         }
-        if (source && !attachments.length && !intent.profile && ctx.guild &&
-            !ctx.channel.permissionsFor?.(ctx.member)?.has(['ViewChannel', 'ReadMessageHistory'])) {
+        if (source && !intent.profile && !canRead(ctx, attachments)) {
             throw new UserError('Necesitas permiso para leer el historial del canal o adjuntar la foto directamente.');
         }
-        const me = ctx.guild?.members.me;
-        if (me && ctx.channel.permissionsFor?.(me)?.has('AttachFiles') === false) {
+        if (!canAttach(ctx)) {
             throw new UserError('Necesito el permiso «Adjuntar archivos» para enviarte la imagen en este canal.');
         }
         if (pending) this.update(key, photos);

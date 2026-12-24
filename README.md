@@ -207,15 +207,18 @@ Con `GEMINI_API_KEY` y sin clave de OpenAI, o con `AI_PROVIDER=gemini`, Timmy us
 | Crear desde cero | Escribe `Timmy, genera una imagen de una ciudad flotante al amanecer` o `>ask crea un banner de neón`. |
 | Cambiar un avatar o banner | Usa `>avatar` o `>banner @usuario` y responde al mensaje de Timmy con `hazlo estilo anime` o `agrégale estrellas`. También puedes pedir `Timmy, ponle gafas a mi avatar`. |
 | Retocar una foto | Adjunta la foto con `@Timmy Max cámbiale el fondo por un bosque`. Para usar una foto de otra persona en el mismo canal, responde a su mensaje mencionando a Timmy. En `/ask`, pon la instrucción en `pregunta` y la foto en `imagen`. |
+| Ajustar el encuadre | Adjunta la foto y escribe `>ask Amplía un poco el encuadre. Conserva el ángulo desde arriba y la iluminación original.` Puedes incluir varios cambios en el mismo mensaje. |
 | Seguir editando | Responde a la imagen que entregó Timmy con `conviértela en un banner`. Si Timmy describió tu foto, puedes responder a esa descripción durante 10 minutos. |
 
 Si Timmy te pide la foto, responde a esa pregunta con el archivo durante los siguientes 2 minutos. También puedes pegar un enlace directo de Discord a un avatar, un banner o una foto del mismo canal. En un DM puedes enviar el archivo directamente. Una pregunta como «¿Qué dice aquí?» junto con tu foto sigue usando la lectura de imágenes.
+
+Si Timmy duda de si quieres aplicar un cambio, responde **a su pregunta** con `hazlo` o `cancelar` en los próximos 2 minutos. No hace falta volver a adjuntar la foto. Solo puede confirmar quien hizo la petición.
 
 Timmy devuelve un archivo al chat. Tu perfil se mantiene intacto. Los avatares salen en PNG de 1024 × 1024 y los banners en PNG de 1500 × 600, con recorte centrado. Los perfiles animados usan una imagen fija. Para editar, usa JPG, PNG o WebP con un máximo conjunto de 10 MiB. El editor funciona en canales con IA y en DM, fuera de tickets y verificación. Timmy necesita **Adjuntar archivos** y para usar una respuesta necesitas poder leer el historial del canal.
 
 El editor utiliza la clave del proveedor de IA activo. OpenAI usa `gpt-image-2.6-flare` y Gemini usa `gemini-2.5-flash-image` por defecto. Puedes configurar `OPENAI_IMAGE_MODEL` o `GEMINI_IMAGE_MODEL` con un modelo compatible. La cuenta necesita acceso al modelo y saldo o cuota. **Las solicitudes pueden generar cargos.** Con `AI_IMAGES_ENABLED=false` se desactivan la creación y la edición sin apagar el chat ni la lectura de fotos.
 
-El modelo de imágenes recibe la instrucción y las fotos de referencia, sin historial de chat. Timmy puede reutilizar hasta tres referencias temporales de Discord del mismo usuario y canal durante 10 minutos. La instrucción pendiente de una foto caduca en 2 minutos. `>forget` borra ambas cosas. Los archivos publicados siguen en Discord.
+Las órdenes claras van directamente al editor. Para interpretar una petición indirecta con foto, Timmy puede hacer una consulta adicional al modelo de texto con la instrucción actual, sin fotos ni historial. El modelo de imágenes recibe la instrucción y las fotos de referencia, sin historial de chat. Timmy puede reutilizar hasta tres referencias temporales de Discord del mismo usuario y canal durante 10 minutos. Las peticiones pendientes de una foto o confirmación caducan en 2 minutos. `>forget` borra ese contexto. Los archivos publicados siguen en Discord.
 
 ### Consultas y privacidad
 

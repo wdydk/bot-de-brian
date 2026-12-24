@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { imageIntent } = require('../src/image-intent');
+const { imageIntent, shouldClassifyEdit } = require('../src/image-intent');
 
 const userId = '210000000000000001';
 const edit = { action: 'edit', format: 'image' };
@@ -66,8 +66,65 @@ test('respeta consultas, negaciones y otras acciones de Timmy incluso con foto',
     ]) {
         assert.equal(imageIntent(request), null, request);
         assert.equal(imageIntent(request, photo), null, request);
+        assert.equal(shouldClassifyEdit(request), false, request);
     }
     for (const request of ['hazlo', 'hazlo mañana', 'hazlo mejor', 'hazlo de nuevo', 'hazlo por favor']) {
         assert.equal(imageIntent(request), null, request);
+    }
+});
+
+test('la solicitud completa de reencuadre entra directamente al editor con la foto', () => {
+    const request = 'Amplía un poco el encuadre para mostrar una mano sosteniendo una flor. Conserva el ángulo desde arriba y la iluminación original.';
+    assert.deepEqual(imageIntent(request, photo), edit);
+});
+
+test('distingue los cambios visuales de los detalles que se deben conservar', () => {
+    for (const request of [
+        'Por favor, recorta un poco por la derecha', '¿Me podrías ampliar el encuadre?',
+        'Timmy, ¿podrías, por favor, extender el lienzo hacia abajo?',
+        'Reencuádralo en vertical sin cambiar la cara', 'Quiero que amplíes los márgenes',
+        'Aleja un poco la cámara para que se vea el cuerpo completo.',
+        'Retoca las sombras, pero no cambies mi cara', 'Ajusta la iluminación y conserva el ángulo',
+        'No cambies la cara, solo amplía el encuadre', 'Sin tocar el rostro, sube el brillo.',
+        'Conserva el fondo y la luz. Extiende el encuadre a la izquierda.',
+        'Me gustaría que suavizaras la luz, sin modificar la cara.',
+        'Deja el rostro igual y aleja la cámara', 'Conserva el rostro y haz que el cielo se vea azul',
+        'Amplía el encuadre sin editar el rostro', 'Mantén el ángulo y la luz pero amplía el encuadre',
+        'Deja el resto igual pero ponle ropa roja'
+    ]) assert.deepEqual(imageIntent(request, photo), edit, request);
+});
+
+test('las propuestas indirectas merecen interpretación antes de iniciar una edición', () => {
+    for (const request of [
+        'Que parezca que la tomaron al amanecer, con las mismas sombras',
+        '¿Y si el cielo fuera violeta?', 'Más aire por arriba, misma pose',
+        'Me gustaría verla en la playa', 'Vístelo de astronauta',
+        'Dale un aire de película de los ochenta', 'Sustituye el fondo por una playa',
+        'Un poco más de luz natural', '¿Puedes hacer que el cielo sea naranja?',
+        'Quiero que en la foto se vea el coche completo', 'Dale más espacio a la derecha',
+        'Me gustaría que esta foto tuviera fondo de playa', 'Me pones una chaqueta de cuero y lentes',
+        'Aléjate un poco para que salga el cuerpo completo', 'Recrea esta escena como si fuera de noche'
+    ]) {
+        assert.equal(imageIntent(request, photo), null, request);
+        assert.equal(shouldClassifyEdit(request), true, request);
+    }
+});
+
+test('no manda consultas, órdenes citadas, negaciones o texto sin instrucción al clasificador', () => {
+    for (const request of [
+        'hola', '¿Qué ves?', '¿Cómo amplío el encuadre?', 'Describe esta foto',
+        'No edites la foto', 'No amplíes el encuadre', 'Conserva la iluminación original',
+        '¿Podrías explicarme cómo extender el lienzo?', '¿Me das ideas para cambiar el fondo?',
+        'Amplía tu respuesta', 'Extiende tu explicación', 'Amplía la información del fondo',
+        '¿Qué color tiene el cielo?', 'Lee el texto del fondo', 'Conviértelo a texto',
+        '¿Puedes describirme la iluminación?', '¿Qué opinas del encuadre?',
+        '«Amplía el encuadre»', '“Cambia el fondo”', 'Me dijeron «cambia el fondo»',
+        'Este es el texto de la foto', '¿Me recomiendas cambiar el encuadre?',
+        'Con esta foto dime cuántos años tengo', 'Quisiera saber cómo ampliar esta foto',
+        'Haz una lista de las personas en la imagen', 'Pon en palabras lo que ves', '¿Puedes retocar fotos?',
+        'Escribe un prompt para ampliar el encuadre', 'Quisiera que me describas el encuadre'
+    ]) {
+        assert.equal(imageIntent(request, photo), null, request);
+        assert.equal(shouldClassifyEdit(request), false, request);
     }
 });
