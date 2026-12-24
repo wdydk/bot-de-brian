@@ -291,3 +291,117 @@ test('al responder a una descripción con la orden y una foto se edita el archiv
     assert.deepEqual(downloads, [photo.url, replacement.url]);
     assert.equal(reads.length, 1);
 });
+
+test('>ask con una foto y varias frases de encuadre edita directamente sin volver a pedir la foto', async t => {
+    const { say, reads, images, downloads } = setup(t);
+    const prompt = 'Amplía un poco el encuadre para mostrar una mano sosteniendo una cámara de 35 mm con correa y detalles dorados. Conserva el ángulo desde arriba y la iluminación original.';
+    const result = await say('>ask ' + prompt, { photos: [photo] });
+    assert.equal(result.data.files[0].name, 'timmy-imagen.png');
+    assert.deepEqual(downloads, [photo.url]);
+    assert.equal(images.length, 1);
+    assert.equal(images[0].prompt, prompt);
+    assert.equal(images[0].images[0].inlineData.data, bytes.toString('base64'));
+    assert.equal(reads.length, 0);
+});
+
+test('interpreta una orden indirecta sin pasarle al clasificador la foto, el enlace firmado ni el historial', async t => {
+    const { say, ai, images, channel, downloads } = setup(t);
+    const url = cdn+'attachments/'+channel.id+'/'+other+'/foto.jpg?ex=123&hm=firma';
+    const prompt = 'Que parezca que la tomaron al amanecer, con las mismas sombras';
+    const requests = [];
+    ai.generate = async req => {
+        requests.push(req);
+        return { text: '{"action":"edit","format":"image"}' };
+    };
+    const result = await say('Timmy, ' + prompt + ' ' + url);
+    assert.deepEqual(requests.map(r => JSON.parse(r.contents)), [{ request: prompt }]);
+    assert.deepEqual(downloads, [url]);
+    assert.equal(result.data.files[0].name, 'timmy-imagen.png');
+    assert.equal(images[0].prompt, prompt);
+});
+
+test('una propuesta dudosa solo se aplica una vez al responder a la pregunta desde la misma cuenta', async t => {
+    const { say, ai, downloads, images, tick } = setup(t);
+    const avatar = await say('>avatar');
+    const prompt = '¿Y si el cielo fuera violeta?';
+    ai.generate = async () => ({ text: '{"action":"confirm","format":"image"}' });
+    const question = await say(prompt, { quote: avatar });
+    assert.match(question.content, /hazlo/);
+    await say('hazlo', { quote: question, author: other });
+    await say('hazlo', { quote: question, forward: true });
+    assert.deepEqual(downloads, []);
+    assert.deepEqual(images, []);
+    const result = await say('¡Sí, hazlo ahora, por favor!', { quote: question });
+    assert.equal(result.data.files[0].name, 'timmy-avatar.png');
+    assert.equal(images[0].prompt, prompt);
+    tick(9000);
+    await say('hazlo', { quote: question });
+    assert.equal(images.length, 1);
+    assert.deepEqual(downloads, [cdn+'avatars/'+user+'/a_abc.png?size=1024']);
+});
+
+test('una salida inválida pide confirmación y se puede cancelar, olvidar o dejar caducar sin descargar la foto', async t => {
+    const { say, downloads, images, tick } = setup(t);
+    for (const cancel of ['cancelar', '>forget', 'timeout']) {
+        const question = await say('>ask ¿Y si el cielo fuera violeta?', { photos: [photo] });
+        assert.match(question.content, /hazlo/);
+        tick(1600); // Leave the shared command cooldown before using >forget.
+        if (cancel === 'timeout') tick(120001);
+        else if (cancel === '>forget') await say(cancel);
+        else assert.match((await say(cancel, { quote: question })).content, /Cancelé/);
+        await say('hazlo', { quote: question });
+        tick(9000);
+    }
+    assert.deepEqual(images, []);
+    assert.deepEqual(downloads, []);
+});
+
+test('las consultas conservan la lectura y las preguntas normales no pagan una clasificación extra', async t => {
+    const { ai, say, images, reads, tick } = setup(t);
+    const classify = t.mock.method(ai, 'classifyImageEdit', async () => ({ action: 'chat', format: 'image' }));
+    await say('>ask ¿Qué ves?', { photos: [photo] });
+    assert.equal(classify.mock.callCount(), 0);
+    assert.match(reads[0].config.systemInstruction, /Ya recibiste la foto/);
+    tick(9000);
+    await say('>ask ¿Y si el cielo fuera violeta?', { photos: [photo] });
+    assert.equal(classify.mock.callCount(), 1);
+    assert.equal(reads.length, 2);
+    assert.deepEqual(images, []);
+});
+
+test('>forget durante la interpretación impide iniciar la edición al llegar la respuesta', async t => {
+    const { ai, say, images, downloads, tick } = setup(t);
+    const started = Promise.withResolvers(), result = Promise.withResolvers();
+    ai.generate = async () => { started.resolve(); return result.promise; };
+    const attempt = say('>ask Que parezca que la tomaron al amanecer', { photos: [photo] });
+    await started.promise;
+    tick(1600);
+    await say('>forget');
+    result.resolve({ text: '{"action":"edit","format":"image"}' });
+    await attempt;
+    assert.deepEqual(images, []);
+    assert.deepEqual(downloads, []);
+});
+
+test('al volver al chat, los enlaces de descarga firmados quedan fuera de la consulta y del historial', async t => {
+    const { ai, say, reads, images, downloads, channel, tick } = setup(t);
+    const url = cdn+'attachments/'+channel.id+'/'+other+'/foto.jpg?ex=123&hm=firma';
+    t.mock.method(ai, 'classifyImageEdit', async () => ({ action: 'chat', format: 'image' }));
+    await say('>ask ¿Y si el cielo fuera violeta? ' + url);
+    tick(9000);
+    await say('>ask ¿Qué colores combinan con el violeta?');
+    assert.equal(reads.length, 2);
+    assert.doesNotMatch(JSON.stringify(reads.map(r => r.contents)), /hm=firma/);
+    assert.deepEqual(images, []);
+    assert.deepEqual(downloads, []);
+});
+
+test('si se pierde el permiso de historial, confirmar una sugerencia no permite descargar la referencia', async t => {
+    const { ai, say, channel, downloads, images } = setup(t);
+    ai.generate = async () => ({ text: '{"action":"confirm","format":"image"}' });
+    const question = await say('>ask ¿Y si el cielo fuera violeta?', { photos: [photo] });
+    channel.permissionsFor = () => new PermissionsBitField(['ViewChannel', 'AttachFiles']);
+    assert.match((await say('hazlo', { quote: question })).content, /historial/);
+    assert.deepEqual(downloads, []);
+    assert.deepEqual(images, []);
+});
