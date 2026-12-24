@@ -209,13 +209,18 @@ Con `GEMINI_API_KEY` y sin clave de OpenAI, o con `AI_PROVIDER=gemini`, Timmy us
 | Buscar una foto | `>ask búscame imágenes de referencia de un faro` |
 | Cambiar el movimiento | Responde al GIF con `ponlo en reversa`, `hazlo boomerang` o `hazlo más lento`. |
 | Agregar un rótulo | Adjunta un GIF y escribe `>ask ponle el texto «¡Llegué!»`. |
+| Cambiar solo el color del pelo | Responde al GIF de Timmy con `Cámbiale el pelo a rojo` o `Tíñele el cabello de azul`. |
 | Cambiar el estilo | Responde al GIF de Timmy con `conviértelo en acuarela y hazlo más rápido`. |
 
 También funciona en `/ask` y por DM. Para editar un GIF de otro mensaje del canal, responde mencionando a Timmy. Si solo escribes `Timmy búscame`, responde a su pregunta con el tema y el formato. Usa **Anterior** y **Siguiente** para comparar los resultados durante cinco minutos. Solo quien hizo la búsqueda puede cambiar el archivo visible. El enlace a la fuente permite consultar los créditos y las condiciones de uso.
 
 Los términos de búsqueda se envían a las páginas públicas de Tenor y GIPHY para GIFs o a las API de Wikipedia y Wikimedia Commons para fotos. Timmy filtra texto y metadatos, sin inspeccionar visualmente el contenido. La búsqueda no requiere claves adicionales. Si las fuentes cambian o no devuelven un archivo compatible, Timmy ofrece enlaces para consultar los resultados.
 
-Los efectos locales incluyen reversa, boomerang, media o doble velocidad, espejo, zoom, giro, rebote, vibración, parpadeo suave, escala de grises, sepia, negativo, pixelado, texto de hasta 160 caracteres y recortes de avatar o banner. Para transformaciones creativas, el editor envía al proveedor de imágenes una cuadrícula de hasta 16 fotogramas en una sola petición que puede generar cargos. Después reconstruye el GIF con la duración de los intervalos originales y los efectos pedidos. La fluidez y la coherencia visual pueden variar. Con `AI_IMAGES_ENABLED=false`, siguen funcionando las búsquedas y los efectos locales en los chats con IA activa.
+Los efectos locales incluyen reversa, boomerang, media o doble velocidad, espejo, zoom, giro, rebote, vibración, parpadeo suave, escala de grises, sepia, negativo, pixelado, texto de hasta 160 caracteres y recortes de avatar o banner. Con `AI_IMAGES_ENABLED=false`, siguen funcionando las búsquedas y los efectos locales en los chats con IA activa.
+
+Para cambiar solo el color del pelo, Timmy pide a la IA que identifique el cabello en hasta 36 fotogramas y aplica el tinte sobre cada fotograma original. En los GIFs más largos estima la zona entre dos muestras. Si la selección resulta inválida, te avisa. Para cambios de estilo o peticiones combinadas, envía una cuadrícula de hasta 25 fotogramas y conserva la duración de los intervalos. El movimiento y los detalles pueden variar.
+
+Cada edición con IA usa una sola petición de imagen. Timmy usa GPT Image 2.6 Sunburst con calidad máxima en OpenAI o Nano Banana 3 a 2K en Gemini. **La calidad alta puede aumentar el coste y la espera.** Si has elegido un modelo de imagen, Timmy respeta esa elección. Para elegir otro solo para GIFs, define `OPENAI_GIF_MODEL` o `GEMINI_GIF_MODEL` para el proveedor activo. La cuenta necesita acceso al modelo elegido.
 
 Usa GIFs animados de hasta 12 MiB, 30 segundos y 300 fotogramas. El procesamiento limita la resolución y reduce el tamaño de salida para ajustarse a 7 MiB. Los archivos temporales se eliminan al acabar. Los GIFs publicados quedan en Discord.
 

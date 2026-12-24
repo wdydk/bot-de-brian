@@ -68,12 +68,12 @@ test('local captions, formats and effects leave the GIF animated', async () => {
     }
 });
 
-test('one edited contact sheet preserves sampled order, total duration and flattened alpha', async () => {
+test('one edited contact sheet retains all 21 frames, their timing and flattened alpha', async () => {
     const gif = animation(21, 50, 0);
     let calls = 0;
     const result = await editGif(gif,{ format: 'banner' }, async ({bytes, cols, rows, count}) => {
         calls++;
-        assert.equal(count,16);
+        assert.equal(count,21);
         assert.ok(cols * rows >= count);
         return pillow(`
 im = Image.open(io.BytesIO(sys.stdin.buffer.read()))
@@ -86,11 +86,28 @@ ImageOps.invert(im.convert('RGB')).save(sys.stdout.buffer,'JPEG',quality=95)`, b
     assert.equal(calls,1);
     assert.equal(out.size[0]*2,out.size[1]*5);
     assert.equal(out.loop,0);
-    assert.equal(out.frames.length,16);
+    assert.deepEqual(out.frames.map(f => f.delay), Array.from({length:21}, (_, i) => 50 + 10*i));
     assert.equal(out.frames.reduce((ms, f) => ms+f.delay,0),3150);
     assert.ok(out.frames.every(f => f.corner[3] === 0));
     assert.ok(out.frames[0].center[1] > 220);
     for(let i=1;i<out.frames.length;i++) assert.ok(out.frames[i].box[0]>out.frames[i-1].box[0]);
+});
+
+test('a longer creative edit keeps the endpoints and time budget within a single high-resolution sheet', async () => {
+    const gif = animation(27);
+    const out = inspect(await editGif(gif, {}, async ({bytes, cols, rows, width, height, count}) => {
+        assert.equal(count,25);
+        assert.equal(width, bytes.readUInt32BE(16));
+        assert.equal(height, bytes.readUInt32BE(20));
+        assert.equal(width % 16 + height % 16, 0);
+        assert.ok(width * height >= 655360 && width * height <= 4_000_000);
+        assert.ok(width % cols === 0 && height % rows === 0);
+        return bytes;
+    }));
+    assert.equal(out.frames.length,25);
+    assert.equal(out.frames.reduce((ms, f) => ms + f.delay, 0), 4860);
+    assert.ok(out.frames[0].box[0] < out.size[0] * .1);
+    assert.ok(out.frames.at(-1).box[0] > out.size[0] * .85);
 });
 
 test('rejects non-animated or oversized inputs before callback, and invalid sheet outputs', async () => {

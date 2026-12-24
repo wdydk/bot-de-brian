@@ -499,6 +499,8 @@ test('>ask transforma un GIF con una sola petición y entrega un GIF que conserv
     const result = await say('>ask conviértelo en acuarela y hazlo más rápido', { photos: [file] });
     assert.equal(calls.length, 1);
     assert.equal(calls[0].images[0].inlineData.mimeType, 'image/png');
+    const sheet = Buffer.from(calls[0].images[0].inlineData.data, 'base64');
+    assert.deepEqual(calls[0].gifSheet, { width: sheet.readUInt32BE(16), height: sheet.readUInt32BE(20) });
     assert.match(calls[0].prompt, /fotogramas.*acuarela/s);
     assert.doesNotMatch(JSON.stringify(calls), /hm=privado/);
     assert.equal(result.data.files[0].name, 'timmy-editado.gif');
@@ -506,6 +508,31 @@ test('>ask transforma un GIF con una sola petición y entrega un GIF que conserv
     await editGif(result.data.files[0].attachment, { effect: 'mirror' }); // Requires multiple frames.
     assert.equal(reads.length, 0);
     assert.equal(ai.busy.size, 0);
+});
+
+test('al responder a un GIF de Timmy con «Cámbiale el pelo a rojo» pide una máscara y devuelve una animación', async t => {
+    const { say, ai, reads, channel, client } = visualSetup(t);
+    const calls = [];
+    ai.generateImage = async req => {
+        calls.push(req);
+        const {width, height} = req.gifSheet;
+        const bytes = require('node:child_process').execFileSync(process.env.SCORE_PYTHON || '/usr/bin/python3', ['-I', '-c', `
+import sys
+from PIL import Image
+mask = Image.new('L', (${width}, ${height}))
+for y in range(0, mask.height, mask.height // 2):
+    mask.paste(255, (0, y, mask.width, y + mask.height // 6))
+mask.save(sys.stdout.buffer, 'PNG')`]);
+        return { bytes, mimeType: 'image/png' };
+    };
+    const quote = { id: 'original', author: client.user, channelId: channel.id, content: 'Listo · Convertir a GIF',
+        attachments: files([{ name: 'timmy.gif', url: cdn + 'attachments/100/200/timmy.gif?hm=privado' }]) };
+    const result = await say('Cámbiale el pelo a rojo', { quote });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].prompt, /máscara de segmentación del cabello/);
+    assert.doesNotMatch(JSON.stringify(calls), /hm=privado/);
+    assert.equal(result.data.files[0].name, 'timmy-editado.gif');
+    assert.equal(reads.length, 0);
 });
 
 test('busca una imagen de referencia y permite editarla respondiendo al adjunto de Timmy', async t => {

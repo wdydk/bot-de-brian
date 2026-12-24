@@ -93,3 +93,80 @@ test('el proveedor nunca devuelve texto, enlaces ni errores internos en lugar de
             error instanceof UserError && pattern.test(error.message) && !error.message.includes('secret'));
     }
 });
+
+const sheet = { prompt: 'Devuelve solo la máscara.', images: [image], gifSheet: { width: 2048, height: 2048 } };
+
+test('las hojas de GIF se editan una sola vez con Sunburst a máxima calidad y tamaño exacto', async t => {
+    t.mock.property(process, 'env', { ...process.env, OPENAI_GIF_MODEL: '', OPENAI_IMAGE_MODEL: '' });
+    const requests = [];
+    const render = openai(async (url, { body }) => {
+        requests.push({ url, body });
+        return Response.json({ data: [{ b64_json: png }] });
+    });
+    assert.deepEqual(await render(sheet), expected);
+    assert.equal(requests.length, 1);
+    const [{ url, body }] = requests;
+    assert.equal(url, 'https://api.openai.com/v1/images/edits');
+    assert.equal(body.get('model'), 'gpt-image-2.6-sunburst');
+    assert.equal(body.get('quality'), 'max');
+    assert.equal(body.get('output_format'), 'png');
+    assert.equal(body.get('size'), '2048x2048');
+    assert.equal(body.get('prompt'), sheet.prompt);
+    assert.equal(body.getAll('image[]').length, 1);
+    await render({ prompt: 'Pelo rojo', images: [image] });
+    assert.equal(requests[1].body.get('model'), 'gpt-image-2.6-flare');
+    assert.equal(requests[1].body.get('quality'), null);
+});
+
+test('la edición GIF respeta el modelo configurado y omite opciones incompatibles', async t => {
+    t.mock.property(process, 'env', { ...process.env, OPENAI_GIF_MODEL: '', OPENAI_IMAGE_MODEL: 'gpt-image-1.5' });
+    let body;
+    const render = openai(async (_, options) => {
+        body = options.body;
+        return Response.json({ data: [{ b64_json: png }] });
+    });
+    await render(sheet);
+    assert.equal(body.get('model'), 'gpt-image-1.5');
+    assert.equal(body.get('size'), 'auto');
+    assert.equal(body.get('quality'), 'high');
+    process.env.OPENAI_GIF_MODEL = 'gpt-image-2.5-sunburst-2026-09-08';
+    await render({ ...sheet, gifSheet: { width: 1649, height: 1024 } });
+    assert.equal(body.get('model'), process.env.OPENAI_GIF_MODEL);
+    assert.equal(body.get('quality'), 'max');
+    assert.equal(body.get('size'), 'auto');
+    process.env.OPENAI_GIF_MODEL = 'custom';
+    await render(sheet);
+    assert.equal(body.get('quality'), null);
+    assert.equal(body.get('output_format'), null);
+});
+
+test('Gemini usa 2K y la proporción de la hoja sin cambiar las imágenes normales ni forzar 2K en Flash 2.5', async t => {
+    t.mock.property(process, 'env', { ...process.env, GEMINI_GIF_MODEL: '', GEMINI_IMAGE_MODEL: '' });
+    const requests = [];
+    const render = gemini(async options => {
+        requests.push(options);
+        return { candidates: [{ content: { parts: [image] } }] };
+    });
+    await render({ ...sheet, gifSheet: { width: 2048, height: 1152 } });
+    process.env.GEMINI_GIF_MODEL = 'gemini-2.5-flash-image';
+    await render(sheet);
+    await render({ prompt: 'Pelo rojo', images: [image] });
+    const [wide, legacy, still] = requests;
+    assert.equal(wide.model, 'gemini-nano-banana-3');
+    assert.deepEqual(wide.config.imageConfig, { aspectRatio: '16:9', imageSize: '2K' });
+    assert.deepEqual(wide.config.httpOptions, { timeout: 240000, retryOptions: { attempts: 1 } });
+    assert.deepEqual(legacy.config.imageConfig, { aspectRatio: '1:1' });
+    assert.equal(still.model, 'gemini-2.5-flash-image');
+    assert.equal(still.config.imageConfig, undefined);
+});
+
+test('solo las hojas de GIF admiten una respuesta de más de 10 MiB, con máximo de 16 MiB', async () => {
+    const bytes = Buffer.alloc(10 * 1024 ** 2 + 1);
+    expected.bytes.copy(bytes);
+    let data = bytes.toString('base64');
+    const render = openai(async () => ({ ok: true, json: async () => ({ data: [{ b64_json: data }] }) }));
+    await assert.rejects(render({ prompt: 'Pelo rojo', images: [image] }), /10 MiB/);
+    assert.equal((await render(sheet)).bytes.length, bytes.length);
+    data = 'A'.repeat(4 * Math.ceil(16 * 1024 ** 2 / 3));
+    await assert.rejects(render(sheet), /16 MiB/);
+});
