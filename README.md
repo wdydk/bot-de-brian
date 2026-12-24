@@ -218,6 +218,12 @@ Los efectos locales incluyen reversa, boomerang, media o doble velocidad, espejo
 
 Usa GIFs animados de hasta 12 MiB, 30 segundos y 300 fotogramas. El procesamiento limita la resolución y reduce el tamaño de salida para ajustarse a 7 MiB. Los archivos temporales se eliminan al acabar. Los GIFs publicados quedan en Discord.
 
+### Crear un sticker animado del servidor
+
+Responde a un GIF adjunto en el mismo canal con `>stealsticker saludo 😳`. Timmy usa el archivo para crear el sticker **saludo** y asocia 😳 para que Discord lo sugiera. El emoji es opcional. También puedes adjuntar el GIF al comando o usar `/server stealsticker` con los campos `nombre`, `imagen` y `emoji`. Para copiar un emoji personalizado de Discord como sticker, pon ese emoji en lugar del archivo.
+
+El dueño o un Admin configurado en Timmy con permiso de Administrador puede importar stickers. Timmy necesita **Crear expresiones del servidor** y un espacio libre. Usa un GIF de hasta 10 MiB y 5 segundos. Si hace falta, Timmy reduce el detalle y los fotogramas para crear un APNG de 320 × 320 de hasta 512 KiB. Para recortar un GIF más largo, responde con `>gif normal 4` y usa el resultado. `>media sticker` produce un PNG estático.
+
 ### Crear y editar imágenes en Discord
 
 | Si quieres… | Prueba esto |

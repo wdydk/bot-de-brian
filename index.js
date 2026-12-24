@@ -888,11 +888,21 @@ function buildBot({ store, client, ai } = {}) {
         const target = await getMember(ctx, args[0] || ctx.user.id);
         await showProfileImage(ctx, target.user, 'avatar');
     });
-    for(const [cmd,type] of [['stealemoji','emoji'],['stealsticker','sticker']])add(cmd,'Importa un '+type+' al servidor','>'+cmd+' nombre [emoji] (o adjunta/responde a una imagen)',{category:'Utilidades',adminOnly:true,params:[textParam('nombre','Nombre de la expresión'),textParam('emoji','Emoji personalizado para copiar',false),{type:11,name:'imagen',description:'Imagen para importar',required:false}]},async(ctx,args)=>{
-        const name=args[0];
-        const emoji=ctx.isSlash?ctx.source.options.getString('emoji'):args.slice(1).join(' ');
-        return expressions.create(ctx,()=>store.guild(ctx.guild.id),type,name,emoji,log);
-    });
+    for (const [cmd, type] of [['stealemoji', 'emoji'], ['stealsticker', 'sticker']]) {
+        const sticker = type === 'sticker';
+        const usage = sticker ? '>stealsticker nombre [😳] (adjunta una imagen o responde al GIF)' :
+            '>stealemoji nombre [emoji] (o adjunta/responde a una imagen)';
+        add(cmd, 'Importa un ' + type + ' al servidor', usage, {
+            category: 'Utilidades', adminOnly: true, params: [
+                textParam('nombre', 'Nombre de la expresión'),
+                textParam('emoji', sticker ? 'Emoji para asociar al archivo (😳) o emoji personalizado para copiar' : 'Emoji personalizado para copiar', false),
+                { type: 11, name: 'imagen', description: sticker ? 'Imagen o GIF de hasta 5 segundos para el sticker' : 'Imagen para importar', required: false }
+            ]
+        }, async (ctx, args) => {
+            const emoji = ctx.isSlash ? ctx.source.options.getString('emoji') : args.slice(1).join(' ');
+            return expressions.create(ctx, () => store.guild(ctx.guild.id), type, args[0], emoji, log);
+        });
+    }
     add('banner', 'Muestra el banner de un usuario', '>banner [@usuario]', { params: [userParam('usuario', false)] }, async (ctx, args) => {
         const user = await client.users.fetch(idOf(args[0] || ctx.user.id), { force: true });
         await showProfileImage(ctx, user, 'banner');
