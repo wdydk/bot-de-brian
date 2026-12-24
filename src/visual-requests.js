@@ -127,7 +127,8 @@ class VisualRequests {
                 } : undefined;
                 const tint = options.ai && hairTint(prompt);
                 const file = await editGif(buffer, { ...options, tint }, transform);
-                await output.reply({ files: [file], allowedMentions: { parse: [] } });
+                const sent = await output.reply({ files: [file], allowedMentions: { parse: [] } });
+                if (this.ai.epochs?.get(key) === epoch) this.onResult?.(ctx, sent);
             }, options.ai ? 'Estoy editando la animación con IA y reconstruyendo el GIF…' : 'Estoy editando el GIF…');
         } finally { this.busy = false; }
         return true;

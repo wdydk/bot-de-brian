@@ -64,6 +64,7 @@ const { musicContextKey, spotifyQuery, musicIntent } = require('./src/music-cont
 const { Assistant, casualModeRequest } = require('./src/ai');
 const { ImageRequests } = require('./src/image-requests');
 const { VisualRequests } = require('./src/visual-requests');
+const { ClipRequests, clipIntent } = require('./src/clip-requests');
 const { searchIntent } = require('./src/visual-intent');
 const { createCreatorSetup } = require('./src/creator-setup');
 const { relevantKnowledge } = require('./src/knowledge-retrieval');
@@ -100,7 +101,9 @@ function buildBot({ store, client, ai } = {}) {
         allowedMentions: { parse: [], repliedUser: false }
     });
     ai ||= new Assistant();
+    const clips = new ClipRequests(store.directory);
     const visuals = new VisualRequests(ai);
+    visuals.onResult = visuals.search.onResult = (ctx, message) => clips.remember(ctx, message);
     const images = new ImageRequests(client, ai, visuals);
     const emojis = new EmojiPack(client);
     const sensei=createSensei();
@@ -969,6 +972,17 @@ function buildBot({ store, client, ai } = {}) {
         entry.query = spotifyQuery(a);
         rememberMusicRequest(ctx, sent, entry);
     });
+    add('clips', 'Consulta o administra las canciones para crear MP4 de hasta 30 segundos', '>clips [título o artista]', {
+        private: true, params: [
+            { ...textParam('accion', 'Lista por defecto. Solo la administración puede subir y quitar audio', false), choices: [
+                { name: 'Lista de canciones', value: 'lista' },
+                { name: 'Subir · Confirmo que puedo autorizar este audio para clips del servidor', value: 'subir' },
+                { name: 'Quitar de la biblioteca del servidor', value: 'quitar' }
+            ] },
+            textParam('cancion', 'Título - Artista. Para consultar la lista puedes escribir solo una parte', false),
+            { type: 11, name: 'audio', description: 'Solo para subir una vez. MP3, WAV, FLAC u OGG de hasta 25 MiB y 30 minutos', required: false }
+        ]
+    }, (ctx, args) => clips.manage(ctx, ctx.rawArgs ?? args.join(' ')));
     add('ask', 'Pregunta, busca GIFs e imágenes o edita fotos, avatares, banners y GIFs', '>ask [pregunta o instrucción] [foto o GIF adjunto]', {
         guild: false, aliases: ['ia'], category: 'IA', params: [
             textParam('pregunta', 'Tu consulta (no compartas claves)', false),
@@ -986,6 +1000,7 @@ function buildBot({ store, client, ai } = {}) {
             const enabled = cfg ? cfg.ai : process.env.AI_DM_ENABLED !== 'false';
             const reference = enabled ? await localReference(ctx.source) : null;
             const input = { text, attachments, reference, enabled };
+            if (await clips.route(ctx, input)) return;
             if (await visuals.route(ctx, aiKey(ctx), input)) return;
             if (await images.route(ctx, aiKey(ctx), input)) return;
         }
@@ -1232,6 +1247,7 @@ function buildBot({ store, client, ai } = {}) {
     add('forget', 'Borra tu contexto de IA de este chat', '>forget', { guild: false, category: 'IA', aliases: ['clearmem'], private: true }, async ctx => {
         const chat = aiKey(ctx);
         ai.forget(chat); moderationChats.delete(chat); images.forget(chat); visuals.pending.delete(chat);
+        clips.forget(ctx); visuals.search.forget(ctx.user.id);
         if(ctx.guild)adminQuestions.delete(adminContext.key(ctx));
         await ctx.reply('Tu contexto de IA de este chat se ha borrado.');
     });
@@ -1240,6 +1256,7 @@ function buildBot({ store, client, ai } = {}) {
             '**💬 Conversación con IA**\nEl proveedor de IA configurado (OpenAI o Gemini) recibe tu pregunta y hasta 6 turnos tuyos con Timmy en este chat. Si respondes a un mensaje de Timmy, también puede recibir un extracto. En un servidor recibe las fichas relacionadas con la pregunta.',
             '**📷 Fotos**\nAl consultar o editar una imagen, el proveedor de IA recibe tu petición y las fotos, avatares o banners que indiques. Para seguir editando en este chat, puedo reutilizar referencias de Discord durante 10 minutos y esperar una foto durante 2 minutos. Usa `>forget` para borrar ese contexto. En tickets, usa una mención o ask para compartir fotos con la IA.',
             '**🔎 Referencias y GIFs**\nTimmy envía los términos de búsqueda a Tenor y GIPHY o a Wikipedia y Wikimedia Commons. Para MSE, consulta Safebooru con etiquetas fijas y comprueba el texto en el propio servidor. Los botones duran 5 minutos. Los efectos básicos se aplican localmente. Para transformar un GIF, la IA recibe tu petición y hasta 25 fotogramas en una imagen. Para tintes sencillos, recibe hasta 36 fotogramas para localizar el pelo y Timmy aplica el color localmente.',
+            '**🎬 Clips y MSE**\nRecuerdo las referencias recientes de MSE hasta 30 minutos, tu última imagen o GIF del canal durante 10 minutos y el inicio pendiente durante 2 minutos. `>forget` borra esas referencias. El audio de `/clips` se guarda para tu servidor hasta que un administrador lo quite. El MP4 se procesa localmente y se publica en el canal.',
             '**🎙️ Conversación en voz**\nAl pulsar **Activar Timmy**, autorizas que se envíe tu audio a OpenAI Realtime para responder en el canal. Puedes retirar el consentimiento con el botón o `/voice leave`. Timmy procesa el audio en memoria y guarda los identificadores de servidor y usuario, las marcas de tiempo y el consumo estimado. Consulta la política de datos para conocer la retención del proveedor.',
             '**🧠 Memoria del chat**\nEl historial de IA guarda solo texto, incluida mi respuesta sobre la foto. Caduca tras 2 horas sin uso o al reiniciar. Puedes borrarlo con `>forget`.',
             '**📝 Reglas y notas**\nUn administrador puede guardar frases y respuestas para este servidor. Timmy compara los mensajes de chat con esas reglas localmente. Las reglas duran hasta que se quitan.',
@@ -1865,16 +1882,18 @@ function buildBot({ store, client, ai } = {}) {
             const quoted = enabled && !verificationTicket ? await localReference(message) : null;
             const reference = quoted?.author?.id === client.user?.id ? quoted : null;
             const replyToTimmy = Boolean(reference);
-            const chatText = message.content.replace(mention, '').trim()
+            const chatText = message.content.replace(/^<@!?(\d+)>[,:]\s*/u, (address, id) => id === client.user?.id ? '' : address)
+                .replace(mention, '').trim()
                 .replace(/^(?:(?:oye|hey|hola)\s+)?timmy(?:\s+max)?\b[\s,:!¡?-]*/iu,'').trim();
-            // A literal @timmy is also valid for MSE when Discord didn't resolve the mention.
-            const typed = !message.attachments?.size && /^@timmy(?:\s+max)?[\s,:]+(.+)$/iu.exec(chatText)?.[1];
-            const typedMse = typed && searchIntent(typed)?.kind === 'mse';
+            // Also recognize a literal @timmy for MSE and clips.
+            const typed = /^@timmy(?:\s+max)?[\s,:]+(.+)$/iu.exec(chatText)?.[1];
+            const typedRequest = typed && ((!message.attachments?.size && searchIntent(typed)?.kind === 'mse') || clipIntent(typed) || clips.isAnswer(message, typed));
             const mediaRequest=mediaTools.request(message.content,client.user?.id,{addressRequired:Boolean(message.guild)});
             let chatCtx;
-            if (!ticket && !verificationTicket && (!message.guild || directlyMentioned || replyToTimmy || typedMse)) {
+            if (!ticket && !verificationTicket && (!message.guild || directlyMentioned || replyToTimmy || typedRequest || clips.isAnswer(message, chatText))) {
                 chatCtx = await makeContext(message);
-                const input = { text: typedMse ? typed : chatText, attachments: messageFiles(message), reference: quoted, enabled, localBackground: Boolean(mediaRequest) };
+                const input = { text: typedRequest ? typed : chatText, attachments: messageFiles(message), reference: quoted, enabled, localBackground: Boolean(mediaRequest) };
+                if (await clips.route(chatCtx, input)) return;
                 if (await visuals.route(chatCtx, aiKey(chatCtx), input)) return;
                 if ((!mediaRequest || mediaRequest.action === 'background') && await images.route(chatCtx, aiKey(chatCtx), input)) return;
             }
@@ -2354,6 +2373,7 @@ function buildBot({ store, client, ai } = {}) {
         if (stopping) return;
         stopping = true;
         images.close();
+        clips.close();
         clearInterval(ownerRetry);
         serverTags.close();
         for (const timer of emptyVoiceTimers.values()) clearTimeout(timer);

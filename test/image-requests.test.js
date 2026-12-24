@@ -629,3 +629,133 @@ test('la mención y ask buscan MSE y revisan el archivo original al navegar sin 
     assert.deepEqual(images, []);
     assert.deepEqual(reads, []);
 });
+
+function clipSetup(t) {
+    const app = setup(t);
+    const { client, guild, channel, tick, downloads } = app;
+    const track = { name: 'prueba.wav', url: cdn + 'ephemeral-attachments/100/300/prueba.wav' };
+    const gif = { name: 'prueba.gif', url: cdn + 'attachments/100/301/prueba.gif' };
+    guild.ownerId = user;
+    globalThis.fetch.mock.mockImplementation(async (url, options) => {
+        downloads.push(String(url));
+        assert.equal(options.redirect, 'error');
+        if (String(url) === track.url) return new Response(require('./fixtures/clip-silence')(120000));
+        if (String(url) === gif.url) return new Response(require('../src/social-gifs').attachment('hug').attachment);
+        return new Response(bytes);
+    });
+    async function clips(accion, cancion = 'Hilito - Romeo Santos', id = user, file = track) {
+        tick(9000);
+        const values = { accion, cancion, audio: accion === 'subir' ? 'audio-id' : undefined };
+        let reply, flags;
+        await client.listeners('interactionCreate')[0]({
+            guild, guildId: guild.id, channel, channelId: channel.id, user: { id }, commandName: 'clips',
+            isButton: () => false, isChatInputCommand: () => true,
+            options: { get: key => values[key] ? { value: values[key] } : null,
+                getAttachment: key => key === 'audio' && accion === 'subir' ? file : null },
+            async deferReply(options) { this.deferred = true; flags = options.flags; },
+            async editReply(data) { reply = data; }
+        });
+        assert.equal(flags, require('discord.js').MessageFlags.Ephemeral);
+        return reply.content;
+    }
+    return { ...app, clips, gif, track };
+}
+
+function checkClip(message, seconds) {
+    const file = message?.data?.files?.[0];
+    assert.equal(file?.name, 'timmy-clip.mp4', message?.content || JSON.stringify(message?.embeds));
+    const duration = require('node:child_process').execFileSync(process.env.FFPROBE_PATH || 'ffprobe',
+        ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', '-i', 'pipe:0'], { input: file.attachment });
+    assert.equal(Number(duration), seconds);
+}
+
+test('clips guarda una vez en privado y usa el último resultado editado o el GIF de la respuesta', async t => {
+    const { say, clips, gif, track, downloads, tick, channel, client, images, reads } = clipSetup(t);
+    assert.match(await clips('subir', undefined, other), /administrador/);
+    assert.match(await clips('subir', undefined, user, { ...track, url: 'https:\/\/example.org/track.wav' }), /Discord/);
+    assert.deepEqual(downloads, []);
+    assert.match(await clips('subir'), /Guardé.*Hilito/);
+    assert.match(await clips('lista', 'Romeo', other), /Hilito - Romeo Santos/);
+    const edited = await say('Timmy, edítame esta imagen', { photos: [photo] });
+    const prompt = await say('Timmy, ponle  hilito-romeo santos');
+    assert.match(prompt.content, /Desde qué minuto/);
+    assert.equal(await say('1:25', { author: other }), null);
+    assert.match((await say('1:76', { quote: prompt })).content, /inicio/);
+    const correction = await say('2:00');
+    assert.match(correction.content, /anterior/);
+    checkClip(await say('1:25', { quote: correction }), 30);
+    assert.equal(await say('1:25'), null);
+    tick(16000);
+    const quote = { id: 'gif', channelId: channel.id, author: client.user, attachments: files([gif]) };
+    const question = await say('ponle la canción Hilito', { quote });
+    assert.match(question.content, /Hilito/);
+    checkClip(await say('desde 1:57', { quote: question }), 3);
+    assert.deepEqual(downloads, [track.url, photo.url, edited.attachments.get('0').url, gif.url]);
+    assert.equal(images.length, 1);
+    assert.equal(reads.length, 0);
+});
+
+test('clips respeta el servidor, el autor, el canal, la caducidad, cancelar, >forget y la baja del audio', async t => {
+    const { say, clips, downloads, tick, channel, guild, track, images, reads } = clipSetup(t);
+    const request = '@timmy ponle Hilito - Romeo Santos';
+    const photos = [photo];
+    assert.match((await say(request, { photos })).content, /biblioteca/);
+    await clips('subir');
+    const guildId = guild.id;
+    guild.id = '310000000000000099';
+    assert.match((await say(request, { photos })).content, /biblioteca/);
+    guild.id = guildId;
+    const prompt = await say(request, { photos });
+    assert.match(prompt.content, /Desde qué minuto/);
+    const channelId = channel.id;
+    channel.id = '410000000000000099';
+    assert.equal(await say('1:25'), null);
+    channel.id = channelId;
+    assert.match((await say('@timmy cancelar')).content, /Cancelé/);
+    assert.equal(await say('1:25'), null);
+    await say(request, { photos });
+    tick(121000);
+    assert.equal(await say('1:25'), null);
+    await say(request, { photos });
+    await say('>forget');
+    assert.equal(await say('1:25'), null);
+    await say(request, { photos });
+    assert.match(await clips('quitar', 'Hilito'), /completos/);
+    assert.match(await clips('quitar', undefined, other), /administrador/);
+    assert.match(await clips('quitar'), /Quité/);
+    assert.match((await say('1:25')).embeds[0].description, /disponible/);
+    assert.deepEqual(downloads, [track.url, photo.url]);
+    assert.equal(images.length + reads.length, 0);
+});
+
+test('clips no mezcla versiones ni recupera la imagen reciente ante respuestas reenviadas o sin acceso', async t => {
+    const { say, clips, tick, channel, cfg } = clipSetup(t);
+    await clips('subir');
+    await clips('subir', 'Hilito - Otro artista');
+    const request = '<@' + bot + '>, ponle Hilito - Romeo Santos';
+    const quote = await say('Timmy, edítame esta imagen', { photos: [photo] });
+    assert.match((await say('ponle Hilito', { quote })).content, /varias versiones/);
+    assert.match((await say(request, { quote, forward: true })).content, /Responde/);
+    assert.match((await say(request, { author: other })).content, /Responde/);
+    assert.match((await say(request, { quote })).content, /Desde qué minuto/);
+    cfg.ai = false;
+    assert.match((await say('1:00')).content, /desactivada/);
+    cfg.ai = true;
+    tick(601000);
+    assert.match((await say(request)).content, /Responde/);
+    channel.permissionsFor = () => new PermissionsBitField();
+    assert.match((await say(request, { quote })).content, /historial/);
+});
+
+test('clips distingue las ediciones y la reproducción de voz de un pedido por título y artista', () => {
+    const { clipIntent } = require('../src/clip-requests');
+    for (const text of ['pon la canción que me mostraste', 'ponme música', 'baja el volumen']) {
+        assert.equal(clipIntent(text), null);
+    }
+    for (const text of ['ponle estrellas', 'ponle el texto blanco-negro', 'ponle un sombrero rojo-negro', 'ponle slow-motion']) {
+        assert.equal(clipIntent(text).explicit, false);
+    }
+    for (const text of ['ponle Hilito-Romeo Santos', 'ponle la canción Hilito', 'agrégale música de Romeo Santos']) {
+        assert.equal(clipIntent(text).explicit, true);
+    }
+});

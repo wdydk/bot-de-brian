@@ -122,7 +122,8 @@ function homeContent(configured, canInvite = false, stats = {}, demo) {
 
 function guideContent() {
     const anchors = [['inicio', 'Primeros pasos'], ['miembros', 'Para miembros'], ['administracion', 'Para administradores'], ...modules.flatMap(([id, title]) =>
-        id === 'sorteos' ? [[id, title], ['agenda', 'Eventos de Discord']] : [[id, title]])];
+        id === 'sorteos' ? [[id, title], ['agenda', 'Eventos de Discord']] :
+        id === 'ask' ? [[id, title], ['mse', 'MSE e imágenes de anime'], ['clips', 'Clips con música']] : [[id, title]])];
     const section = (id, title, body) => '<section class="guide-section" id="' + id + '"><h2>' + title + '</h2>' + body + '</section>';
     return '<div class="guide-shell"><details class="tm-guide-topics"><summary>Temas de la guía</summary><nav class="guide-index" aria-label="Índice de la guía"><label class="tm-guide-search" hidden><span>Buscar tema</span><input type="search" data-guide-search placeholder="Buscar en el índice…" autocomplete="off"></label><p data-guide-empty role="status" hidden>No hay temas con ese nombre.</p>' +
         anchors.map(([id, label]) => '<a href="#' + id + '">' + label + '</a>').join('') +
@@ -168,8 +169,11 @@ function guideContent() {
             '<h3>Buscar imágenes y editar GIFs</h3><p>Busca un GIF o una foto y usa <strong>Anterior</strong> y <strong>Siguiente</strong> para elegir durante cinco minutos. El botón de la fuente abre la publicación original.</p>' +
             sample('Timmy búscame un GIF de un gato bailando') +
             sample('>ask búscame imágenes de referencia de un faro') +
-            '<p>Para buscar retratos de anime gótico, emo y fantasía oscura en alta resolución, usa el filtro MSE. Timmy descarta imágenes cuando detecta texto superpuesto.</p>' +
+            '<h3 id="mse">MSE e imágenes de anime</h3><p>Usa MSE para buscar retratos de anime gótico, emo y fantasía oscura en alta resolución. Timmy descarta las imágenes en las que detecta texto superpuesto.</p>' +
             sample('@timmy búscame mse') +
+            '<p>Repite la búsqueda para cambiar de selección. Timmy da prioridad a imágenes nuevas y recuerda las que viste con los botones. Si ya las viste todas, empieza por las que abriste hace más tiempo. El historial se borra tras 30 minutos de inactividad o con <code>&gt;forget</code>.</p>' +
+            '<p>Para añadir una canción al resultado, consulta <a href="#clips">Clips con música</a>.</p>' +
+            '<h3>Editar un GIF</h3>' +
             '<p>Responde al GIF con «hazlo más lento», «ponlo en reversa» o «ponle el texto Hola». Para cambiar solo el color del pelo, prueba esta frase.</p>' +
             sample('Cámbiale el pelo a rojo') +
             '<p>La IA localiza el pelo y Timmy aplica el color sobre los fotogramas originales. También puedes adjuntar un GIF a <code>/ask</code> y pedir «conviértelo en acuarela». Para cambios de estilo, la IA transforma hasta 25 fotogramas y el movimiento puede variar. La edición de alta calidad puede tardar varios minutos.</p>' +
@@ -180,6 +184,16 @@ function guideContent() {
             sample('>ask Amplía el encuadre hacia la derecha. Conserva el ángulo y la luz original.') +
             '<p>Si Timmy te pregunta si quieres aplicar el cambio, responde a esa pregunta con <code>hazlo</code> o <code>cancelar</code> en los próximos 2 minutos. No hace falta volver a subir la foto.</p>' +
             sample('>ask crea un avatar de un gato con gafas de sol')) +
+        section('clips', 'Clips con música',
+            '<p>Consulta las canciones disponibles en tu servidor con <code>/clips</code> o <code>&gt;clips</code>. Para filtrar por título o artista, usa <code>/clips cancion:Hilito</code> o <code>&gt;clips Hilito</code>. Timmy usa los archivos de la biblioteca del servidor. No descarga canciones de Spotify.</p>' +
+            '<p>Elige una canción de la lista. Responde a una imagen o GIF de Discord con una frase como esta. También puedes adjuntar el archivo al mensaje.</p>' +
+            sample('Timmy, ponle Hilito-Romeo Santos') +
+            '<p>Si acabas de hacer una búsqueda, puedes escribir la frase en el mismo canal. Timmy recuerda tu último resultado durante 10 minutos.</p>' +
+            '<p>Cuando Timmy te pregunte dónde empezar, responde con <code>1:25</code> para elegir el minuto 1 y segundo 25. Tienes 2 minutos para responder o escribir <code>cancelar</code>. El MP4 dura hasta 30 segundos o hasta que termine la canción.</p>' +
+            '<h3>Subir y quitar canciones</h3><p>El dueño del servidor o alguien con permiso de Administrador puede gestionar la biblioteca desde <code>/clips</code>. Timmy responde en privado. Para subir una canción, elige el archivo en Discord y confirma que tienes permiso para usarlo en clips.</p>' +
+            sample('/clips accion:subir cancion:Hilito - Romeo Santos audio:[archivo]') +
+            '<p>Usa MP3, WAV, OGG o FLAC de hasta 25 MiB y 30 minutos. Cada servidor admite 100 canciones. Para quitar una, indica el título y el artista.</p>' +
+            sample('/clips accion:quitar cancion:Hilito - Romeo Santos')) +
         section('staff','Jerarquía Staff y whitelist','<p>En <code>/setup</code>, el dueño y los administradores designados en Timmy pueden configurar Staff, Mod, el canal de avisos, el modo de protección y la whitelist. Solo el dueño puede elegir los roles Admin o editar la jerarquía desde la web. Revisa los permisos y prueba el modo de auditoría antes de activar sanciones.</p>') +
         section('embeds','Diseños de embeds','<h3>Mensajes automáticos</h3><p>Abre <strong>/setup → Diseños de embeds</strong>. Elige Registros, Panel de tickets, Mensaje de apertura del ticket, Bienvenidas, Despedidas, Avisos de nivel, Agradecimientos por boost, Panel de verificación, Sorteos o Avisos de eventos.</p>' +
             '<p>Compara estilos en la vista previa privada y guarda el que prefieras. En Registros puedes cambiar el ejemplo entre una advertencia, una limpieza y un cierre de ticket. Después de guardar el diseño del panel de tickets, ejecuta <code>/ticketpanel</code> en el canal del panel para actualizarlo.</p>' +

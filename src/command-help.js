@@ -7,6 +7,7 @@ const hints = {
     mt:'meme texto frase cita mensaje responder apodo avatar quote',
     tiktok:'tiktok video descarga descargar guardar enlace resolucion marca de agua',
     speechbubble:'speechbubble globo dialogo burbuja transparente meme imagen',
+    clips:'clip mp4 imagen foto gif musica cancion audio artista',
     gif:'convertir convierte hacer haz animar animacion gif imagen foto video shake zoom giro vibracion',
     media:'convertir comprimir mp4 sticker fondo transparente imagen video multimedia',
     play:'poner pongo pon reproduce reproducir escuchar musica cancion canciones tema play music song',
@@ -44,6 +45,7 @@ const examples = {
     translate:'>translate en Hola, equipo', roblox:'>roblox 1', 'tsb swap':'>tsb swap 10-0',
     embed:'>embed #anuncios --diseno anuncio', help:'>help gif',
     ask:'>ask crea un banner de una ciudad al atardecer', support:'>support ¿Qué comando convierte un video a GIF?',
+    clips:'>clips Romeo Santos',
     cumple:'>cumple 17/05', gif:'>gif normal 3', color:'>color #b8a5ff', dado:'>dado 20'
 };
 const instantSocialSteps = [
@@ -67,6 +69,8 @@ const steps = {
     cumple: ['Introduce tu día y mes. Si quieres retirar la fecha guardada, escribe borrar.'],
     rc: ['Si estás dando un boost al servidor, abre el diseñador y elige el nombre y el color de tu rol.'],
     robloxlink: ['Escribe tu usuario de Roblox para obtener un código. Sigue las instrucciones y vuelve con verify para comprobarlo.'],
+    clips: ['Usa /clips para ver la biblioteca del servidor. Responde a una imagen o GIF con «Timmy, ponle Título - Artista». Cuando pregunte el inicio, escribe 1:25. El MP4 dura hasta 30 segundos.',
+        'El dueño o un administrador puede elegir Subir en /clips, indicar el título y el artista, y adjuntar el audio autorizado una sola vez.'],
     gif: ['Adjunta un archivo en la opción archivo si usas la barra. Con el prefijo, adjunta el archivo o responde al mensaje que lo contiene.'],
     mt: ['Responde al mensaje original con el comando de prefijo. En el menú de Discord, introduce el ID de ese mensaje.'],
     setup: ['Abre la sección que quieras configurar. En Diseños de embeds, elige un tipo de mensaje y revisa la muestra privada antes de guardar.'],

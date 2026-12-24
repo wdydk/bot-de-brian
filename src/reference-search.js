@@ -8,7 +8,7 @@ const { working } = require('./work-cards');
 const { searchGifs, validGifURL, validGifPage } = require('./reference-gifs');
 const { safeTerms, readWeb } = require('./reference-web');
 const { searchImages, validImageURL, validImagePage } = require('./reference-images');
-const { searchMse, validMse } = require('./reference-mse');
+const { searchMse, validMse, MseRotation } = require('./reference-mse');
 const inspector = require('./mse-inspect');
 
 function permitted(item, kind) {
@@ -56,7 +56,18 @@ class ReferenceSearch {
     constructor() {
         this.pages = new ExpiringCache(300000, 500);
         this.cooldown = new ExpiringCache(3000, 3000);
+        this.rotations = new ExpiringCache(30 * 60000, 1000);
         this.active = 0;
+    }
+
+    forget(userId) {
+        this.rotations.delete(userId);
+    }
+
+    rotation(userId) {
+        const rotation = this.rotations.get(userId) || new MseRotation();
+        this.rotations.set(userId, rotation);
+        return rotation;
     }
 
     async render(state, step) {
@@ -99,16 +110,20 @@ class ReferenceSearch {
         try {
             await working(ctx, async output => {
                 const options = { signal: AbortSignal.timeout(7000) };
+                if (kind === 'mse') options.rotation = this.rotation(ctx.user.id);
                 const search = kind === 'mse' ? searchMse(options) : gif ? searchGifs(query, options) : searchImages(query, options);
                 const results = await search.catch(() => []);
                 const items = results.filter(x => permitted(x, kind) && safeTerms(x.title || '')).slice(0, 10);
                 const state = { id: randomUUID(), kind, items, query, index: -1, user: ctx.user.id, channel: ctx.channel.id, guild: ctx.guild?.id };
                 const payload = await this.render(state, 1);
                 const message = await output.reply(payload || fallback(query, kind));
-                if (message?.id && payload && items.length > 1) {
+                if (!payload) return;
+                options.rotation?.remember(items[state.index], items);
+                if (message?.id && items.length > 1) {
                     state.message = message.id;
                     this.pages.set(state.id, state);
                 }
+                this.onResult?.(ctx, message);
             }, gif ? 'Estoy buscando GIFs…' : 'Estoy buscando imágenes de referencia…');
         } finally { this.active--; }
     }
@@ -124,14 +139,17 @@ class ReferenceSearch {
         current.next = Date.now() + 1200;
         this.active++;
         try {
+            const rotation = current.kind === 'mse' && this.rotation(current.user);
             await interaction.deferUpdate();
             // Commit the new cursor only after Discord accepts the replacement.
             const updated = { ...current, items: [...current.items] };
             const payload = await this.render(updated, direction === 'next' ? 1 : -1);
             if (!payload) return await interaction.followUp(notice('No pude cargar otra opción. Prueba de nuevo en un momento.'));
-            await interaction.editReply(payload);
+            const message = await interaction.editReply(payload);
             current.index = updated.index;
             current.items = updated.items;
+            if (rotation) rotation.remember(current.items[current.index]);
+            this.onResult?.(interaction, message);
         } catch {
             const error = notice('No pude cambiar el resultado. Comprueba los permisos de Timmy.');
             if (interaction.deferred) await interaction.followUp(error).catch(() => {});
