@@ -129,13 +129,14 @@ Cuando falte información, responde directamente a la última pregunta de Timmy 
 | Comando | Función | Acceso |
 | --- | --- | --- |
 | `/clips` o `>clips [filtro]` | Lista las canciones del servidor. Filtra por título o artista con `/clips cancion:Hilito` o `>clips Hilito`. | Miembros |
+| `Timmy, ponle Hilito-Romeo Santos desde 0:00` | Responde a una imagen o GIF con el título y el artista tal como aparecen en la biblioteca. Puedes añadir `hasta 0:16` para indicar el final. | Miembros |
 | `Timmy, ponle Hilito-Romeo Santos` | Responde a una imagen o GIF de Discord, adjunta el archivo o usa tu último resultado de Timmy en el mismo canal durante 10 minutos. | Miembros |
 | `/clips accion:subir cancion:Hilito - Romeo Santos audio:[archivo]` | Sube un archivo y confirma que tienes permiso para usarlo en clips. | Dueño o Administrador |
 | `/clips accion:quitar cancion:Título - Artista` | Quita la canción de la biblioteca del servidor. | Dueño o Administrador |
 
-Responde a Timmy con `1:25` para elegir el inicio del fragmento o con `cancelar` para salir. Tienes 2 minutos. El MP4 dura hasta 30 segundos o hasta que termine la canción.
+Si Timmy te pregunta dónde empezar, tienes 10 minutos para pulsar **Crear MP4 desde 0:00** o responder con `0:00`, otro inicio como `1:25` o un intervalo como `Desde 0:00 hasta 0:16`. Escribe `cancelar` para salir. El MP4 dura hasta 30 segundos o hasta que termine la canción.
 
-Para subir o quitar canciones usa solo `/clips`. Timmy responde en privado. Admite MP3, WAV, OGG y FLAC de hasta 25 MiB y 30 minutos. No descarga canciones de Spotify.
+`/clips` solo sirve para listar y gestionar las canciones. Timmy responde en privado. Admite MP3, WAV, OGG y FLAC de hasta 25 MiB y 30 minutos. No descarga canciones de Spotify.
 
 ## Música
 
