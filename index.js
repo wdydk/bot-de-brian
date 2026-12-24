@@ -62,6 +62,7 @@ const { lavalinkInfo, formatLavalinkInfo, publicMusicStatus } = require('./src/l
 const { MusicSelectionError, parseVoiceInput, supportsSpotifyPlayback, musicLinkInChannel } = require('./src/music-selection');
 const { musicContextKey, spotifyQuery, musicIntent } = require('./src/music-context');
 const { Assistant, casualModeRequest } = require('./src/ai');
+const { ImageRequests } = require('./src/image-requests');
 const { createCreatorSetup } = require('./src/creator-setup');
 const { relevantKnowledge } = require('./src/knowledge-retrieval');
 const commandCatalog = require('./src/command-catalog');
@@ -97,6 +98,7 @@ function buildBot({ store, client, ai } = {}) {
         allowedMentions: { parse: [], repliedUser: false }
     });
     ai ||= new Assistant();
+    const images = new ImageRequests(client, ai);
     const emojis = new EmojiPack(client);
     const sensei=createSensei();
     const loveVideo=createLoveVideo();
@@ -793,6 +795,8 @@ function buildBot({ store, client, ai } = {}) {
                 autoModInfo(cfg)
             ].join('\n');
         }
+        const rememberPhoto = attachments.length && !ticket && !cfg?.verificationTickets[ctx.channel.id]
+            && process.env.AI_IMAGES_ENABLED !== 'false' ? images.remember(chat) : null;
         await emojis.refreshIfStale().catch(()=>{});
         const generate = async output => {
             let generated;
@@ -804,9 +808,14 @@ function buildBot({ store, client, ai } = {}) {
             }
             const answer = emojis.style(verify ? verify(generated) : generated, text, Boolean(ticket)) || 'No pude redactar la respuesta. ¿Puedes reformular la pregunta?';
             if (output.working && answer.length > 1900) {
-                return output.reply({content: 'Tu respuesta completa está en el archivo.', files: [{attachment: Buffer.from(answer), name: 'respuesta-timmy.txt'}]});
+                const sent = await output.reply({content: 'Tu respuesta completa está en el archivo.', files: [{attachment: Buffer.from(answer), name: 'respuesta-timmy.txt'}]});
+                rememberPhoto?.(sent, attachments);
+                return;
             }
-            for (const chunk of answer.match(/[\s\S]{1,1900}/g) || []) await output.reply(chunk);
+            for (const chunk of answer.match(/[\s\S]{1,1900}/g) || []) {
+                const sent = await output.reply(chunk);
+                rememberPhoto?.(sent, attachments);
+            }
         };
         if (attachments.length || /\b(?:diseñ\w*|analiza\w*|investiga\w*|busca\w*|configura\w*)\b/iu.test(text)) return working(ctx,generate);
         return generate(ctx);
@@ -860,9 +869,22 @@ function buildBot({ store, client, ai } = {}) {
     installServerPro({add,store,log,privateReply,previewAdminPlan,analytics,tickets,lookupCommand:name=>commands.get(aliases.get(name)||name)});
     installRewards({ add, optConfig, getChannel, rewards, store, studio, saveConfig: community.save, privateReply });
     add('ping', 'Comprueba conexión y latencia', '>ping', { guild: false }, async ctx => ctx.reply(`🏓 Pong • Gateway: ${client.ws.ping} ms`));
+    async function showProfileImage(ctx, user, format) {
+        const avatar = format === 'avatar';
+        const url = avatar ? user.displayAvatarURL({ size: 1024 }) : user.bannerURL({ size: 1024 });
+        if (!url) throw new UserError('Ese usuario no tiene un banner.');
+        const preview = embed(`${avatar ? 'Avatar' : 'Banner'} de ${user.username}`, `[Abrir imagen](${url})`).setImage(url);
+        const cfg = store.guild(ctx.guild.id);
+        const editable = cfg.ai && ai.generateImage && process.env.AI_IMAGES_ENABLED !== 'false' &&
+            !tickets.get(ctx.channel.id) && !cfg.verificationTickets[ctx.channel.id];
+        const remember = editable ? images.remember(aiKey(ctx)) : null;
+        if (editable) preview.setFooter({ text: avatar ? 'Responde «ponle una corona» para editarlo con IA.' : 'Responde «agrégale estrellas» para editarlo con IA.' });
+        const sent = await ctx.reply({ embeds: [preview] });
+        remember?.(sent, [{ url }], format);
+    }
     add('avatar', 'Muestra un avatar', '>avatar [@usuario]', { aliases: ['av', 'pfp'], params: [userParam('usuario', false)] }, async (ctx, args) => {
         const target = await getMember(ctx, args[0] || ctx.user.id);
-        await ctx.reply({ embeds: [embed(`Avatar de ${target.user.username}`, `[Abrir imagen](${target.user.displayAvatarURL({ size: 1024 })})`).setImage(target.user.displayAvatarURL({ size: 1024 }))] });
+        await showProfileImage(ctx, target.user, 'avatar');
     });
     for(const [cmd,type] of [['stealemoji','emoji'],['stealsticker','sticker']])add(cmd,'Importa un '+type+' al servidor','>'+cmd+' nombre [emoji] (o adjunta/responde a una imagen)',{category:'Utilidades',adminOnly:true,params:[textParam('nombre','Nombre de la expresión'),textParam('emoji','Emoji personalizado para copiar',false),{type:11,name:'imagen',description:'Imagen para importar',required:false}]},async(ctx,args)=>{
         const name=args[0];
@@ -871,9 +893,7 @@ function buildBot({ store, client, ai } = {}) {
     });
     add('banner', 'Muestra el banner de un usuario', '>banner [@usuario]', { params: [userParam('usuario', false)] }, async (ctx, args) => {
         const user = await client.users.fetch(idOf(args[0] || ctx.user.id), { force: true });
-        const url = user.bannerURL({ size: 1024 });
-        if (!url) throw new UserError('Ese usuario no tiene un banner.');
-        await ctx.reply({ embeds: [embed(`Banner de ${user.username}`, `[Abrir imagen](${url})`).setImage(url)] });
+        await showProfileImage(ctx, user, 'banner');
     });
     add('userinfo', 'Consulta un miembro', '>userinfo [@usuario]', { aliases: ['ui', 'whois'], params: [userParam('usuario', false)] }, async (ctx, args) => {
         const m = await getMember(ctx, args[0] || ctx.user.id);
@@ -922,10 +942,10 @@ function buildBot({ store, client, ai } = {}) {
         entry.query = spotifyQuery(a);
         rememberMusicRequest(ctx, sent, entry);
     });
-    add('ask', 'Pregunta a Timmy sobre texto o fotos', '>ask [pregunta] [foto adjunta]', {
+    add('ask', 'Pregunta a Timmy o crea y edita imágenes, avatares y banners', '>ask [pregunta o instrucción] [foto adjunta]', {
         guild: false, aliases: ['ia'], category: 'IA', params: [
             textParam('pregunta', 'Tu consulta (no compartas claves)', false),
-            { type: 11, name: 'imagen', description: 'Foto que quieres consultar con la IA (JPG, PNG o WebP)', required: false }
+            { type: 11, name: 'imagen', description: 'Foto que quieres consultar o editar con la IA (JPG, PNG o WebP)', required: false }
         ]
     }, async (ctx, args) => {
         const attachments = ctx.isSlash ? [ctx.source.options.getAttachment('imagen')].filter(Boolean) : messageFiles(ctx.source);
@@ -934,6 +954,12 @@ function buildBot({ store, client, ai } = {}) {
         if (!text.trim() && !attachments.length) return ctx.reply('Escribe una pregunta o adjunta una foto.');
         const ticket = ctx.guild && tickets.get(ctx.channel.id);
         if (ticket && ticket.guildId === ctx.guild.id && !ticket.aiActive) return ctx.reply('El equipo ha pausado la IA en este ticket.');
+        const cfg = ctx.guild && store.guild(ctx.guild.id);
+        if (!ticket && !cfg?.verificationTickets[ctx.channel.id]) {
+            const enabled = cfg ? cfg.ai : process.env.AI_DM_ENABLED !== 'false';
+            const reference = enabled ? await localReference(ctx.source) : null;
+            if (await images.route(ctx, aiKey(ctx), { text, attachments, reference, enabled })) return;
+        }
         if (!attachments.length) {
             if (await tryCommandHelp(ctx,text)) return;
             if (/^tsb(?:\s|$)/i.test(text.trim())) return competitive.run(ctx,tokenize(text.trim()).slice(1));
@@ -1176,14 +1202,14 @@ function buildBot({ store, client, ai } = {}) {
     });
     add('forget', 'Borra tu contexto de IA de este chat', '>forget', { guild: false, category: 'IA', aliases: ['clearmem'], private: true }, async ctx => {
         const chat = aiKey(ctx);
-        ai.forget(chat); moderationChats.delete(chat);
+        ai.forget(chat); moderationChats.delete(chat); images.forget(chat);
         if(ctx.guild)adminQuestions.delete(adminContext.key(ctx));
         await ctx.reply('Tu contexto de IA de este chat se ha borrado.');
     });
     add('privacy', 'Qué recuerda Timmy y durante cuánto tiempo', '>privacy', { guild: false, category: 'IA', private: true }, async ctx =>
         ctx.reply({ embeds: [embed('Tu privacidad en Timmy', [
             '**💬 Conversación con IA**\nEl proveedor de IA configurado (OpenAI o Gemini) recibe tu pregunta y hasta 6 turnos tuyos con Timmy en este chat. Si respondes a un mensaje de Timmy, también puede recibir un extracto. En un servidor recibe las fichas relacionadas con la pregunta.',
-            '**📷 Fotos**\nAl escribir por DM, mencionarme o usar ask, las fotos de tu consulta se envían al proveedor de IA configurado en ese turno. En tickets, usa una mención o ask para compartir fotos con la IA.',
+            '**📷 Fotos**\nAl consultar o editar una imagen, el proveedor de IA recibe tu petición y las fotos, avatares o banners que indiques. Para seguir editando en este chat, puedo reutilizar referencias de Discord durante 10 minutos y esperar una foto durante 2 minutos. Usa `>forget` para borrar ese contexto. En tickets, usa una mención o ask para compartir fotos con la IA.',
             '**🎙️ Conversación en voz**\nAl pulsar **Activar Timmy**, autorizas que se envíe tu audio a OpenAI Realtime para responder en el canal. Puedes retirar el consentimiento con el botón o `/voice leave`. Timmy procesa el audio en memoria y guarda los identificadores de servidor y usuario, las marcas de tiempo y el consumo estimado. Consulta la política de datos para conocer la retención del proveedor.',
             '**🧠 Memoria del chat**\nEl historial de IA guarda solo texto, incluida mi respuesta sobre la foto. Caduca tras 2 horas sin uso o al reiniciar. Puedes borrarlo con `>forget`.',
             '**📝 Reglas y notas**\nUn administrador puede guardar frases y respuestas para este servidor. Timmy compara los mensajes de chat con esas reglas localmente. Las reglas duran hasta que se quitan.',
@@ -1728,10 +1754,15 @@ function buildBot({ store, client, ai } = {}) {
     function messageFiles(message) {
         return Array.from(message?.attachments?.values() ?? []);
     }
-    async function botReplyReference(message) {
-        if (!message.reference?.messageId) return null;
+    async function localReference(message) {
+        if (!message?.reference?.messageId || message.reference.type === 1 ||
+            (message.reference.channelId && message.reference.channelId !== message.channel.id)) return null;
         const reference = await message.fetchReference?.().catch(() => null);
-        return reference && reference.author?.id === client.user?.id && reference.channelId === message.channel.id ? reference : null;
+        return reference?.channelId === message.channel.id ? reference : null;
+    }
+    async function botReplyReference(message) {
+        const reference = await localReference(message);
+        return reference?.author?.id === client.user?.id ? reference : null;
     }
     client.on('messageCreate', async message => {
         if (message.author.bot || message.webhookId || stopping || (message.guild && ownerControl.blocked(message.guild.id))) return;
@@ -1796,14 +1827,32 @@ function buildBot({ store, client, ai } = {}) {
                 if(selected)return await handleSelectedPrivacy(await makeContext(message),selected);
                 if(message.reference?.messageId&&await tryAdminReply(message,cfg))return;
             }
+            const ticket = message.guild && tickets.get(message.channel.id);
+            const verificationTicket = cfg?.verificationTickets[message.channel.id];
+            const mention = new RegExp(`<@!?${client.user?.id}>`, 'g');
+            const directlyMentioned = message.content.match(mention)||/^(?:(?:oye|hey|hola)\s+)?timmy(?:\s+max)?(?:\s|[,:!?¿¡]|$)/iu.test(message.content.trim());
+            const enabled = cfg ? cfg.ai : process.env.AI_DM_ENABLED !== 'false';
+            const quoted = enabled && !verificationTicket ? await localReference(message) : null;
+            const reference = quoted?.author?.id === client.user?.id ? quoted : null;
+            const replyToTimmy = Boolean(reference);
+            const chatText = message.content.replace(mention, '').trim()
+                .replace(/^(?:(?:oye|hey|hola)\s+)?timmy(?:\s+max)?\b[\s,:!¡?-]*/iu,'').trim();
+            const mediaRequest=mediaTools.request(message.content,client.user?.id,{addressRequired:Boolean(message.guild)});
+            let chatCtx;
+            if ((!mediaRequest || mediaRequest.action === 'background') && !ticket && !verificationTicket &&
+                (!message.guild || directlyMentioned || replyToTimmy)) {
+                chatCtx = await makeContext(message);
+                if (await images.route(chatCtx, aiKey(chatCtx), {
+                    text: chatText, attachments: messageFiles(message), reference: quoted, enabled, localBackground: Boolean(mediaRequest)
+                })) return;
+            }
             if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&!message.channel.isThread?.()&&!message.attachments?.size&&await loveVideo(message))return;
             if(message.guild&&!tickets.get(message.channel.id)&&!cfg.verificationTickets[message.channel.id]&&adminConversation.clean(message.content,client.user?.id,true)===null&&await bri.handle(message))return;
-            const mediaRequest=mediaTools.request(message.content,client.user?.id,{addressRequired:Boolean(message.guild)});
             if(mediaRequest){
                 if(cfg&&!cfg.ai)throw new UserError('La IA está desactivada. Usa /gif o /media directamente.');
                 if(!cfg&&process.env.AI_DM_ENABLED==='false')throw new UserError('La IA por DM está desactivada. Usa /gif o /media directamente.');
                 if(message.guild&&(tickets.get(message.channel.id)||cfg.verificationTickets[message.channel.id]||message.channel.isThread?.()))throw new UserError('Usa las herramientas multimedia en un canal normal.');
-                await mediaCenter.run(await makeContext(message),mediaRequest);return;
+                await mediaCenter.run(chatCtx || await makeContext(message),mediaRequest);return;
             }
             if (!message.attachments?.size) {
                 const addressed = message.guild ? adminConversation.clean(message.content,client.user?.id,true) : message.content;
@@ -1845,20 +1894,13 @@ function buildBot({ store, client, ai } = {}) {
                 const attachments = messageFiles(message);
                 if (!message.content.trim() && !attachments.length) return message.channel.send('Escribe tu consulta o adjunta una foto JPG, PNG o WebP.');
                 await message.channel.sendTyping().catch(() => {});
-                const reference = await botReplyReference(message);
-                await respondAI(await makeContext(message), message.content, { attachments, quotedReply: reference?.content }); return;
+                await respondAI(chatCtx, message.content, { attachments, quotedReply: reference?.content }); return;
             }
-            const ticket = tickets.get(message.channel.id);
             if(ticket?.competitive&&await competitiveTickets.evidence(message))return;
-            const mention = new RegExp(`<@!?${client.user.id}>`, 'g');
-            const directlyMentioned = message.content.match(mention)||/^(?:(?:oye|hey|hola)\s+)?timmy(?:\s+max)?(?:\s|[,:!?¿¡]|$)/iu.test(message.content.trim());
-            const verificationTicket = cfg.verificationTickets[message.channel.id];
             if (!ticket && !verificationTicket && !message.attachments?.size && musicLinkInChannel(message, music.sessions.get(message.guild.id))) {
                 await execute(await makeContext(message), 'play', [message.content.trim()]);
                 return;
             }
-            const reference = cfg.ai && !verificationTicket ? await botReplyReference(message) : null;
-            const replyToTimmy = Boolean(reference);
             if (!ticket && !verificationTicket && !directlyMentioned && cfg.levels.enabled) {
                 await rewards.award(message).catch(error => console.warn('[NIVELES]', error.code || error.message));
             }
@@ -1887,8 +1929,7 @@ function buildBot({ store, client, ai } = {}) {
                 if(!explicitRule&&await sensei.respond(message,emojis,{replyToTimmy,addressedToTimmy:Boolean(directlyMentioned)}))return;
             }
             if (directlyMentioned || replyToTimmy || cfg.ai && ticket?.guildId === message.guild.id && ticket.aiActive && (ticket.ownerId === message.author.id || ticket.category==='tsb-challenge'&&ticket.invitedAt&&ticket.targetId===message.author.id)) {
-                const text = message.content.replace(mention, '').trim()
-                    .replace(/^(?:(?:oye|hey|hola)\s+)?timmy(?:\s+max)?\b[\s,:!¡?-]*/iu,'').trim();
+                const text = chatText;
                 // Ticket evidence is for staff unless the sender addresses Timmy.
                 const attachments = directlyMentioned||replyToTimmy ? messageFiles(message) : [];
                 if (!text && !attachments.length) {
@@ -1899,7 +1940,7 @@ function buildBot({ store, client, ai } = {}) {
                     return message.channel.send('Escribe tu pregunta o adjunta una foto al mencionarme.');
                 }
                 await message.channel.sendTyping().catch(() => {});
-                const ctx = await makeContext(message);
+                const ctx = chatCtx || await makeContext(message);
                 if (!attachments.length && replyToTimmy && !directlyMentioned && await tryCommandHelp(ctx,text)) return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryBulkPrivacy(ctx,text,{botId:client.user?.id}))return;
                 if(!attachments.length&&(directlyMentioned||replyToTimmy)&&await tryEmojiFinder(ctx,text,{botId:client.user?.id}))return;
@@ -2273,6 +2314,7 @@ function buildBot({ store, client, ai } = {}) {
     async function shutdown() {
         if (stopping) return;
         stopping = true;
+        images.close();
         clearInterval(ownerRetry);
         serverTags.close();
         for (const timer of emptyVoiceTimers.values()) clearTimeout(timer);

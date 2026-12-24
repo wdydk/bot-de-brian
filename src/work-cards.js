@@ -23,9 +23,9 @@ function componentCard(title, description, sections, controls = [], style = 'gam
     return { flags: MessageFlags.IsComponentsV2, components: [{ type: 17, accent_color: palettes[style] ?? palettes.gaming, components }], allowedMentions: quiet };
 }
 // A deferred slash response and a regular message both return an editable Discord message.
-async function working(ctx, task) {
+async function working(ctx, task, status = 'Timmy is thinking...') {
     if (ctx.working) return task(ctx);
-    const message = await ctx.reply({ content: 'Timmy is thinking...', allowedMentions: quiet });
+    const message = await ctx.reply({ content: status, allowedMentions: quiet });
     const edit = ctx.isSlash ? payload => ctx.source.editReply(payload) : message?.edit?.bind(message);
     if (!edit) return task(ctx);
     const update = payload => {
