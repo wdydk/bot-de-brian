@@ -50,10 +50,10 @@ Timmy busca la mejor variante de reproducción sin marca de TikTok y conserva su
 | Comando | Función | Acceso |
 | --- | --- | --- |
 | `>emojis` | Colección de Timmy. El dueño de la aplicación importa el ZIP por DM con `>emojis importar` | Miembros |
-| `@timmy búscame mse` o `>ask búscame mse` | Busca retratos de anime gótico y emo en alta resolución y descarta los que tengan texto detectable. Usa **Siguiente** para ver más. | Miembros |
+| `@timmy búscame mse` o `>ask búscame mse` | Busca retratos de anime gótico y emo en alta resolución y descarta los que tengan texto detectable. Usa **Siguiente** o repite la búsqueda para ver otra selección. Timmy da prioridad a las imágenes que aún no viste. | Miembros |
 | `>ask [pregunta o instrucción] [foto adjunta]` | Pregunta, crea o edita. Prueba `>ask crea un avatar de un búho` o adjunta una foto con `>ask conviértela en un banner`. En `/ask`, selecciona `imagen`. Alias `ia`. | Miembros |
 | `>setup creador` | Abre por DM el selector privado de servidores para compartir GPT-6.3 Astra o volver a GPT-6.2 Sol. | Solo Brian |
-| `>forget` | Borra tu contexto de IA de este chat · Alias: `clearmem` | Miembros |
+| `>forget` o `>clearmem` | Borra tu contexto de IA de este chat y tu historial de imágenes MSE. | Miembros |
 | `>privacy` | Explica el uso de datos de IA y snipe | Miembros |
 
 ### Canales privados por chat
@@ -123,6 +123,19 @@ Cuando falte información, responde directamente a la última pregunta de Timmy 
 | `>unlock` | Restaura el permiso anterior | ManageChannels |
 | `>slowmode <0-21600>` | Configura el modo lento | ManageChannels |
 | `>say <texto>` | Publica un texto con el bot | ManageMessages |
+
+## Clips con música
+
+| Comando | Función | Acceso |
+| --- | --- | --- |
+| `/clips` o `>clips [filtro]` | Lista las canciones del servidor. Filtra por título o artista con `/clips cancion:Hilito` o `>clips Hilito`. | Miembros |
+| `Timmy, ponle Hilito-Romeo Santos` | Responde a una imagen o GIF de Discord, adjunta el archivo o usa tu último resultado de Timmy en el mismo canal durante 10 minutos. | Miembros |
+| `/clips accion:subir cancion:Hilito - Romeo Santos audio:[archivo]` | Sube un archivo y confirma que tienes permiso para usarlo en clips. | Dueño o Administrador |
+| `/clips accion:quitar cancion:Título - Artista` | Quita la canción de la biblioteca del servidor. | Dueño o Administrador |
+
+Responde a Timmy con `1:25` para elegir el inicio del fragmento o con `cancelar` para salir. Tienes 2 minutos. El MP4 dura hasta 30 segundos o hasta que termine la canción.
+
+Para subir o quitar canciones usa solo `/clips`. Timmy responde en privado. Admite MP3, WAV, OGG y FLAC de hasta 25 MiB y 30 minutos. No descarga canciones de Spotify.
 
 ## Música
 

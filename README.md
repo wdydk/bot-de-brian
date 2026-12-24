@@ -215,7 +215,9 @@ Con `GEMINI_API_KEY` y sin clave de OpenAI, o con `AI_PROVIDER=gemini`, Timmy us
 
 También funciona en `/ask` y por DM. Para editar un GIF de otro mensaje del canal, responde mencionando a Timmy. Si solo escribes `Timmy búscame`, responde a su pregunta con el tema y el formato. Usa **Anterior** y **Siguiente** para comparar los resultados durante cinco minutos. Solo quien hizo la búsqueda puede cambiar el archivo visible. El enlace a la fuente permite consultar los créditos y las condiciones de uso.
 
-**MSE** combina retratos e ilustraciones de Safebooru con etiquetas predefinidas y clasificación general. La selección varía con cada búsqueda. Timmy descarga originales JPEG o PNG de al menos 900 × 1200 píxeles y hasta 7 MiB. Filtra las etiquetas y usa reconocimiento de texto local (OCR) para descartar frases, portadas y diálogos. Puede pasar por alto firmas pequeñas o letras decorativas. Si no puede verificar una imagen, la omite. El filtro busca ilustraciones de estilo similar y las entrega sin modificar. Puedes usarlo sin adjuntar una captura.
+**MSE** combina retratos e ilustraciones de Safebooru con etiquetas predefinidas y clasificación general. Timmy descarga originales JPEG o PNG de al menos 900 × 1200 píxeles y hasta 7 MiB. Filtra las etiquetas y usa reconocimiento de texto local (OCR) para descartar frases, portadas y diálogos. Puede pasar por alto firmas pequeñas o letras decorativas. Si no puede verificar una imagen, la omite. El filtro busca ilustraciones de estilo similar y las entrega sin modificar. Puedes usarlo sin adjuntar una captura.
+
+Vuelve a pedir `@timmy búscame mse` para ver otra selección. Timmy alterna los estilos y da prioridad a imágenes nuevas. Cuenta también las que abriste con **Anterior** o **Siguiente**. Si agotas las opciones, vuelve a mostrar primero las que viste hace más tiempo. Por persona, recuerda en memoria hasta 60 imágenes vistas y 30 propuestas mediante sus enlaces. Ese historial se borra tras 30 minutos de inactividad o con `>forget`.
 
 Las demás búsquedas envían los términos a Tenor y GIPHY para GIFs o a las API de Wikipedia y Wikimedia Commons para fotos. Timmy filtra sus metadatos y ofrece enlaces si no encuentra archivos compatibles. Ninguna búsqueda requiere claves adicionales.
 
@@ -226,6 +228,23 @@ Para cambiar solo el color del pelo, Timmy pide a la IA que identifique el cabel
 Cada edición con IA usa una sola petición de imagen. Timmy usa GPT Image 2.6 Sunburst con calidad máxima en OpenAI o Nano Banana 3 a 2K en Gemini. **La calidad alta puede aumentar el coste y la espera.** Si has elegido un modelo de imagen, Timmy respeta esa elección. Para elegir otro solo para GIFs, define `OPENAI_GIF_MODEL` o `GEMINI_GIF_MODEL` para el proveedor activo. La cuenta necesita acceso al modelo elegido.
 
 Usa GIFs animados de hasta 12 MiB, 30 segundos y 300 fotogramas. El procesamiento limita la resolución y reduce el tamaño de salida para ajustarse a 7 MiB. Los archivos temporales se eliminan al acabar. Los GIFs publicados quedan en Discord.
+
+### Poner música a una imagen o un GIF
+
+1. Usa `/clips` para ver las canciones de tu servidor. Filtra por título o artista con `/clips cancion:Hilito` o `>clips Hilito`. Timmy usa los archivos que el equipo subió para clips. No descarga canciones de Spotify.
+2. Si la canción está en la lista, responde a una imagen o GIF de Discord con `Timmy, ponle Hilito-Romeo Santos`. También puedes adjuntar la imagen o el GIF a tu mensaje. Si acabas de buscar una imagen con MSE, basta con escribir la petición en el mismo canal. Timmy recuerda tu último resultado durante 10 minutos.
+3. Responde a la pregunta de Timmy con `1:25` para empezar en el minuto 1 y segundo 25 de la canción. Tienes 2 minutos para responder o escribir `cancelar`.
+
+Timmy entrega un MP4 de hasta 30 segundos. Si la canción acaba antes, el video termina con ella. Los GIFs se repiten durante el fragmento.
+
+**Administrar la biblioteca de clips**
+
+Solo el dueño del servidor o alguien con permiso de **Administrador** puede subir y quitar canciones. Usa el comando de barra `/clips`. Timmy responde en privado.
+
+- Para subir una canción, usa `/clips accion:subir cancion:Hilito - Romeo Santos audio:[archivo]`. Selecciona el archivo en Discord. Al subirlo confirmas que tienes permiso para usarlo en clips.
+- Para quitarla, usa `/clips accion:quitar cancion:Hilito - Romeo Santos`.
+
+Timmy admite MP3, WAV, OGG y FLAC de hasta 25 MiB y 30 minutos por archivo. Cada servidor puede guardar hasta 100 canciones. La biblioteca ocupa como máximo 1 GiB entre todos los servidores. Los archivos se guardan en la subcarpeta `clip-library` del directorio de datos de Timmy.
 
 ### Crear un sticker animado del servidor
 

@@ -215,6 +215,7 @@ class ImageRequests {
             const file = await formatImage(image, format);
             const sent = await output.reply({ files: [file] });
             remember(sent, fileList(sent), format);
+            if (this.ai.epochs?.get(key) === epoch) this.visuals?.onResult?.(ctx, sent);
         }, source ? 'Estoy editando la imagen…' : 'Estoy creando la imagen…');
         return true;
     }
