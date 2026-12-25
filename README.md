@@ -284,9 +284,12 @@ El modo empieza apagado. Solo la cuenta de Discord que Timmy reconoce como su cr
 
 1. En un canal de texto con **restricción de edad** en Discord y con la IA de imágenes habilitada, escribe `,imagenes18 on`. Solo puede estar activo en un canal a la vez.
 2. Adjunta una foto o responde a ella con una petición concreta, por ejemplo `@Timmy Max ajusta las proporciones del busto conservando la ropa y la postura`. Usa únicamente imágenes de adultos con su autorización. También funciona con `/ask` y al generar desde texto.
-3. Consulta `,imagenes18 estado` o escribe `,imagenes18 off` para apagarlo, incluso por DM. Se apaga al reiniciar, al eliminar el canal o al quitarle la restricción de edad. Los cambios de modo invalidan las peticiones pendientes de ese modo.
+3. Si la revisión admite la foto recortada de una persona adulta, Timmy muestra **Confirmo edad y permiso** y **Cancelar**. Tienes dos minutos para elegir. Confirma solo si sabes que la persona tiene al menos 18 años y te autoriza a editar y publicar la imagen en ese canal. El botón solo sirve para esa solicitud y solo puede usarlo el creador.
+4. Consulta `,imagenes18 estado` o escribe `,imagenes18 off` para apagarlo, incluso por DM. Se apaga al reiniciar, al eliminar el canal o al quitarle la restricción de edad. Los cambios de modo invalidan las peticiones pendientes de ese modo.
 
-Cada solicitud del modo +18 incluye una revisión adicional de la instrucción y las imágenes por el proveedor activo. **Puede generar cargos.** Se requiere que todas las personas sean claramente adultas, estén vestidas y la escena sea no explícita. Si la edad resulta incierta o la revisión falla, Timmy cancela la solicitud. La revisión automática puede equivocarse y no acredita ni la edad ni el consentimiento.
+Cada solicitud del modo +18 incluye una revisión adicional de la instrucción y las imágenes por el proveedor activo. **Puede generar cargos.** Mientras espera la confirmación, Timmy mantiene en memoria la imagen revisada para editar exactamente ese archivo. Si cancelas o se vence el plazo, descarta la solicitud sin llamar al editor.
+
+Las personas deben ser adultas y estar vestidas en una escena sin contenido explícito. La ausencia de un rostro por sí sola no impide la edición. Si la edad sigue siendo incierta, hay indicios de menores, el proveedor bloquea la petición o falla la revisión, Timmy detiene la solicitud sin ofrecer el botón. La revisión automática puede equivocarse y no acredita ni la edad ni el consentimiento.
 
 OpenAI utiliza la opción de moderación `low` solo para solicitudes aprobadas en este modo. Gemini conserva sus ajustes de seguridad. Ambos pueden rechazar la solicitud. Timmy respeta los bloqueos y excluye los resultados +18 de las referencias automáticas para futuras ediciones o clips. Los GIF, las búsquedas, los tickets, los mensajes privados y el modo de conversación `,filtros` quedan fuera de este ajuste.
 

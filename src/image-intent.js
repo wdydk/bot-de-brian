@@ -55,10 +55,15 @@ const consultation = /\b(?:dime|explica\w*|ensena\w*|recomienda\w*|ayuda\w*|desc
 const advice = /^(?:sin editar|sin modificar)\b|\b(?:tutorial|consejos?|instrucciones|sugerencias|ideas|informacion|en texto|a texto|en palabras|una lista)\b/;
 const visualEdit = /^(?:haz que |pon(?:lo|la)? (?:en |un |una |el |la |de )|quiero (?:verlo |verla ))/;
 
+// «Volumen» usually means audio. Recognize only a change to the named
+// body part, including the common spelling «alos» for «a los».
+const bustVolume = /\b(?:bulto|volumen) (?:al|del|alos|alas|(?:a|de|en) (?:el|los|las|mis?|sus?)) (?:busto|pechos?|senos|tetas)\b/;
+
 // Give common proportion edits a local, actionable answer even when the
 // mode is off. This is intent routing, never authorization for adult mode.
 function bustEdit(text) {
     const value = normalize(text);
+    if (bustVolume.test(value) && !nonEdit.test(value) && !consultation.test(value) && !advice.test(value)) return true;
     const target = /\b(?:busto|pechos?|senos|tetas)\b/.exec(value);
     if (!target) return false;
     const before = value.slice(0, target.index).trim();
@@ -87,7 +92,7 @@ function editCommand(value) {
 }
 
 function excluded(value) {
-    return !value || otherCommand.test(value) || conversation.test(value) || nonEdit.test(value) || consultation.test(value) || advice.test(value)
+    return !value || otherCommand.test(value.replace(bustVolume, '')) || conversation.test(value) || nonEdit.test(value) || consultation.test(value) || advice.test(value)
         || /^(?:crear|generar|editar|modificar|retocar|ampliar|recortar) (?:(?:un|una|esta|este|mi) )?(?:imagen(?:es)?|fotos?|avatar(?:es)?|banners?)$/.test(value);
 }
 

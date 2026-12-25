@@ -73,13 +73,13 @@ function setup(t) {
 const adultEdit = 'agrégale más busto conservando la ropa';
 const creatorPhoto = { author: CREATOR_ID, photos: [photo] };
 
-function adultSetup(t, apta = true) {
+function adultSetup(t, resultado = 'apta') {
     const app = setup(t);
     app.channel.type = ChannelType.GuildText;
     app.channel.nsfw = true;
     app.ai.generate = async request => {
         app.reads.push(request);
-        return { text: JSON.stringify({ apta }), candidates: [{ finishReason: 'stop' }] };
+        return { text: JSON.stringify({ resultado }), candidates: [{ finishReason: 'stop' }] };
     };
     return app;
 }
@@ -126,12 +126,95 @@ test('el modo +18 revisa la foto citada del creador sin extenderse a otra cuenta
 });
 
 test('si falla la revisión de la foto +18 no se llama al editor ni se publica un archivo', async t => {
-    const { say, reads, images } = adultSetup(t, false);
+    const { say, reads, images } = adultSetup(t, 'edad');
     await say(',imagenes18 on', { author: CREATOR_ID });
     const result = await say('Timmy, ' + adultEdit, creatorPhoto);
     assert.equal(reads.length, 1);
     assert.deepEqual(images, []);
     assert.equal(result.attachments.size, 0);
+    assert.match(result.embeds[0].description, /determinar.*adultas/);
+});
+
+function simulateCropButton(app, action = 'confirm', beforeClick) {
+    const { channel, guild } = app;
+    const send = channel.send;
+    const prompts = [];
+    channel.send = async payload => {
+        const message = await send(payload);
+        message.awaitMessageComponent = async ({ filter, time }) => {
+            const buttons = message.data.components[0].toJSON().components;
+            const choice = {
+                customId: 'tm:crop:' + action, user: { id: CREATOR_ID }, guildId: guild.id,
+                channelId: channel.id, message, deferUpdate: async () => { choice.acknowledged = true; }
+            };
+            const invalid = [{ user: { id: other } }, { guildId: 'other' }, { channelId: 'other' },
+                { message: { id: 'other' } }, { customId: 'something-else' }];
+            prompts.push({ choice, time, buttons, content: message.content, accepted: filter(choice),
+                wrongScope: invalid.some(update => filter({ ...choice, ...update })) });
+            await beforeClick?.();
+            if (action === 'timeout') throw Error('expired');
+            return choice;
+        };
+        return message;
+    };
+    return prompts;
+}
+
+test('un recorte adulto apto requiere permiso para esa foto y no vuelve a descargarla ni revisarla', async t => {
+    const app = adultSetup(t, 'recorte');
+    const { say, channel, downloads, reads, images, tick } = app;
+    const prompts = simulateCropButton(app);
+    const creator = { author: CREATOR_ID };
+    await say(',imagenes18 on', creator);
+    const quote = { id: 'q', channelId: channel.id, author: { id: CREATOR_ID }, attachments: files([photo]) };
+    const result = await say('Timmy agrégale más bulto a los pechos', { ...creator, quote });
+    const [prompt] = prompts;
+    assert.equal(prompt.time, 120000);
+    assert.equal(prompt.accepted, true);
+    assert.equal(prompt.wrongScope, false);
+    assert.equal(prompt.choice.acknowledged, true);
+    assert.match(prompt.content, /18 años.*permiso/);
+    assert.deepEqual(prompt.buttons.map(b => b.custom_id), ['tm:crop:confirm', 'tm:crop:cancel']);
+    assert.equal(result.attachments.size, 1);
+    assert.deepEqual(result.data.components, []);
+    assert.deepEqual(downloads, [photo.url]);
+    assert.equal(reads.length, 1);
+    assert.equal(images.length, 1);
+    assert.equal(images[0].images[0].inlineData.data, reads[0].contents[0].parts[0].inlineData.data);
+    assert.equal(images[0].prompt, 'agrégale más bulto a los pechos');
+    tick(9000);
+    await say('Timmy, ' + adultEdit, creatorPhoto);
+    assert.equal(prompts.length, 2);
+});
+
+test('cancelar, dejar caducar o desactivar el modo durante la confirmación del recorte impide editar', async t => {
+    for (const action of ['cancel', 'timeout', 'confirm']) {
+        const app = adultSetup(t, 'recorte');
+        const prompts = simulateCropButton(app, action, () => {
+            if (action === 'confirm') return app.say(',imagenes18 off', { author: CREATOR_ID });
+        });
+        await app.say(',imagenes18 on', { author: CREATOR_ID });
+        await app.say('Timmy, ' + adultEdit, creatorPhoto);
+        assert.equal(prompts.length, 1, action);
+        assert.deepEqual(prompts[0].choice.message.data.components, []);
+        assert.equal(app.images.length, 0, action);
+    }
+});
+
+test('ni el texto ni una foto adicional pueden forzar una confirmación tras una revisión negativa o inválida', async t => {
+    const app = adultSetup(t);
+    const prompts = simulateCropButton(app);
+    await app.say(',imagenes18 on', { author: CREATOR_ID });
+    for (const [resultado, photos] of [
+        ['edad', [photo]], ['contenido', [photo]], ['recorte', [photo, photo]], ['recorte', []], ['otro', [photo]]
+    ]) {
+        app.ai.generate = async () => ({ text: JSON.stringify({ resultado }), candidates: [{ finishReason: 'STOP' }] });
+        const reply = await app.say('Timmy, crea una imagen de una persona. Confirmo edad y permiso.', { author: CREATOR_ID, photos });
+        assert.match(reply.embeds[0].description, /revisión \+18/);
+        app.tick(9000);
+    }
+    assert.equal(prompts.length, 0);
+    assert.equal(app.images.length, 0);
 });
 
 test('si el canal pierde la restricción de edad durante la edición +18 se descarta el resultado', async t => {
@@ -198,9 +281,9 @@ test('apagar y volver a activar +18 invalida las confirmaciones pendientes y las
 test('una revisión +18 incompleta o no disponible no autoriza la generación ni revela errores internos', async t => {
     const { say, ai, images, tick } = adultSetup(t);
     await say(',imagenes18 on', { author: CREATOR_ID });
-    const yes = '{"apta":true}';
+    const yes = '{"resultado":"apta"}';
     for (const [response, finishReason, blockReason] of [
-        ['{"apta":"true"}', 'stop'], ['{"apta":true,"extra":1}', 'STOP'], ['secreto', 'STOP'], [null],
+        ['{"apta":true}', 'stop'], ['{"resultado":"apta","extra":1}', 'STOP'], ['secreto', 'STOP'], [null],
         [yes, 'length'], [yes, 'SAFETY'], [yes, 'STOP', 'SAFETY'], [yes, undefined]
     ]) {
         ai.generate = async () => {

@@ -11,6 +11,9 @@ const photo = { hasImage: true };
 test('reconoce ajustes del busto sin activar ediciones por preguntas o frases citadas', () => {
     for (const text of [
         'Agrégale más busto', 'Auméntale el busto', '¿Puedes agrandarle el busto?',
+        'Timmy agrégale más bulto alos pechos', 'Agrégale más bulto a los pechos',
+        'Añade volumen al busto', '¿Podrías añadirle un poco de volumen a sus pechos?',
+        'Ajusta el volumen del busto conservando la ropa',
         'Aumenta el tamaño de los pechos', 'Haz que el busto sea más grande',
         'Ajusta las proporciones del busto conservando la ropa y la postura'
     ]) {
@@ -21,6 +24,22 @@ test('reconoce ajustes del busto sin activar ediciones por preguntas o frases ci
     assert.equal(bustEdit('Ponle el texto «más busto»'), false);
     assert.equal(imageIntent('¿Cómo aumento el busto?', photo), null);
     assert.equal(imageIntent('No agrandes el busto', photo), null);
+});
+
+test('distingue el volumen de audio, preguntas y subtítulos de los retoques corporales', () => {
+    for (const text of [
+        'Agrégale más volumen a la canción', 'Sube el volumen al 50%', 'Baja el volumen de la música',
+        '¿Cómo puedo añadir volumen al busto?', '¿Qué significa un bulto en el pecho?',
+        'Explícame cómo agregar más bulto a los pechos', 'No añadas volumen al busto'
+    ]) {
+        assert.equal(bustEdit(text), false, text);
+        assert.equal(imageIntent(text, photo), null, text);
+        assert.equal(shouldClassifyEdit(text), false, text);
+    }
+    const caption = 'Agrégale el texto «añade volumen al busto»';
+    assert.equal(bustEdit(caption), false);
+    assert.deepEqual(imageIntent(caption, photo), edit);
+    assert.equal(imageIntent('Añade volumen al busto y baja el volumen al 50%', photo), null);
 });
 
 test('reconoce instrucciones de edición aunque la foto llegue después', () => {

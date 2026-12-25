@@ -205,16 +205,20 @@ class Assistant {
             this.active--;
         }
     }
-    async makeImage(key, user, prompt, files, format, checkSession) {
+    async makeImage(key, user, prompt, files, format, adult) {
         return this.imageJob(key, user, prompt, async instruction => {
-            checkSession?.();
+            adult?.checkSession();
             const images = await readImageParts(files, { allowProfile: true });
-            if (checkSession) {
-                checkSession();
-                await reviewAdultImage(this, instruction, images);
-                checkSession();
+            if (adult) {
+                adult.checkSession();
+                const result = await reviewAdultImage(this, instruction, images);
+                adult.checkSession();
+                if (result === 'recorte') {
+                    if (await adult.confirmCrop() !== true) return null;
+                    adult.checkSession();
+                }
             }
-            return this.generateImage({ prompt: instruction, images, format, adultMode: Boolean(checkSession) });
+            return this.generateImage({ prompt: instruction, images, format, adultMode: Boolean(adult) });
         });
     }
     async editGifSheet(key, user, text, { bytes, cols, rows, count, width, height, hairMask }) {

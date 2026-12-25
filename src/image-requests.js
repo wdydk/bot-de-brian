@@ -3,6 +3,7 @@
 const { UserError } = require('./core');
 const { profileImageURL, isGifAttachment } = require('./attachments');
 const { imageIntent, shouldClassifyEdit, bustEdit } = require('./image-intent');
+const { confirmCrop } = require('./creator-images');
 const { formatImage } = require('./media-center');
 const { working } = require('./work-cards');
 
@@ -227,7 +228,9 @@ class ImageRequests {
             }
         } : null;
         await working(ctx, async output => {
-            const image = await this.ai.makeImage(key, ctx.user.id, prompt, source?.files || [], format, checkSession);
+            const adult = session ? { checkSession, confirmCrop: () => confirmCrop(output, checkSession) } : null;
+            const image = await this.ai.makeImage(key, ctx.user.id, prompt, source?.files || [], format, adult);
+            if (image === null) return;
             const file = await formatImage(image, format);
             checkSession?.();
             const sent = await output.reply({ files: [file] });
