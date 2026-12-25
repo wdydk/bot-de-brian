@@ -2,6 +2,7 @@
 const { GoogleGenAI } = require('@google/genai');
 const { createOpenAIGenerate } = require('./openai-provider');
 const { createImageProvider } = require('./image-provider');
+const { reviewAdultImage } = require('./creator-images');
 const { ASTRA_MODEL, SOL_MODEL, replyModel, conversationReasoning } = require('./ai-generation');
 const { UserError, ExpiringCache } = require('./core');
 const { toneGuide, stripMarker } = require('./emojis');
@@ -204,10 +205,16 @@ class Assistant {
             this.active--;
         }
     }
-    async makeImage(key, user, prompt, files, format) {
+    async makeImage(key, user, prompt, files, format, checkSession) {
         return this.imageJob(key, user, prompt, async instruction => {
+            checkSession?.();
             const images = await readImageParts(files, { allowProfile: true });
-            return this.generateImage({ prompt: instruction, images, format });
+            if (checkSession) {
+                checkSession();
+                await reviewAdultImage(this, instruction, images);
+                checkSession();
+            }
+            return this.generateImage({ prompt: instruction, images, format, adultMode: Boolean(checkSession) });
         });
     }
     async editGifSheet(key, user, text, { bytes, cols, rows, count, width, height, hairMask }) {

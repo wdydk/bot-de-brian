@@ -2,7 +2,7 @@
 const { MAX_CONFIGURED_TIMEOUT_MINUTES } = require('./moderation-records');
 const { UserError, integer } = require('./core');
 // These routes are handled outside the regular prefix command map.
-const specialNames = ['profile','phase','tsb','filtros','bri','kill','ticketextra','design'];
+const specialNames = ['profile','phase','tsb','filtros','imagenes18','bri','kill','ticketextra','design'];
 function reservedCustomNames(definitions = []) {
     return new Set(['__proto__','constructor','prototype', ...specialNames,
         ...definitions.flatMap(d => [d.name, ...(d.aliases || [])])]);

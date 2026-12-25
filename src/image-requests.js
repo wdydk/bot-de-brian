@@ -2,7 +2,7 @@
 
 const { UserError } = require('./core');
 const { profileImageURL, isGifAttachment } = require('./attachments');
-const { imageIntent, shouldClassifyEdit } = require('./image-intent');
+const { imageIntent, shouldClassifyEdit, bustEdit } = require('./image-intent');
 const { formatImage } = require('./media-center');
 const { working } = require('./work-cards');
 
@@ -78,10 +78,11 @@ async function profileImage(client, ctx, { profile, userId }) {
 // Keys include guild, channel and requester. Only retain short-lived Discord
 // file references, never a Message, image bytes, OCR text or a conversation.
 class ImageRequests {
-    constructor(client, ai, visuals) {
+    constructor(client, ai, visuals, creatorImages) {
         this.client = client;
         this.ai = ai;
         this.visuals = visuals;
+        this.creatorImages = creatorImages;
         this.chats = new Map();
     }
 
@@ -136,6 +137,11 @@ class ImageRequests {
         const upload = waiting && !pending.source && (attachments.length || link.source) && !link.prompt &&
             (replyId ? answersQuestion : !ctx.guild);
         const resume = answer === 'apply' || upload;
+        const session = this.creatorImages.current(ctx);
+        if (resume && pending.session !== session) {
+            this.update(key, photos);
+            throw new UserError('Cambió el modo de imágenes. Vuelve a enviar la solicitud con la foto.');
+        }
         // A new upload takes precedence. A missing, forwarded or unrelated
         // reply must never pick up the latest photo from memory.
         const linked = photos.find(item => item.id === reference?.id && item.expires > Date.now());
@@ -162,7 +168,7 @@ class ImageRequests {
                 const question = await ctx.reply('¿Quieres que aplique ese cambio a la foto? Responde a este mensaje con «hazlo» o «cancelar» en los próximos 2 minutos.');
                 if (question?.id && this.ai.epochs?.get(key) === epoch) {
                     const expires = Math.min(source.expires ?? Infinity, Date.now() + TWO_MINUTES);
-                    this.update(key, photos, { id: question.id, prompt: link.prompt, expires,
+                    this.update(key, photos, { id: question.id, prompt: link.prompt, expires, session,
                         intent: { action: 'edit', format: choice.format },
                         source: { files: fileRefs(source.files), format: source.format } });
                 }
@@ -179,19 +185,24 @@ class ImageRequests {
         if (process.env.AI_IMAGES_ENABLED === 'false') throw new UserError('La creación y edición de imágenes está desactivada.');
         if (!this.ai.generateImage) throw new UserError('El administrador puede activar las imágenes configurando OpenAI o Gemini.');
         const prompt = resume ? pending.prompt : link.prompt;
+        if (!session && bustEdit(prompt)) {
+            throw new UserError('Ese retoque requiere el modo de imágenes +18 del creador en un canal con restricción de edad.');
+        }
         if (intent.action === 'generate') source = null;
         else if (intent.profile) {
             source = await profileImage(this.client, ctx, intent);
             if (this.ai.epochs?.get(key) !== epoch) throw new UserError('Se borró el contexto. No se inició la edición.');
             source.files.push(...attachments);
-        } else if (!source && !replyId && !photos[0]?.requireReply && photos[0]?.expires > Date.now()) {
+        } else if (!session && !source && !replyId && !photos[0]?.requireReply && photos[0]?.expires > Date.now()) {
             source = photos[0];
         }
 
         if (intent.action === 'edit' && !source) {
-            const question = await ctx.reply('Responde a este mensaje con una foto JPG, PNG o WebP o un GIF animado en los próximos 2 minutos y le aplico el cambio. También puedes responder al resultado de `>avatar` o `>banner` con tu instrucción.');
+            const question = await ctx.reply(session
+                ? 'Responde en los próximos 2 minutos con una imagen JPG, PNG o WebP de adultos con ropa que tengas permiso para editar.'
+                : 'Responde a este mensaje con una foto JPG, PNG o WebP o un GIF animado en los próximos 2 minutos y le aplico el cambio. También puedes responder al resultado de `>avatar` o `>banner` con tu instrucción.');
             if (question?.id && this.ai.epochs?.get(key) === epoch) {
-                this.update(key, photos, { id: question.id, prompt, intent, expires: Date.now() + TWO_MINUTES });
+                this.update(key, photos, { id: question.id, prompt, intent, session, expires: Date.now() + TWO_MINUTES });
             }
             return true;
         }
@@ -210,13 +221,20 @@ class ImageRequests {
             return this.visuals.edit(ctx, key, source.files[0], prompt, { ai: true, format });
         }
         const remember = this.remember(key);
+        const checkSession = session ? () => {
+            if (this.creatorImages.current(ctx) !== session || this.ai.epochs?.get(key) !== epoch) {
+                throw new UserError('Se canceló la solicitud +18 porque cambió el acceso o se borró el contexto.');
+            }
+        } : null;
         await working(ctx, async output => {
-            const image = await this.ai.makeImage(key, ctx.user.id, prompt, source?.files || [], format);
+            const image = await this.ai.makeImage(key, ctx.user.id, prompt, source?.files || [], format, checkSession);
             const file = await formatImage(image, format);
+            checkSession?.();
             const sent = await output.reply({ files: [file] });
+            if (session) return;
             remember(sent, fileList(sent), format);
             if (this.ai.epochs?.get(key) === epoch) this.visuals?.onResult?.(ctx, sent);
-        }, source ? 'Estoy editando la imagen…' : 'Estoy creando la imagen…');
+        }, session ? 'Estoy revisando la solicitud +18…' : source ? 'Estoy editando la imagen…' : 'Estoy creando la imagen…');
         return true;
     }
 }

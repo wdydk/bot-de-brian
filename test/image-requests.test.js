@@ -5,8 +5,9 @@ const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { PermissionsBitField } = require('discord.js');
+const { ChannelType, PermissionsBitField } = require('discord.js');
 const { Store } = require('../src/core');
+const { CREATOR_ID } = require('../src/sensei');
 const { readImageParts } = require('../src/attachments');
 const { Assistant } = require('../src/ai');
 const { buildBot } = require('../index');
@@ -68,6 +69,151 @@ function setup(t) {
     }
     return { say, images, reads, downloads, channel, guild, client, ai, cfg: store.guild(guild.id), tick: ms => { now += ms; } };
 }
+
+const adultEdit = 'agrégale más busto conservando la ropa';
+const creatorPhoto = { author: CREATOR_ID, photos: [photo] };
+
+function adultSetup(t, apta = true) {
+    const app = setup(t);
+    app.channel.type = ChannelType.GuildText;
+    app.channel.nsfw = true;
+    app.ai.generate = async request => {
+        app.reads.push(request);
+        return { text: JSON.stringify({ apta }), candidates: [{ finishReason: 'stop' }] };
+    };
+    return app;
+}
+
+test('imágenes +18 empieza apagado y solo el creador puede activarlo en un canal con restricción de edad', async t => {
+    const { say, channel, downloads, images, reads, tick } = adultSetup(t);
+    const creator = { author: CREATOR_ID };
+    assert.match((await say('Timmy, ' + adultEdit, creatorPhoto)).content, /\+18/);
+    assert.match((await say(',imagenes18 on')).content, /creador/i);
+    assert.match((await say(',imagenes18 on', { ...creator, dm: true })).content, /canal.*\+18/i);
+    channel.nsfw = false;
+    assert.match((await say(',imagenes18 on', creator)).content, /canal.*\+18/i);
+    channel.nsfw = true;
+    tick(9000);
+    assert.match((await say(',imagenes18 on', creator)).content, /\bactivado\b/i);
+    assert.match((await say(',imagenes18 off')).content, /creador/i);
+    assert.match((await say(',imagenes18 estado', creator)).content, /\bactivado\b/i);
+    await say(',imagenes18 off', creator);
+    assert.match((await say('Timmy, ' + adultEdit, creatorPhoto)).content, /\+18/);
+    assert.deepEqual([downloads, reads, images], [[], [], []]);
+});
+
+test('el modo +18 revisa la foto citada del creador sin extenderse a otra cuenta o canal', async t => {
+    const { say, channel, downloads, reads, images, tick } = adultSetup(t);
+    await say(',imagenes18 on', { author: CREATOR_ID });
+    const quote = { id: 'q', channelId: channel.id, author: { id: CREATOR_ID }, attachments: files([photo]) };
+    assert.match((await say('Timmy, ' + adultEdit, { photos: [photo] })).content, /\+18/);
+    const result = await say('<@' + bot + '> ' + adultEdit, { author: CREATOR_ID, quote });
+    assert.equal(result.data.files[0].name, 'timmy-imagen.png');
+    assert.deepEqual(downloads, [photo.url]);
+    assert.equal(reads.length, 1);
+    assert.ok(JSON.stringify(reads[0].contents).includes(bytes.toString('base64')));
+    assert.equal(images[0].adultMode, true);
+    assert.equal(images[0].prompt, adultEdit);
+
+    tick(9000);
+    await say('Timmy, ponle una gorra', { photos: [photo] });
+    channel.id = '410000000000000006';
+    assert.match((await say('Timmy, ' + adultEdit, creatorPhoto)).content, /\+18/);
+    await say('Timmy, ponle una gorra', creatorPhoto);
+    assert.equal(reads.length, 1);
+    assert.equal(images.length, 3);
+    assert.ok(images.slice(1).every(req => !req.adultMode));
+});
+
+test('si falla la revisión de la foto +18 no se llama al editor ni se publica un archivo', async t => {
+    const { say, reads, images } = adultSetup(t, false);
+    await say(',imagenes18 on', { author: CREATOR_ID });
+    const result = await say('Timmy, ' + adultEdit, creatorPhoto);
+    assert.equal(reads.length, 1);
+    assert.deepEqual(images, []);
+    assert.equal(result.attachments.size, 0);
+});
+
+test('si el canal pierde la restricción de edad durante la edición +18 se descarta el resultado', async t => {
+    const { say, channel, ai, images } = adultSetup(t);
+    await say(',imagenes18 on', { author: CREATOR_ID });
+    const render = ai.generateImage;
+    ai.generateImage = async request => {
+        channel.nsfw = false;
+        return render(request);
+    };
+    const result = await say('Timmy, ' + adultEdit, creatorPhoto);
+    assert.equal(images[0].adultMode, true);
+    assert.equal(result.attachments.size, 0);
+});
+
+test('el modo +18 comprueba los permisos actuales y no se reactiva al restaurarlos', async t => {
+    const { say, channel, guild, client, ai, cfg } = adultSetup(t);
+    const creator = { author: CREATOR_ID };
+    const cache = new Map([[channel.id, channel]]);
+    guild.channels = { cache };
+    cfg.ai = false;
+    assert.match((await say(',imagenes18 on', creator)).content, /IA/);
+    cfg.ai = true;
+    await say(',imagenes18 on', creator);
+    const render = ai.generateImage;
+    ai.generateImage = async request => {
+        cache.set(channel.id, { ...channel, permissionsFor: () => new PermissionsBitField() });
+        return render(request);
+    };
+    const result = await say('Timmy, ' + adultEdit, creatorPhoto);
+    assert.equal(result.attachments.size, 0);
+    assert.match(result.embeds[0].description, /canceló/);
+    cache.set(channel.id, channel);
+    assert.match((await say(',imagenes18 estado', creator)).content, /desactivado/);
+    await say(',imagenes18 on', creator);
+    client.emit('channelUpdate', channel, { ...channel, nsfw: false });
+    client.emit('channelUpdate', { ...channel, nsfw: false }, channel);
+    assert.match((await say(',imagenes18 estado', creator)).content, /desactivado/);
+});
+
+test('apagar y volver a activar +18 invalida las confirmaciones pendientes y las revisiones en curso', async t => {
+    const { say, ai, downloads, images, reads } = adultSetup(t);
+    const creator = { author: CREATOR_ID };
+    await say(',imagenes18 on', creator);
+    const question = await say('Timmy, ' + adultEdit, creator);
+    const restart = async () => {
+        await say(',imagenes18 off', creator);
+        await say(',imagenes18 on', creator);
+    };
+    await restart();
+    const answer = await say('', { ...creatorPhoto, quote: question });
+    assert.match(answer.content, /Cambió el modo/);
+    assert.equal(downloads.length, 0);
+    const review = ai.generate;
+    ai.generate = async input => {
+        await restart();
+        return review(input);
+    };
+    await say(',ask auméntale el busto', creatorPhoto);
+    assert.equal(reads.length, 1);
+    assert.deepEqual(images, []);
+});
+
+test('una revisión +18 incompleta o no disponible no autoriza la generación ni revela errores internos', async t => {
+    const { say, ai, images, tick } = adultSetup(t);
+    await say(',imagenes18 on', { author: CREATOR_ID });
+    const yes = '{"apta":true}';
+    for (const [response, finishReason, blockReason] of [
+        ['{"apta":"true"}', 'stop'], ['{"apta":true,"extra":1}', 'STOP'], ['secreto', 'STOP'], [null],
+        [yes, 'length'], [yes, 'SAFETY'], [yes, 'STOP', 'SAFETY'], [yes, undefined]
+    ]) {
+        ai.generate = async () => {
+            if (!response) throw Error('secreto');
+            return { text: response, candidates: [{ finishReason }], promptFeedback: { blockReason } };
+        };
+        const result = await say('Timmy, edita esta imagen', creatorPhoto);
+        assert.match(result.embeds[0].description, /revisión \+18/);
+        assert.doesNotMatch(result.embeds[0].description, /secreto/);
+        tick(9000);
+    }
+    assert.equal(images.length, 0);
+});
 
 test('al responder al avatar o banner de Timmy se envía la imagen del perfil y se recibe el PNG editado', async t => {
     const { say, images, reads, downloads, tick } = setup(t);

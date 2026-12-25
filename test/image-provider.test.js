@@ -96,6 +96,46 @@ test('el proveedor nunca devuelve texto, enlaces ni errores internos en lugar de
 
 const sheet = { prompt: 'Devuelve solo la máscara.', images: [image], gifSheet: { width: 2048, height: 2048 } };
 
+test('OpenAI aplica la opción de moderación solo al trabajo +18 revisado, nunca al GIF ni a la imagen siguiente', async () => {
+    const requests = [];
+    const render = openai(async (_, { body }) => {
+        requests.push(typeof body === 'string' ? JSON.parse(body) : Object.fromEntries(body));
+        return Response.json({ data: [{ b64_json: png }] });
+    });
+    const request = { prompt: 'Ajusta la silueta del vestido', adultMode: true };
+    await render({ ...request, images: [image] });
+    await render(request);
+    await render({ ...sheet, adultMode: true });
+    await render({ prompt: 'modo +18', images: [image] });
+    await render({ prompt: 'Una flor', adultMode: 'true' });
+    assert.deepEqual(requests.map(r => r.moderation), ['low', 'low', undefined, undefined, undefined]);
+    for (const { prompt } of requests.slice(0, 2)) {
+        assert.match(prompt, /adultos.*con ropa/);
+        assert.ok(prompt.endsWith(request.prompt));
+    }
+    assert.equal(requests[2].prompt, sheet.prompt);
+    assert.doesNotMatch(requests[3].prompt, /Solo adultos/);
+});
+
+test('el modo +18 respeta un bloqueo de cada proveedor sin reintentos ni cambio de proveedor', async () => {
+    const blocked = openai(async () => {
+        calls++;
+        return Response.json({ error: { code: 'content_policy_violation' } }, { status: 400 });
+    });
+    let calls = 0, geminiRequest;
+    const other = gemini(async input => {
+        calls++;
+        geminiRequest = input;
+        return { promptFeedback: { blockReason: 'SAFETY' } };
+    });
+    for (const render of [blocked, other]) {
+        await assert.rejects(render({ prompt: 'Cambio', images: [image], adultMode: true }), /proveedor bloqueó/);
+    }
+    assert.equal(calls, 2);
+    assert.equal(geminiRequest.config.safetySettings, undefined);
+    assert.match(geminiRequest.contents[0].parts.at(-1).text, /adultos.*con ropa/);
+});
+
 test('las hojas de GIF se editan una sola vez con Sunburst a máxima calidad y tamaño exacto', async t => {
     t.mock.property(process, 'env', { ...process.env, OPENAI_GIF_MODEL: '', OPENAI_IMAGE_MODEL: '' });
     const requests = [];
