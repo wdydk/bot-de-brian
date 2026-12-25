@@ -278,6 +278,18 @@ El editor utiliza la clave del proveedor de IA activo. OpenAI usa `gpt-image-2.6
 
 Las órdenes claras van directamente al editor. Para interpretar una petición indirecta con foto, Timmy puede hacer una consulta adicional al modelo de texto con la instrucción actual, sin fotos ni historial. El modelo de imágenes recibe la instrucción y las fotos de referencia, sin historial de chat. Timmy puede reutilizar hasta tres referencias temporales de Discord del mismo usuario y canal durante 10 minutos. Las peticiones pendientes de una foto o confirmación caducan en 2 minutos. `>forget` borra ese contexto. Los archivos publicados siguen en Discord.
 
+#### Modo +18 del creador para imágenes fijas
+
+El modo empieza apagado. Solo la cuenta de Discord que Timmy reconoce como su creador puede activarlo y usarlo. Los resultados se publican en el canal, donde pueden verlos los demás miembros con acceso.
+
+1. En un canal de texto con **restricción de edad** en Discord y con la IA de imágenes habilitada, escribe `,imagenes18 on`. Solo puede estar activo en un canal a la vez.
+2. Adjunta una foto o responde a ella con una petición concreta, por ejemplo `@Timmy Max ajusta las proporciones del busto conservando la ropa y la postura`. Usa únicamente imágenes de adultos con su autorización. También funciona con `/ask` y al generar desde texto.
+3. Consulta `,imagenes18 estado` o escribe `,imagenes18 off` para apagarlo, incluso por DM. Se apaga al reiniciar, al eliminar el canal o al quitarle la restricción de edad. Los cambios de modo invalidan las peticiones pendientes de ese modo.
+
+Cada solicitud del modo +18 incluye una revisión adicional de la instrucción y las imágenes por el proveedor activo. **Puede generar cargos.** Se requiere que todas las personas sean claramente adultas, estén vestidas y la escena sea no explícita. Si la edad resulta incierta o la revisión falla, Timmy cancela la solicitud. La revisión automática puede equivocarse y no acredita ni la edad ni el consentimiento.
+
+OpenAI utiliza la opción de moderación `low` solo para solicitudes aprobadas en este modo. Gemini conserva sus ajustes de seguridad. Ambos pueden rechazar la solicitud. Timmy respeta los bloqueos y excluye los resultados +18 de las referencias automáticas para futuras ediciones o clips. Los GIF, las búsquedas, los tickets, los mensajes privados y el modo de conversación `,filtros` quedan fuera de este ajuste.
+
 ### Consultas y privacidad
 
 - Consulta con `>ask pregunta`, `/ask` o una mención directa al bot.

@@ -55,13 +55,26 @@ const consultation = /\b(?:dime|explica\w*|ensena\w*|recomienda\w*|ayuda\w*|desc
 const advice = /^(?:sin editar|sin modificar)\b|\b(?:tutorial|consejos?|instrucciones|sugerencias|ideas|informacion|en texto|a texto|en palabras|una lista)\b/;
 const visualEdit = /^(?:haz que |pon(?:lo|la)? (?:en |un |una |el |la |de )|quiero (?:verlo |verla ))/;
 
+// Give common proportion edits a local, actionable answer even when the
+// mode is off. This is intent routing, never authorization for adult mode.
+function bustEdit(text) {
+    const value = normalize(text);
+    const target = /\b(?:busto|pechos?|senos|tetas)\b/.exec(value);
+    if (!target) return false;
+    const before = value.slice(0, target.index).trim();
+    const after = value.slice(target.index + target[0].length).trim();
+    return /\b(?:mas|menos)(?: de)?$/.test(before) ||
+        /^(?:sea |sean |se vea |se vean )?(?:un poco )?mas (?:grandes?|pequen[oa]s?|voluminos[oa]s?)\b/.test(after) ||
+        /\b(?:aumenta|agranda|amplia|reduce|disminuye|ajusta)r?(?:le|me)?(?: un poco)?(?: (?:el tamano|las proporciones) del?)?(?: el| los| las| su| sus| mi| mis)?$/.test(before);
+}
+
 function retouch(command) {
     if (framing.test(command)) return true;
     // Generic verbs like «amplía» need a visual object or a direct pronoun.
     const verb = command.split(' ', 1)[0];
     const base = verb.replace(/(?:lo|la|le|me)$/, '');
     return (adjust.test(base) || otherAdjustments.has(base))
-        && (composition.test(command) || lighting.test(command) || /l[oa]$/.test(verb));
+        && (composition.test(command) || lighting.test(command) || bustEdit(command) || /l[oa]$/.test(verb));
 }
 
 function editCommand(value) {
@@ -128,4 +141,4 @@ function imageIntent(text, { hasImage = false } = {}) {
     return { action: 'edit', format, ...source };
 }
 
-module.exports = { imageIntent, shouldClassifyEdit };
+module.exports = { imageIntent, shouldClassifyEdit, bustEdit };

@@ -88,7 +88,10 @@ function catalog({definitions,slashDefinitions,ctx,cfg,ticket,canShow,canConfigu
         return {...d, usage:usage+(owner ? ' ; >serverpro backup export ID ; >serverpro backup preview ID ; >serverpro backup restore ID CONFIRMAR ; >serverpro analytics on|off' : '')};
     });
     const add = (name, usage, description) => entries.push({name, usage, description});
-    if (ctx.user.id === CREATOR_ID) add('filtros','>filtros on|off','Preferencia de conversación del creador');
+    if (ctx.user.id === CREATOR_ID) {
+        add('filtros','>filtros on|off','Preferencia de conversación del creador');
+        add('imagenes18','>imagenes18 on|off|estado','Imágenes de adultos con ropa, solo para el creador en un canal +18');
+    }
     const allowedTsb = new Set();
     if (ctx.guild && !thread) {
         const referee = cfg?.tsb?.refereeRole && cfg.tsb.refereeRole !== ctx.guild.id && ctx.member?.roles?.cache?.has(cfg.tsb.refereeRole);

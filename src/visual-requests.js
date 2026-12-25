@@ -8,6 +8,7 @@ const { ReferenceSearch } = require('./reference-search');
 const { validGifPage, validGifURL } = require('./reference-gifs');
 const { readWeb } = require('./reference-web');
 const { searchIntent, gifIntent, hairTint } = require('./visual-intent');
+const { bustEdit } = require('./image-intent');
 const { editGif } = require('./gif-frames');
 
 function sharedGif(text, channelId) {
@@ -111,6 +112,7 @@ class VisualRequests {
     }
 
     async edit(ctx, key, source, prompt, options) {
+        if (options.ai && bustEdit(prompt)) throw new UserError('El modo +18 solo admite imágenes fijas, sin GIF.');
         if (options.ai && (process.env.AI_IMAGES_ENABLED === 'false' || !this.ai.generateImage || !this.ai.editGifSheet)) {
             throw new UserError('La edición de imágenes con IA no está disponible. Puedes pedirme reversa, velocidad o texto.');
         }

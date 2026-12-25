@@ -63,6 +63,7 @@ const { MusicSelectionError, parseVoiceInput, supportsSpotifyPlayback, musicLink
 const { musicContextKey, spotifyQuery, musicIntent } = require('./src/music-context');
 const { Assistant, casualModeRequest } = require('./src/ai');
 const { ImageRequests } = require('./src/image-requests');
+const { CreatorImages } = require('./src/creator-images');
 const { VisualRequests } = require('./src/visual-requests');
 const { ClipRequests, clipIntent, zeroId: clipZeroId, expired: clipExpired } = require('./src/clip-requests');
 const { searchIntent } = require('./src/visual-intent');
@@ -104,7 +105,8 @@ function buildBot({ store, client, ai } = {}) {
     const clips = new ClipRequests(store.directory);
     const visuals = new VisualRequests(ai);
     visuals.onResult = visuals.search.onResult = (ctx, message) => clips.remember(ctx, message);
-    const images = new ImageRequests(client, ai, visuals);
+    const creatorImages = new CreatorImages(store, ai);
+    const images = new ImageRequests(client, ai, visuals, creatorImages);
     const emojis = new EmojiPack(client);
     const sensei=createSensei();
     const loveVideo=createLoveVideo();
@@ -1848,6 +1850,7 @@ function buildBot({ store, client, ai } = {}) {
                     if(target.user.bot||!ctx.channel.permissionsFor?.(target)?.has(P.ViewChannel))throw new UserError('Elige un miembro humano con acceso a este canal.');
                     return ctx.reply(socialCenter.instant(ctx.guild.id,ctx.user.id,target.id,'kill'));
                 }
+                if (name === 'imagenes18') return await ctx.reply(creatorImages.configure(ctx, args));
                 if (name === 'filtros') {
                     if (args.length !== 1 || !['on','off'].includes(args[0].toLowerCase())) throw new UserError('Usa >filtros on u off.');
                     return await ctx.reply(ai.setCreatorCasual(ctx.user.id,args[0].toLowerCase()==='off'));
@@ -2235,6 +2238,7 @@ function buildBot({ store, client, ai } = {}) {
         }catch(e){console.warn('[OWNER JOIN]',e.code||e.name);}
     });
     client.on('guildDelete',guild=>{
+        creatorImages.revokeGuild(guild.id);
         serverTags.forget(guild.id);
         music.guildDeleted(guild.id);
         voiceEvent(() => voiceAi.onGuildDelete(guild));
@@ -2289,7 +2293,11 @@ function buildBot({ store, client, ai } = {}) {
         if (!old.guild || !old.author || old.author.bot || !old.content || old.content === next.content || !store.guild(old.guild.id).snipe) return;
         edits.set(old.channel.id, { author: old.author.username, text: `**Antes:**\n${cut(old.content, 1700)}\n\n**Después:**\n${cut(next.content, 1700)}` });
     });
+    client.on('channelUpdate', (_, channel) => {
+        if (channel.nsfw !== true || channel.type !== ChannelType.GuildText) creatorImages.revokeChannel(channel.id);
+    });
     client.on('channelDelete', channel => {
+        creatorImages.revokeChannel(channel.id);
         snipes.delete(channel.id); edits.delete(channel.id);
         if (channel.guild) {
             if (store.guild(channel.guild.id).verificationTickets[channel.id]) verification.record(channel.guild, channel.id, null);

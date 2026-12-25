@@ -1,12 +1,27 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { imageIntent, shouldClassifyEdit } = require('../src/image-intent');
+const { imageIntent, shouldClassifyEdit, bustEdit } = require('../src/image-intent');
 
 const userId = '210000000000000001';
 const edit = { action: 'edit', format: 'image' };
 const generate = { action: 'generate', format: 'image' };
 const photo = { hasImage: true };
+
+test('reconoce ajustes del busto sin activar ediciones por preguntas o frases citadas', () => {
+    for (const text of [
+        'Agrégale más busto', 'Auméntale el busto', '¿Puedes agrandarle el busto?',
+        'Aumenta el tamaño de los pechos', 'Haz que el busto sea más grande',
+        'Ajusta las proporciones del busto conservando la ropa y la postura'
+    ]) {
+        assert.deepEqual(imageIntent(text, photo), edit, text);
+        assert.equal(bustEdit(text), true, text);
+    }
+    assert.equal(bustEdit('Dibuja un busto de mármol'), false);
+    assert.equal(bustEdit('Ponle el texto «más busto»'), false);
+    assert.equal(imageIntent('¿Cómo aumento el busto?', photo), null);
+    assert.equal(imageIntent('No agrandes el busto', photo), null);
+});
 
 test('reconoce instrucciones de edición aunque la foto llegue después', () => {
     for (const request of [
