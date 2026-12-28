@@ -302,7 +302,9 @@ Timmy publica un aviso en el chat elegido y lee los mensajes nuevos en español.
 
 La sesión se apaga al reiniciar. Omite comandos, bots, webhooks, tickets, verificación, bloques de código y spoilers. Elimina enlaces y menciones de Discord. Lee hasta 240 caracteres y 40 segundos por mensaje, con un máximo de 15 mensajes en espera. Si se llena la cola, descarta los nuevos hasta que quede espacio. No se conecta a los micrófonos ni guarda audio en disco.
 
-Docker incluye [Piper](https://github.com/OHF-Voice/piper1-gpl) y la [voz es_MX-ald-medium](https://huggingface.co/rhasspy/piper-voices/tree/4a409e3cbfd0a189930b38f127a38e107677e8ac/es/es_MX/ald/medium). Si el modelo no está disponible, utiliza eSpeak NG en español latino. Fuera de Docker basta con instalar `espeak-ng` y `ffmpeg` en el PATH. El procesamiento es local, sin claves de API de voz.
+Usa `>leer lento` para dar más tiempo a cada palabra y `>leer normal` para volver al ritmo inicial. La velocidad se aplica a los mensajes siguientes durante esa sesión.
+
+Docker incluye [Piper](https://github.com/OHF-Voice/piper1-gpl) y la [voz es_MX-claude-high](https://huggingface.co/rhasspy/piper-voices/tree/bae641dcb5a608cff81ccaf7ff018baaca1a33e1/es/es_MX/claude/high). Si el modelo no está disponible, utiliza eSpeak NG en español latino. Fuera de Docker basta con instalar `espeak-ng` y `ffmpeg` en el PATH. El procesamiento es local, sin claves de API de voz.
 
 ## Música en Discord y Spotify
 

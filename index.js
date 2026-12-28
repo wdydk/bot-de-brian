@@ -1565,10 +1565,11 @@ function buildBot({ store, client, ai } = {}) {
     });
 
     const musicOptions = { category: 'Música' };
-    add('leer', 'Lee los mensajes nuevos de un canal en tu llamada de voz', '>leer on [#canal] | >leer prueba | >leer estado | >leer off', {
+    add('leer', 'Lee los mensajes nuevos de un canal en tu llamada de voz', '>leer on [#canal] | >leer prueba | >leer lento | >leer normal | >leer estado | >leer off', {
         category: 'Utilidades', adminOnly: true, private: true, params: [
             { ...textParam('accion', 'Controla la lectura en voz alta'), choices: [
                 { name: 'Activar', value: 'on' }, { name: 'Probar el sonido', value: 'prueba' },
+                { name: 'Lectura lenta', value: 'lento' }, { name: 'Velocidad normal', value: 'normal' },
                 { name: 'Desactivar', value: 'off' }, { name: 'Estado', value: 'estado' }
             ] },
             { type: 7, name: 'canal', description: 'Canal de texto que se leerá al activar (por defecto, el actual)',

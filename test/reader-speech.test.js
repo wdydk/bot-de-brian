@@ -28,6 +28,8 @@ test('reader passes text only on stdin and converts mono Piper samples to Discor
     assert.equal(await synthesize(message), pcm);
     const [piper, ffmpeg] = calls;
     assert.equal(piper.program, '/opt/reader/bin/python');
+    assert.ok(piper.args.includes('/opt/reader/es_MX-claude-high.onnx'));
+    assert.equal(piper.args[piper.args.indexOf('--length-scale') + 1], '1.18');
     assert.ok(piper.args.includes('--output-raw'));
     assert.equal(piper.input.toString(), message);
     assert.equal(ffmpeg.program, process.env.FFMPEG_PATH || 'ffmpeg');
@@ -39,6 +41,15 @@ test('reader passes text only on stdin and converts mono Piper samples to Discor
         assert.ok(options.timeout > 0 && options.timeout <= 12000);
         assert.ok(options.maxBuffer > 0 && options.maxBuffer <= 48000 * 4 * 40);
     }
+});
+
+test('slower synthesis lengthens phonemes without changing pitch or the output rate', async t => {
+    const calls = mockAudio(t, Buffer.alloc(160, 7), Buffer.alloc(3840, 6));
+    await synthesize('Soy Timmy.', undefined, 'lento');
+    const [piper, ffmpeg] = calls;
+    assert.equal(piper.input.toString(), 'Soy Timi.');
+    assert.equal(piper.args[piper.args.indexOf('--length-scale') + 1], '1.42');
+    assert.match(ffmpeg.args.join(' '), /-ar 22050 .* -ar 48000 /);
 });
 
 test('reader falls back to Latin American eSpeak WAV on Piper failure', async t => {
