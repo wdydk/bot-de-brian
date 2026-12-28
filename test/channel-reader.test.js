@@ -193,6 +193,25 @@ test('the current voice mention selects this text chat and reactivation tests th
     assert.ok(!log.includes('closed'));
 });
 
+test('pace changes apply to new messages in the same call and reset when it ends', async t => {
+    const speeds = [];
+    const { command, send } = setup(t, { speak: async (line, signal, pace) => { speeds.push(pace); return line; } });
+    await command('on');
+    await tick();
+    await command('lento');
+    await tick();
+    send(1, 'Buenos días');
+    await tick();
+    await command('normal');
+    await tick();
+    await command('lento');
+    await tick();
+    await command('off');
+    await command('on');
+    await tick();
+    assert.deepEqual(speeds, ['normal', 'lento', 'lento', 'normal', 'lento', 'normal']);
+});
+
 test('reports an audio failure instead of silently leaving the session active', async t => {
     const { command, log } = setup(t, { playback: async () => { throw Error('READER_SHORT_SEND'); } });
     await command('on');

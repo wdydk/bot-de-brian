@@ -8,7 +8,7 @@ const { P } = require('./permissions');
 const { UserError, Serial, idOf } = require('./core');
 const { synthesize } = require('./reader-speech');
 
-const usage = 'Entra a una llamada y usa **>leer on** aquí o **>leer on #canal**. Usa **>leer prueba**, **>leer estado** o **>leer off**.';
+const usage = 'Entra a una llamada y usa **>leer on** aquí o **>leer on #canal**. Usa **>leer prueba**, **>leer lento**, **>leer normal**, **>leer estado** o **>leer off**.';
 const greeting = 'Hola, soy Timmy. Lectura activada.';
 const testLine = 'Prueba de voz de Timmy. Uno, dos, tres.';
 const frameBytes = 960 * 2 * 2; // 20 ms at 48 kHz, stereo, signed 16-bit.
@@ -163,15 +163,15 @@ function createChannelReader({ client, music, allowed, speak = synthesize, playb
             if (!existing) return ctx.reply('Lectura apagada. ' + usage);
             const status = !existing.notice ? 'Conectando' : existing.current ? 'Procesando audio' : 'Esperando mensajes';
             return ctx.reply('🔊 ' + status + ' · <#' + existing.textId + '> → <#' + existing.voiceId +
-                '>\nMensajes leídos: ' + existing.read + ' · En espera: ' + existing.queue.length +
+                '>\nRitmo: ' + existing.pace + ' · Mensajes leídos: ' + existing.read + ' · En espera: ' + existing.queue.length +
                 '\nPaquetes de audio enviados: ' + existing.packets + '. Usa **>leer prueba** para comprobar el sonido.');
         }
         if (action === 'off') {
             if (existing) end(existing, 'Un administrador la detuvo.');
             return ctx.reply(existing ? '🔇 Lectura detenida y cola vaciada.' : 'La lectura ya estaba apagada.');
         }
-        if (!['on', 'prueba'].includes(action)) throw new UserError(usage);
-        if (action === 'prueba' && !existing) throw new UserError('Activa primero la lectura con **>leer on** en el chat elegido.');
+        if (!['on', 'prueba', 'lento', 'normal'].includes(action)) throw new UserError(usage);
+        if (action !== 'on' && !existing) throw new UserError('Activa primero la lectura con **>leer on** en el chat elegido.');
         const voiceId = member.voice?.channelId;
         if (!voiceId) throw new UserError('Primero entra al canal de voz donde quieres escucharme.');
         const target = args[1] ? idOf(args[1]) : ctx.channel.id;
@@ -183,10 +183,15 @@ function createChannelReader({ client, music, allowed, speak = synthesize, playb
                 throw new UserError('Ya hay una lectura en otro canal. Usa **>leer off** antes de cambiarlo.');
             if (!existing.notice) return ctx.reply('Todavía me estoy conectando.');
             if (!check(existing)) return ctx.reply('Se detuvo la lectura. Revisa los permisos de la llamada.');
+            if (action === 'lento' || action === 'normal') {
+                existing.pace = action;
+                probe(existing, testLine);
+                return ctx.reply('🔊 Ritmo **' + action + '** para esta llamada. Puedes cambiarlo con **>leer normal** o **>leer lento**.');
+            }
             probe(existing, testLine);
             return ctx.reply('🔊 Probaré el sonido en <#' + voiceId + '>. Puedes comprobar el envío con **>leer estado**.');
         }
-        const s = { guild, voiceId, textId, queue: [], read: 0, packets: 0 };
+        const s = { guild, voiceId, textId, queue: [], read: 0, packets: 0, pace: 'normal' };
         if (!source(s)?.permissionsFor(member)?.has(P.ViewChannel)) throw new UserError('Elige un canal al que tengas acceso.');
         if (music.sessions.has(guild.id) || music.voiceOwnership.status(guild.id) || guild.members.me?.voice.channelId)
             throw new UserError('La voz está ocupada. Termina la música, la radio o la sesión de voz antes de activar la lectura.');
@@ -204,7 +209,7 @@ function createChannelReader({ client, music, allowed, speak = synthesize, playb
             if (!check(s)) return ctx.reply('Se canceló la lectura antes de empezar.');
             const notice = await source(s).send({
                 content: '🔊 **Lectura en vivo** · Leeré los mensajes nuevos de este chat en <#' + voiceId +
-                    '>. Evita compartir datos privados.\nDiré «Hola, soy Timmy». Usa **>leer prueba** para comprobar el sonido o **>leer off** para parar.',
+                    '>. Evita compartir datos privados.\nUsa **>leer prueba** para comprobar el sonido, **>leer lento** para bajar el ritmo o **>leer off** para parar.',
                 allowedMentions: { parse: [] }
             });
             if (!active(s)) {
@@ -233,7 +238,7 @@ function createChannelReader({ client, music, allowed, speak = synthesize, playb
                 try {
                     // Keep at most one local voice model in memory across all guilds.
                     const pcm = await synthesis.run('local', () => {
-                        if (!signal.aborted && check(s)) return speak(item.text, signal);
+                        if (!signal.aborted && check(s)) return speak(item.text, signal, s.pace);
                     });
                     if (signal.aborted || !check(s)) continue;
                     stage = 'PLAYBACK';

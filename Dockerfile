@@ -11,15 +11,15 @@ RUN apt-get update \
 
 # Local speech only. Keep a working Spanish voice even during a model registry outage.
 RUN set -e; \
-    model=es_MX-ald-medium.onnx; \
-    url=https://huggingface.co/rhasspy/piper-voices/resolve/4a409e3cbfd0a189930b38f127a38e107677e8ac/es/es_MX/ald/medium; \
+    model=es_MX-claude-high.onnx; \
+    url=https://huggingface.co/rhasspy/piper-voices/resolve/bae641dcb5a608cff81ccaf7ff018baaca1a33e1/es/es_MX/claude/high; \
     if python3 -m venv /opt/reader \
         && /opt/reader/bin/pip install --no-cache-dir --only-binary=:all: --retries 2 piper-tts==1.9.2 \
         && curl -fsSL --retry 2 --max-time 90 "$url/$model" -o "/opt/reader/$model" \
-        && echo "6ca4b9bc22b3fa19792c212822186fa0f34cb73c1bdced6be83e4038aa946e10  /opt/reader/$model" | sha256sum -c - \
+        && echo "3ef40a71ea63852cd8ab7e6fa7d2ecdcfa67a0b47c9c48e3f10e02ee02083ea0  /opt/reader/$model" | sha256sum -c - \
         && curl -fsSL --retry 2 --max-time 30 "$url/$model.json" -o "/opt/reader/$model.json" \
         && echo Hola | /opt/reader/bin/python -m piper_tts -m "/opt/reader/$model" --output-raw > /tmp/reader.raw \
-        && test -s /tmp/reader.raw; then echo "Reader: Piper es_MX"; \
+        && test -s /tmp/reader.raw; then echo "Reader: Piper es_MX claude high"; \
     else rm -rf /opt/reader; echo "Reader: eSpeak NG es-419"; fi; \
     rm -f /tmp/reader.raw
 
