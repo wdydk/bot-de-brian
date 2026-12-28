@@ -133,10 +133,6 @@ function buildBot({ store, client, ai } = {}) {
     const ruleMentionCooldown = new ExpiringCache(5000, 5000);
     const voiceAi = createVoiceAi({ client, store, guildAllowed: id => !ownerControl.blocked(id) });
     const music = new Music(client, store, voiceAi.musicOptions || { voiceOwnership: createVoiceOwnership() });
-    if (!voiceAi.sessions) {
-        client.on('voiceStateUpdate', (old, next) => music.voiceOwnership.observeBotVoiceState(old, next));
-        client.on('guildDelete', guild => music.voiceOwnership.forgetGuild(guild.id));
-    }
     function voiceEvent(action) {
         const report = error => console.warn('[VOICE AI]', voiceErrorCode(error, 'VOICE_EVENT_FAILED'));
         try { Promise.resolve(action()).catch(report); }
@@ -184,11 +180,6 @@ function buildBot({ store, client, ai } = {}) {
         } catch (error) { console.error('[LOG]', error.code || error.name); }
     }
     const tickets = new Tickets(client, store, log);
-    const reader = createChannelReader({
-        client, music,
-        allowed: (guildId, channelId) => !ownerControl.blocked(guildId)
-            && !tickets.get(channelId) && !store.guild(guildId).verificationTickets[channelId]
-    });
     const extraTickets = new (require('./src/extra-tickets').ExtraTickets)(store,tickets);
     const bri = new (require('./src/bri-mode').BriMode)(store);
     const studio = new Studio();
@@ -1582,7 +1573,7 @@ function buildBot({ store, client, ai } = {}) {
             { type: 7, name: 'canal', description: 'Canal de texto que se leerá al activar (por defecto, el actual)',
                 channel_types: [ChannelType.GuildText], required: false }
         ]
-    }, reader.command);
+    }, (ctx, args) => reader.command(ctx, args));
     add('join', 'Conecta al canal de voz', '>join', musicOptions, async ctx => { await music.join(ctx); await ctx.reply('Conectado al canal de voz.'); });
     function spotifyOrigin() {
         const origin = require('./src/web').publicOrigin();
@@ -2341,6 +2332,16 @@ function buildBot({ store, client, ai } = {}) {
             }).catch(console.error);
         }, 30000); timer.unref(); emptyVoiceTimers.set(s.guildId, timer);
     });
+    // Attach these observers after the existing reward, moderation and music handlers.
+    const reader = createChannelReader({
+        client, music,
+        allowed: (guildId, channelId) => !ownerControl.blocked(guildId)
+            && !tickets.get(channelId) && !store.guild(guildId).verificationTickets[channelId]
+    });
+    if (!voiceAi.sessions) {
+        client.on('voiceStateUpdate', (old, next) => music.voiceOwnership.observeBotVoiceState(old, next));
+        client.on('guildDelete', guild => music.voiceOwnership.forgetGuild(guild.id));
+    }
     client.on('error', error => console.error('[CLIENT]', error.message));
     client.once('clientReady', async () => {
         console.log(`✅ Timmy Max v3.3 conectado como ${client.user.tag}`);
