@@ -292,6 +292,16 @@ Las órdenes claras van directamente al editor. Para interpretar una petición i
 - La IA no ejecuta moderación, no lee otros canales, no entrega roles y no toma decisiones sobre reportes. Ya no existe Berserk/Hellflash ni castigos por insultar al personaje.
 - Hay cooldown por usuario y máximo 3 consultas simultáneas. No se envían múltiples llamadas al fallar por cuota. El proveedor de IA factura su consumo por separado de Railway.
 
+## Leer el chat en una llamada
+
+Entra en un canal de voz normal y escribe `>leer on` en el canal de texto que quieras escuchar. Para seleccionar otro chat, usa `>leer on #general`. También puedes usar `/leer` con el selector de acción y canal. El dueño o un administrador puede consultar `>leer estado` y detener la lectura con `>leer off`.
+
+Timmy publica un aviso en el chat elegido y lee los mensajes nuevos en español. Todos los oyentes deben poder ver el canal y leer su historial. Si alguien entra sin esos permisos, se borra el aviso o la sala se queda sin personas, se detiene y vacía la cola. Timmy necesita ver ambos canales, poder enviar el aviso, conectarse y hablar. Utiliza una sola conexión de voz por servidor. Termina la música, la radio o Voice AI antes de iniciar la lectura.
+
+La sesión se apaga al reiniciar. Omite comandos, bots, webhooks, tickets, verificación, bloques de código y spoilers. Elimina enlaces y menciones de Discord. Lee hasta 240 caracteres y 40 segundos por mensaje, con un máximo de 15 mensajes en espera. Si se llena la cola, descarta los nuevos hasta que quede espacio. No se conecta a los micrófonos ni guarda audio en disco.
+
+Docker incluye [Piper](https://github.com/OHF-Voice/piper1-gpl) y la [voz es_MX-ald-medium](https://huggingface.co/rhasspy/piper-voices/tree/4a409e3cbfd0a189930b38f127a38e107677e8ac/es/es_MX/ald/medium). Si el modelo no está disponible, utiliza eSpeak NG en español latino. Fuera de Docker basta con instalar `espeak-ng` y `ffmpeg` en el PATH. El procesamiento es local, sin claves de API de voz.
+
 ## Música en Discord y Spotify
 
 Entra en voz y usa `/musica play` o `>play enlace` con una canción, playlist pública o álbum de Spotify. También puedes pegar el enlace en el chat de la llamada o en un canal como `#music-24-7`, pedir una pista de Audius o escribir un título con artista.

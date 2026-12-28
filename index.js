@@ -80,6 +80,8 @@ const { installDesignCommands, sendGreeting, embedRequest } = require('./src/des
 const { openStore } = require('./src/persistence');
 const { createVoiceAi, logCode: voiceErrorCode } = require('./src/voice-ai');
 const { attachVoiceEvents } = require('./src/voice-ai/discord-events');
+const { createVoiceOwnership } = require('./src/voice-ai/ownership');
+const { createChannelReader } = require('./src/channel-reader');
 const { rank, policyOf, savePolicy, installAudit, canConfigure, roleIds } = require('./src/staff-policy');
 const { validateCustom, saveCustom, renameCustom, removeCustom } = require('./src/custom-commands');
 const { randomInt, randomUUID } = require('node:crypto');
@@ -130,7 +132,7 @@ function buildBot({ store, client, ai } = {}) {
     const replyCooldown = new ExpiringCache(5000, 5000);
     const ruleMentionCooldown = new ExpiringCache(5000, 5000);
     const voiceAi = createVoiceAi({ client, store, guildAllowed: id => !ownerControl.blocked(id) });
-    const music = new Music(client, store, voiceAi.musicOptions);
+    const music = new Music(client, store, voiceAi.musicOptions || { voiceOwnership: createVoiceOwnership() });
     function voiceEvent(action) {
         const report = error => console.warn('[VOICE AI]', voiceErrorCode(error, 'VOICE_EVENT_FAILED'));
         try { Promise.resolve(action()).catch(report); }
@@ -1563,6 +1565,15 @@ function buildBot({ store, client, ai } = {}) {
     });
 
     const musicOptions = { category: 'Música' };
+    add('leer', 'Lee los mensajes nuevos de un canal en tu llamada de voz', '>leer on [#canal] | >leer estado | >leer off', {
+        category: 'Utilidades', adminOnly: true, private: true, params: [
+            { ...textParam('accion', 'Controla la lectura en voz alta'), choices: [
+                { name: 'Activar', value: 'on' }, { name: 'Desactivar', value: 'off' }, { name: 'Estado', value: 'estado' }
+            ] },
+            { type: 7, name: 'canal', description: 'Canal de texto que se leerá al activar (por defecto, el actual)',
+                channel_types: [ChannelType.GuildText], required: false }
+        ]
+    }, (ctx, args) => reader.command(ctx, args));
     add('join', 'Conecta al canal de voz', '>join', musicOptions, async ctx => { await music.join(ctx); await ctx.reply('Conectado al canal de voz.'); });
     function spotifyOrigin() {
         const origin = require('./src/web').publicOrigin();
@@ -1813,6 +1824,7 @@ function buildBot({ store, client, ai } = {}) {
     }
     client.on('messageCreate', async message => {
         if (message.author.bot || message.webhookId || stopping || (message.guild && ownerControl.blocked(message.guild.id))) return;
+        const reading = message.guild && reader.reserve(message);
         try {
             if (message.guild && boostTypes.has(message.type)) {
                 if (store.guild(message.guild.id).boosts.enabled) {
@@ -1876,6 +1888,7 @@ function buildBot({ store, client, ai } = {}) {
             }
             const ticket = message.guild && tickets.get(message.channel.id);
             const verificationTicket = cfg?.verificationTickets[message.channel.id];
+            if (reading && !ticket && !verificationTicket) reading.approve();
             const mention = new RegExp(`<@!?${client.user?.id}>`, 'g');
             const directlyMentioned = message.content.match(mention)||/^(?:(?:oye|hey|hola)\s+)?timmy(?:\s+max)?(?:\s|[,:!?¿¡]|$)/iu.test(message.content.trim());
             const enabled = cfg ? cfg.ai : process.env.AI_DM_ENABLED !== 'false';
@@ -2010,6 +2023,7 @@ function buildBot({ store, client, ai } = {}) {
                     quotedReply: ticket ? undefined : reference?.content });
             }
         } catch (error) { await reportError(message, error); }
+        finally { reading?.discardPending(); }
     });
     client.on('interactionCreate', async interaction => {
         if(stopping||(interaction.guildId&&ownerControl.blocked(interaction.guildId)))return;
@@ -2318,6 +2332,16 @@ function buildBot({ store, client, ai } = {}) {
             }).catch(console.error);
         }, 30000); timer.unref(); emptyVoiceTimers.set(s.guildId, timer);
     });
+    // Attach these observers after the existing reward, moderation and music handlers.
+    const reader = createChannelReader({
+        client, music,
+        allowed: (guildId, channelId) => !ownerControl.blocked(guildId)
+            && !tickets.get(channelId) && !store.guild(guildId).verificationTickets[channelId]
+    });
+    if (!voiceAi.sessions) {
+        client.on('voiceStateUpdate', (old, next) => music.voiceOwnership.observeBotVoiceState(old, next));
+        client.on('guildDelete', guild => music.voiceOwnership.forgetGuild(guild.id));
+    }
     client.on('error', error => console.error('[CLIENT]', error.message));
     client.once('clientReady', async () => {
         console.log(`✅ Timmy Max v3.3 conectado como ${client.user.tag}`);
@@ -2387,6 +2411,7 @@ function buildBot({ store, client, ai } = {}) {
         for (const timer of emptyVoiceTimers.values()) clearTimeout(timer);
         await giveaways.close(); await birthdays.close();
         await officialRuntime.close();
+        reader.shutdown();
         try { await voiceAi.shutdown(); }
         catch (error) { console.warn('[VOICE AI]', voiceErrorCode(error, 'VOICE_SHUTDOWN_FAILED')); }
         roblox.close();await music.closeAll(); protection.close(); rewards.close(); analytics.close(); clearInterval(verification.closeTimer); store.save();

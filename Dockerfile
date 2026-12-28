@@ -6,7 +6,22 @@ ENV NODE_ENV=production \
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg python3 python3-pil fonts-dejavu-core ca-certificates tesseract-ocr tesseract-ocr-eng \
+        espeak-ng python3-venv curl libgomp1 \
     && rm -rf /var/lib/apt/lists/*
+
+# Local speech only. Keep a working Spanish voice even during a model registry outage.
+RUN set -e; \
+    model=es_MX-ald-medium.onnx; \
+    url=https://huggingface.co/rhasspy/piper-voices/resolve/4a409e3cbfd0a189930b38f127a38e107677e8ac/es/es_MX/ald/medium; \
+    if python3 -m venv /opt/reader \
+        && /opt/reader/bin/pip install --no-cache-dir --only-binary=:all: --retries 2 piper-tts==1.9.2 \
+        && curl -fsSL --retry 2 --max-time 90 "$url/$model" -o "/opt/reader/$model" \
+        && echo "6ca4b9bc22b3fa19792c212822186fa0f34cb73c1bdced6be83e4038aa946e10  /opt/reader/$model" | sha256sum -c - \
+        && curl -fsSL --retry 2 --max-time 30 "$url/$model.json" -o "/opt/reader/$model.json" \
+        && echo Hola | /opt/reader/bin/python -m piper_tts -m "/opt/reader/$model" --output-raw > /tmp/reader.raw \
+        && test -s /tmp/reader.raw; then echo "Reader: Piper es_MX"; \
+    else rm -rf /opt/reader; echo "Reader: eSpeak NG es-419"; fi; \
+    rm -f /tmp/reader.raw
 
 ARG VOICE_AI_INSTALL_WAKE=0
 RUN if [ "$VOICE_AI_INSTALL_WAKE" = 1 ]; then \
@@ -30,6 +45,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
 COPY index.js ./
 COPY src ./src
+RUN node -e "require('./src/reader-speech').synthesize('Hola, soy Timmy.').then(b => { if (b.length < 19200 || !b.some(Boolean)) throw Error('Empty speech'); console.log('Reader: PCM OK', b.length); })"
 # Normalize the uploaded iOS MOV for inline Discord playback.
 RUN ffmpeg -hide_banner -loglevel error -y -i src/i-love.mov -map 0:v:0 -map '0:a:0?' -c:v libx264 -preset fast -pix_fmt yuv420p -vf 'scale=trunc(iw/2)*2:trunc(ih/2)*2' -crf 27 -c:a aac -b:a 96k -movflags +faststart src/i-love.mp4 \
     && test -s src/i-love.mp4

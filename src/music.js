@@ -269,6 +269,29 @@ class Music {
         const released = this._destroy(session);
         if (released && !await released) throw new UserError('Aún no se confirmó la salida de la sesión anterior.');
     }
+    // Reuse the scoped Discord adapter and teardown without exposing a speech
+    // player to music controls, Lavalink, or the music idle timer.
+    openReader(guild, voiceId, onDisconnect) {
+        const session = { guild, guildId: guild.id, voiceId, voiceLease: this._voiceLease(guild, voiceId, 'reader') };
+        const close = () => this._destroy(session);
+        try {
+            const connection = session.connection = joinVoiceChannel({
+                guildId: guild.id, channelId: voiceId, adapterCreator: this._voiceAdapter(guild, session),
+                selfDeaf: true, selfMute: false
+            });
+            const lost = () => { if (!session.destroyed) onDisconnect(); };
+            connection.on('error', lost);
+            connection.on(VoiceConnectionStatus.Disconnected, lost);
+            connection.on(VoiceConnectionStatus.Destroyed, lost);
+            const player = session.player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Stop } });
+            player.on('error', lost);
+            connection.subscribe(player);
+            return { player, close, ready: entersState(connection, VoiceConnectionStatus.Ready, 20000) };
+        } catch (error) {
+            close();
+            throw error;
+        }
+    }
     async _connect(ctx,officialVoice=null) {
         const voice = officialVoice||await this.access(ctx);
         const existing = this.sessions.get(ctx.guild.id);
