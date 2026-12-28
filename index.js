@@ -1565,10 +1565,11 @@ function buildBot({ store, client, ai } = {}) {
     });
 
     const musicOptions = { category: 'Música' };
-    add('leer', 'Lee los mensajes nuevos de un canal en tu llamada de voz', '>leer on [#canal] | >leer estado | >leer off', {
+    add('leer', 'Lee los mensajes nuevos de un canal en tu llamada de voz', '>leer on [#canal] | >leer prueba | >leer estado | >leer off', {
         category: 'Utilidades', adminOnly: true, private: true, params: [
             { ...textParam('accion', 'Controla la lectura en voz alta'), choices: [
-                { name: 'Activar', value: 'on' }, { name: 'Desactivar', value: 'off' }, { name: 'Estado', value: 'estado' }
+                { name: 'Activar', value: 'on' }, { name: 'Probar el sonido', value: 'prueba' },
+                { name: 'Desactivar', value: 'off' }, { name: 'Estado', value: 'estado' }
             ] },
             { type: 7, name: 'canal', description: 'Canal de texto que se leerá al activar (por defecto, el actual)',
                 channel_types: [ChannelType.GuildText], required: false }
@@ -1840,6 +1841,7 @@ function buildBot({ store, client, ai } = {}) {
             const prefixes = [...new Set([cfg?.prefix, process.env.PREFIX, '>', ','].filter(Boolean))].sort((a, b) => b.length - a.length);
             const prefix = prefixes.find(p => message.content.startsWith(p));
             if (prefix) {
+                reading?.discardPending();
                 const args = tokenize(message.content.slice(prefix.length).trim());
                 const name = args.shift()?.toLowerCase(); if (!name) return;
                 const ctx = await makeContext(message);

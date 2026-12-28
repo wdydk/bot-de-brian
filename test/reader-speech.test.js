@@ -22,7 +22,7 @@ function mockAudio(t, ...results) {
 }
 
 test('reader passes text only on stdin and converts mono Piper samples to Discord PCM', async t => {
-    const raw = Buffer.alloc(80), pcm = Buffer.alloc(3840);
+    const raw = Buffer.alloc(80, 8), pcm = Buffer.alloc(3840, 8);
     const calls = mockAudio(t, raw, pcm);
     const message = '¡Hola! $(echo /tmp) --help';
     assert.equal(await synthesize(message), pcm);
@@ -42,7 +42,7 @@ test('reader passes text only on stdin and converts mono Piper samples to Discor
 });
 
 test('reader falls back to Latin American eSpeak WAV on Piper failure', async t => {
-    const wav = Buffer.from('RIFF'), pcm = Buffer.alloc(3840);
+    const wav = Buffer.from('RIFF'), pcm = Buffer.alloc(3840, 8);
     const calls = mockAudio(t, new Error('ENOENT'), wav, pcm);
     assert.equal(await synthesize('¡Hola!'), pcm);
     const [, espeak, ffmpeg] = calls;
@@ -51,6 +51,12 @@ test('reader falls back to Latin American eSpeak WAV on Piper failure', async t 
     assert.equal(espeak.input.toString(), '¡Hola!');
     assert.deepEqual(ffmpeg.input, wav);
     assert.match(ffmpeg.args.join(' '), /-f wav -i pipe:0/);
+});
+
+test('silent Piper output triggers the fallback and silence never reaches Discord', async t => {
+    const calls = mockAudio(t, Buffer.alloc(4000), Buffer.from('RIFF'), Buffer.alloc(8000));
+    await assert.rejects(synthesize('Ehh'), /READER_INVALID_PCM/);
+    assert.equal(calls[1].program, 'espeak-ng');
 });
 
 test('empty audio and process errors do not expose the message', async t => {

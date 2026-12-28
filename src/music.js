@@ -277,16 +277,18 @@ class Music {
         try {
             const connection = session.connection = joinVoiceChannel({
                 guildId: guild.id, channelId: voiceId, adapterCreator: this._voiceAdapter(guild, session),
-                selfDeaf: true, selfMute: false
+                selfDeaf: true, selfMute: false, daveEncryption: true
             });
             const lost = () => { if (!session.destroyed) onDisconnect(); };
             connection.on('error', lost);
             connection.on(VoiceConnectionStatus.Disconnected, lost);
             connection.on(VoiceConnectionStatus.Destroyed, lost);
-            const player = session.player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Stop } });
+            const player = session.player = createAudioPlayer({ behaviors: { noSubscriber: NoSubscriberBehavior.Pause } });
             player.on('error', lost);
-            connection.subscribe(player);
-            return { player, close, ready: entersState(connection, VoiceConnectionStatus.Ready, 20000) };
+            const ready = entersState(connection, VoiceConnectionStatus.Ready, 20000).then(() => {
+                if (session.destroyed || !connection.subscribe(player)) throw new UserError('No pude conectar el reproductor a la llamada.');
+            });
+            return { player, connection, close, ready };
         } catch (error) {
             close();
             throw error;
