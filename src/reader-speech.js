@@ -33,7 +33,7 @@ async function synthesize(text, signal) {
         audio = await render('/opt/reader/bin/python',
             ['-m', 'piper_tts', '-m', '/opt/reader/es_MX-ald-medium.onnx', '--output-raw'],
             line, signal, 12000, SOURCE_LIMIT);
-        if (audio.length % 2) throw new Error('READER_INVALID_PCM');
+        if (audio.length % 2 || !audible(audio)) throw new Error('READER_INVALID_PCM');
         format = ['-f', 's16le', '-ar', '22050', '-ac', '1'];
     } catch {
         signal?.throwIfAborted();
@@ -45,8 +45,15 @@ async function synthesize(text, signal) {
         '-nostdin', '-loglevel', 'error', ...format, '-i', 'pipe:0', '-t', String(SECONDS),
         '-ar', '48000', '-ac', '2', '-f', 's16le', 'pipe:1'
     ], audio, signal, 4000, PCM_LIMIT);
-    if (pcm.length % 4) throw new Error('READER_INVALID_PCM');
+    if (pcm.length % 4 || !audible(pcm)) throw new Error('READER_INVALID_PCM');
     return pcm;
+}
+
+function audible(buffer) {
+    for (let i = 0; i + 1 < buffer.length; i += 2) {
+        if (Math.abs(buffer.readInt16LE(i)) >= 128) return true;
+    }
+    return false;
 }
 
 module.exports = { synthesize };
