@@ -95,6 +95,16 @@ function shouldClassifyEdit(text) {
         || (operation.test(value) && (composition.test(value) || lighting.test(value) || /\b(?:escena|toma|paisaje|pose|estilo|angulo)\b/.test(value)));
 }
 
+// Only complete requests match the local filter. Extra instructions, different
+// colors or text to add must reach the full editor unchanged.
+function wantsGoldenHair(text) {
+    const value = instructionOf(normalize(text));
+    if (/^(?:convierte|transforma|vuelve|haz)l[oa] (?:en )?(?:una? )?(?:super ?saiya(?:n|jin)|ssj)$/.test(value)) return true;
+    const hair = /^(?:creale|ponle|dale|agregale|anadele) (?:un |el )?(?:pelo|cabello) (?:puntiagudo|en punta|de punta) (?:(?:de |con )?color )?dorado /;
+    const aura = /^(?:y (?:dale |ponle |agregale )?|con )(?:una? )?aura dorada(?: tambien)?$/;
+    return hair.test(value) && aura.test(value.replace(hair, ''));
+}
+
 function imageIntent(text, { hasImage = false } = {}) {
     const instruction = instructionOf(normalize(text));
     // «Para mi avatar» specifies the output shape. It does not request the user's photo.
@@ -120,7 +130,7 @@ function imageIntent(text, { hasImage = false } = {}) {
     if (!reference && !hasImage && unclear.test(value)) return null;
     const style = hasImage && /^(?:(?:en |al )?(?:estilo|modo|version|tipo) .+|(?:en )?(?:anime|caricatura|pixel art)|mas realista)$/.test(value);
     const explicit = reference && /^(?:haz|hazme|hagas|usa|pon|poner|pongas) /.test(value);
-    const withSource = (reference || hasImage) && (retouch(command) || changeWithSource.test(command) || visualEdit.test(command));
+    const withSource = (reference || hasImage) && (retouch(command) || changeWithSource.test(command) || visualEdit.test(command) || wantsGoldenHair(text));
     if (!style && !explicit && !change.test(command) && !withSource) return null;
     // A source avatar and a destination banner (or vice versa) are independent.
     const output = /\b(?:hazl[ao]|en|a|como|para|un|una) (avatar|banner|foto de perfil|pfp)\b/.exec(value);
@@ -128,4 +138,4 @@ function imageIntent(text, { hasImage = false } = {}) {
     return { action: 'edit', format, ...source };
 }
 
-module.exports = { imageIntent, shouldClassifyEdit };
+module.exports = { imageIntent, shouldClassifyEdit, wantsGoldenHair };

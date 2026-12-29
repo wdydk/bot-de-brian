@@ -108,7 +108,7 @@ async function inspect(type,file){
  if(Number.isFinite(duration)&&duration>60)fail('El video original debe durar como máximo 60 segundos.');
  return {duration,width:v.width,height:v.height};
 }
-async function formatImage({bytes,mimeType},format){
+async function formatImage({bytes,mimeType,avatarEffect},format){
  const type=Buffer.isBuffer(bytes)&&magic(bytes);
  if(!type?.still||bytes.length>10*1024*1024||mimeType!=='image/'+(type.ext==='jpg'?'jpeg':type.ext))
   fail('La IA debe devolver una imagen JPG, PNG o WebP de hasta 10 MiB.');
@@ -123,8 +123,15 @@ async function formatImage({bytes,mimeType},format){
   // Crop the center before upscaling so even very narrow inputs stay bounded.
   const ratio=width/height;
   const filter=`crop='min(iw,ih*${ratio})':'min(ih,iw/${ratio})':exact=1,scale=${width}:${height}:flags=lanczos,setsar=1,format=rgba`;
+  // Only this bundled artwork can be the overlay. User files stay on the
+  // restricted still-image demuxers above.
+  const render=format==='avatar'&&avatarEffect==='golden'
+   ? ['-protocol_whitelist','file','-f','image2','-pattern_type','none','-c:v','librsvg',
+      '-i',path.join(__dirname,'golden-avatar.svg'),'-filter_complex_threads','1',
+      '-filter_complex',`[0:v]${filter}[base];[base][1:v]overlay=format=rgb,format=rgba[out]`,'-map','[out]']
+   : ['-map','0:v:0','-vf',filter];
   const attachment=await run(ffmpeg(),['-v','error','-nostdin','-max_alloc','67108864','-threads','1','-filter_threads','1',
-   ...inputArgs(type,source),'-map','0:v:0','-vf',filter,'-frames:v','1','-an','-threads','1','-c:v','png','-f','image2pipe','pipe:1'],{limit:MAX_OUTPUT});
+   ...inputArgs(type,source),...render,'-frames:v','1','-an','-threads','1','-c:v','png','-f','image2pipe','pipe:1'],{limit:MAX_OUTPUT});
   if(magic(attachment)?.ext!=='png')fail('No pude preparar la imagen para Discord.');
   return {attachment,name:'timmy-'+format+'.png'};
  }finally{await fs.rm(temp,{recursive:true,force:true});}
