@@ -28,6 +28,12 @@ test('avatars and banners crop the center without stretching or keeping the bord
  }
 });
 
+test('el efecto dorado añade pelo y aura sin cubrir el centro del avatar',async()=>{
+ const bytes=pillow('Image.new("RGB",(64,64),"black").save(sys.stdout.buffer,"PNG")');
+ const file=await formatImage({bytes,mimeType:'image/png',avatarEffect:'golden'},'avatar');
+ pillow('im=Image.open(io.BytesIO(sys.stdin.buffer.read())).convert("RGB"); assert im.size==(1024,1024); assert im.getpixel((512,512))==(0,0,0); assert im.getpixel((512,120))[0]>200; r,g,b=im.getpixel((30,512)); assert r>g>b and r>60',file.attachment);
+});
+
 test('rejects mislabeled, oversized and invalid images',async()=>{
  const bytes=pillow('Image.new("RGB",(8,8)).save(sys.stdout.buffer,"PNG")');
  await assert.rejects(formatImage({bytes,mimeType:'image/jpeg'},'image'),/JPG/);

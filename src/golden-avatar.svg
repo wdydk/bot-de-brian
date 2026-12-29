@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <radialGradient id="aura" cy="53%" r="61%">
+      <stop offset=".51" stop-color="#ffba08" stop-opacity="0"/>
+      <stop offset=".72" stop-color="#ff9800" stop-opacity=".28"/>
+      <stop offset=".82" stop-color="#ffe322" stop-opacity=".88"/>
+      <stop offset=".87" stop-color="#fffbd2" stop-opacity=".96"/>
+      <stop offset=".91" stop-color="#ffc408" stop-opacity=".78"/>
+      <stop offset="1" stop-color="#ff7600" stop-opacity=".45"/>
+    </radialGradient>
+    <linearGradient id="fire" x2="0" y2="1">
+      <stop stop-color="#fffde8" stop-opacity=".2"/>
+      <stop offset=".49" stop-color="#fff89c"/>
+      <stop offset="1" stop-color="#ffc400" stop-opacity=".1"/>
+    </linearGradient>
+    <linearGradient id="hair" x2=".12" y2="1">
+      <stop stop-color="#fffed4"/>
+      <stop offset=".36" stop-color="#fff328"/>
+      <stop offset=".77" stop-color="#ffbf05"/>
+      <stop offset="1" stop-color="#f27800"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#fff983" stop-opacity=".95"/>
+      <stop offset=".65" stop-color="#ffcd11" stop-opacity=".6"/>
+      <stop offset="1" stop-color="#ffa313" stop-opacity="0"/>
+    </radialGradient>
+    <g id="flare">
+      <circle r="36" fill="url(#glow)"/>
+      <path fill="#fffde8" d="M0 -42L5 -5 25 0 5 5 0 42 -5 5 -25 0 -5 -5Z"/>
+    </g>
+    <g id="edge">
+      <path fill="url(#fire)" d="M80 965 Q-21 720 54 578 Q45 678 102 713 Q32 522 152 314 Q94 548 178 633 L149 546 Q221 679 166 754 L166 685 Q123 772 209 916 L118 835 144 932Z"/>
+      <path fill="#fffbd4" d="M88 421 Q60 563 111 640 L104 575 Q151 701 128 734 Q26 582 88 421 M206 802 L245 848 235 810 302 918Z"/>
+      <path fill="#ffea35" d="M121 260 L139 375 77 501Z M289 778L301 853 269 801Z M121 802L159 892 85 843Z"/>
+      <use xlink:href="#flare" transform="translate(153 455) scale(.73)"/>
+      <use xlink:href="#flare" transform="translate(237 711) scale(.43)"/>
+      <use xlink:href="#flare" transform="translate(330 910) scale(.65)"/>
+    </g>
+    <!-- Each pointed lock has its own shadow plane and specular streak. -->
+    <g id="lock">
+      <path fill="url(#hair)" stroke="#783306" stroke-width="5" stroke-linejoin="round"
+            d="M-88 17 Q-58 -27 -67 -94 Q-81 -203 30 -308 Q-8 -206 53 -133 Q109 -61 67 14 Q-5 -26 -88 17Z"/>
+      <path fill="#ff9700" d="M-78 8 Q-51 -32 -61 -102 Q-35 -47 -18 -46 L-41 -124 Q-1 -51 58 -27 Q46 -71 25 -108 Q77 -65 65 8 Q10 -26 -78 8"/>
+      <path fill="#fffda1" d="M16 -280 Q-34 -174 21 -111 L-26 -146 -13 -98 Q-80 -162 16 -280"/>
+      <path fill="#fff" d="M-44 -148 Q-63 -181 0 -254 Q-41 -188 -44 -148"/>
+      <path fill="#994206" d="M-49 -87 Q-38 -43 -6 -24 L-32 -49Z M7 -180 Q26 -124 63 -108 L38 -132Z"/>
+    </g>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#aura)"/>
+  <use xlink:href="#edge"/>
+  <use xlink:href="#edge" transform="translate(1056 -38) scale(-1 1)"/>
+  <ellipse fill="url(#glow)" cx="528" cy="216" rx="471" ry="292"/>
+  <g transform="translate(547 321)">
+    <use xlink:href="#lock" transform="translate(-128 -6) rotate(-58) scale(.88 .89)"/>
+    <use xlink:href="#lock" transform="translate(136 -6) rotate(57) scale(-.88 .85)"/>
+    <use xlink:href="#lock" transform="translate(-88 -22) rotate(-34) scale(-.94 .79)"/>
+    <use xlink:href="#lock" transform="translate(82 -21) rotate(31) scale(1 .81)"/>
+    <use xlink:href="#lock" transform="translate(1 -15) rotate(-14) scale(1.25 .94)"/>
+    <use xlink:href="#lock" transform="translate(-151 13) rotate(-75) scale(-.56 .64)"/>
+    <use xlink:href="#lock" transform="translate(166 12) rotate(71) scale(.59 .61)"/>
+    <use xlink:href="#lock" transform="translate(-89 0) rotate(-37) scale(.89 .7)"/>
+    <use xlink:href="#lock" transform="translate(100 6) rotate(40) scale(-.86 .75)"/>
+    <path stroke="#702a04" stroke-width="5" stroke-linejoin="round" fill="url(#hair)"
+          d="M-218 61 Q-235 -9 -163 -74 L-183 -118 Q-114 -67 -71 -75 Q-31 -90 -10 -152 Q26 -101 18 -60 Q83 -121 177 -95 L145 -74 Q213 -43 212 54 Q172 -22 93 -9 Q55 0 44 71 Q21 53 13 2 Q-54 18 -92 89 Q-100 39 -80 -3 Q-175 -29 -218 61Z"/>
+    <path fill="#f49300" d="M-217 47 Q-212 -37 -128 -44 L-153 -70 Q-52 -34 -25 -78 L-44 -25 Q-3 -7 -84 67 L-60 -17 Q-177 -45 -217 47 M26 -6 Q86 -95 149 -91 L109 -59 Q189 -53 203 28 Q127 -64 40 47Z"/>
+    <path fill="#fff779" d="M-12 -135 Q13 -64 -23 -30 L-14 -74 -49 -48Z M-154 -103 L-79 -65 -118 -70Z M37 -48 L127 -87 78 -53Z"/>
+    <path fill="#8d3b05" d="M-78 0 L-54 -31 -86 -8Z M11 7 L12 -32 22 6Z M127 -14 L89 -35 110 -9Z"/>
+  </g>
+  <use xlink:href="#flare" transform="translate(346 197) scale(.94)"/>
+  <use xlink:href="#flare" transform="translate(696 112) scale(.62)"/>
+  <use xlink:href="#flare" transform="translate(783 312) scale(.45)"/>
+</svg>

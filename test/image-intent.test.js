@@ -1,12 +1,26 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { imageIntent, shouldClassifyEdit } = require('../src/image-intent');
+const { imageIntent, shouldClassifyEdit, wantsGoldenHair } = require('../src/image-intent');
 
 const userId = '210000000000000001';
 const edit = { action: 'edit', format: 'image' };
 const generate = { action: 'generate', format: 'image' };
 const photo = { hasImage: true };
+
+test('el efecto dorado exige una petición completa sin cambios adicionales', () => {
+    for (const text of ['Conviértelo en un súper saiyan', 'Timmy, hazla SSJ porfa',
+        'Créale un pelo puntiagudo con color dorado y dale un aura dorada también',
+        'Ponle el cabello de punta dorado con aura dorada']) {
+        assert.equal(wantsGoldenHair(text), true, text);
+        assert.deepEqual(imageIntent(text, photo), edit, text);
+    }
+    for (const text of ['No lo conviertas en un super saiyan', '«Hazlo SSJ»', 'Hazlo super saiyan blue',
+        'Ponle el pelo en punta dorado sin aura', 'Créale un pelo puntiagudo azul y un aura dorada',
+        'Conviértelo en un súper saiyan y cambia el fondo']) {
+        assert.equal(wantsGoldenHair(text), false, text);
+    }
+});
 
 test('reconoce instrucciones de edición aunque la foto llegue después', () => {
     for (const request of [

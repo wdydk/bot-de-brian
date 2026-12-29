@@ -90,6 +90,27 @@ test('al responder al avatar o banner de Timmy se envía la imagen del perfil y 
     assert.equal(reads.length, 0);
 });
 
+test('las dos formas de pedir pelo dorado y aura en un avatar funcionan sin llamadas a la IA', async t => {
+    const { say, reads, images, downloads, tick } = setup(t);
+    const avatar = await say('>avatar');
+    const short = 'Conviértelo en un súper saiyan';
+    for (const prompt of [short, 'Créale un pelo puntiagudo con color dorado y dale un aura dorada también']) {
+        const result = await say(prompt, { quote: avatar });
+        const file = result.data.files[0];
+        assert.equal(file.name, 'timmy-avatar.png');
+        assert.equal(file.attachment.readUInt32BE(16), 1024);
+        assert.equal(file.attachment.readUInt32BE(20), 1024);
+        tick(9000);
+    }
+    assert.equal(downloads.length, 2);
+    assert.equal(reads.length + images.length, 0);
+    const custom = short + ' con una capa azul';
+    await say(custom, { quote: avatar });
+    tick(9000);
+    await say(short, { quote: await say('>banner') });
+    assert.deepEqual(images.map(r => [r.prompt, r.format]), [[custom, 'avatar'], [short, 'banner']]);
+});
+
 test('la descripción de la foto sirve de referencia inmediata, solo para su autor y hasta >forget', async t => {
     const { say, reads, images, downloads, tick } = setup(t);
     const answer = await say('Timmy, ¿qué ves?', { photos: [photo] });

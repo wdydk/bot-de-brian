@@ -2,6 +2,7 @@
 const { GoogleGenAI } = require('@google/genai');
 const { createOpenAIGenerate } = require('./openai-provider');
 const { createImageProvider } = require('./image-provider');
+const { wantsGoldenHair } = require('./image-intent');
 const { ASTRA_MODEL, SOL_MODEL, replyModel, conversationReasoning } = require('./ai-generation');
 const { UserError, ExpiringCache } = require('./core');
 const { toneGuide, stripMarker } = require('./emojis');
@@ -207,6 +208,12 @@ class Assistant {
     async makeImage(key, user, prompt, files, format) {
         return this.imageJob(key, user, prompt, async instruction => {
             const images = await readImageParts(files, { allowProfile: true });
+            // Compose this preset during the usual 1024px Discord export.
+            // Keep the normal download validation, cooldown and concurrency cap.
+            if (format === 'avatar' && images.length === 1 && wantsGoldenHair(instruction)) {
+                const { data, mimeType } = images[0].inlineData;
+                return { bytes: Buffer.from(data, 'base64'), mimeType, avatarEffect: 'golden' };
+            }
             return this.generateImage({ prompt: instruction, images, format });
         });
     }
